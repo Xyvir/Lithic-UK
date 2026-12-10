@@ -122,9 +122,15 @@ exports.startup = function() {
 	// The page drop zone is how a file is imported, and it paints a drop bar
 	// across the top of the window while a file is over it. No switch, no bar.
 	wiki.addTiddler({title: "$:/config/DragAndDrop/Enable",text: "no"});
+	// A control is hidden by whichever config says hide; lithic-default-configs
+	// already ships 17 of these pairs that way as shadows, so a write for one of
+	// them would only turn a shadow into a real tiddler that looks exactly the
+	// same. The list above stays complete, and only the gaps are written.
 	$tw.utils.each(HIDDEN_CONTROLS,function(title) {
 		$tw.utils.each(VISIBILITY_NAMESPACES,function(namespace) {
-			wiki.addTiddler({title: namespace + title,text: "hide"});
+			if(wiki.getTiddlerText(namespace + title) !== "hide") {
+				wiki.addTiddler({title: namespace + title,text: "hide"});
+			}
 		});
 	});
 	$tw.utils.each(HIDDEN_CONTEXT_MENU,function(title) {
