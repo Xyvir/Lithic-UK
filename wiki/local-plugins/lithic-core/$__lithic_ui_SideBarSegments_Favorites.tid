@@ -32,7 +32,7 @@ caption: {{$:/core/images/star-filled}} Favorites
 </style>
 
 <$list filter="[tag[Favorite]limit[1]]" emptyMessage="""
-  <$droppable actions=<<drop-actions>> tag="div" enable={{{[[$:/status/IsReadOnly]get[text]match[yes]then[no]else[yes]]}}}>
+  <$droppable actions=<<drop-actions>> tag="div">
     <div class="tc-droppable-placeholder">&nbsp;</div>
     <div style="min-height: 5px;"></div>
   </$droppable>

@@ -1,7 +1,7 @@
 title: $:/lithic/exporters/html-app-readonly
 tags: $:/tags/Exporter
 extension: .html
-description: HTML App (read only)
+description: HTML App (read-only)
 filename: lith_readonly_<<now "0MM-0DD-YY_0hh꞉0mm_0ss">>s
 code-body: yes
 

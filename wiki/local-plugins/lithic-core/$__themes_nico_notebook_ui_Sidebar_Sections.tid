@@ -3,7 +3,7 @@ tags: $:/themes/nico/notebook/tags/Sidebar
 type: text/vnd.tiddlywiki
 
 <$reveal type="nomatch" state="$:/state/lithic/tweak-sidebar" text="yes">
-  <$list filter="[list[$:/tags/SideBar]] [all[shadows+tiddlers]!has[draft.of]tag[$:/tags/SideBar]] +[unique[]] :filter[<currentTiddler>addprefix[$:/config/lithic/sidebar-visibility/]get[text]else[show]!match[hide]]">
+  <$list filter="[list[$:/tags/SideBar]] [all[shadows+tiddlers]!has[draft.of]tag[$:/tags/SideBar]] +[unique[]] :filter[<currentTiddler>addprefix[$:/config/lithic/sidebar-visibility/]get[text]else[show]!match[hide]] :filter[<currentTiddler>addprefix[$:/lithic/read-only/hide-sidebar/]!is[tiddler]]">
     {{||$:/themes/nico/notebook/ui/Sidebar/SectionTemplate}}
   </$list>
 </$reveal>

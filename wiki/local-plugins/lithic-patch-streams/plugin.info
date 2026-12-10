@@ -5,7 +5,7 @@
     "description": "Structural refinements and configuration overrides (markdown as default node) for the Streams outliner ecosystem.",
     "name": "Streams_LithicPatch",
     "plugin-type": "plugin",
-    "version": "0.0.14",
+    "version": "0.0.15",
     "modified": "20260110200412717",
     "parent-plugin": "$:/plugins/sq/streams",
     "plugin-priority": "2"

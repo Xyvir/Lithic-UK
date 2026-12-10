@@ -53,6 +53,7 @@ exports.synchronous = true;
 // A real tiddler with this title is what marks the file as read-only.
 var MARKER = "$:/lithic/read-only";
 
+
 // Controls that create, edit, delete or publish.
 var HIDDEN_CONTROLS = [
 	"$:/core/ui/Buttons/new-tiddler",

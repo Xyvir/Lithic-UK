@@ -1,0 +1,12 @@
+title: $:/lithic/exporters/html-app-readonly-no-queries
+tags: $:/tags/Exporter
+extension: .html
+description: HTML App (read only w/o queries)
+filename: lith_readonly_noqueries_<<now "0MM-0DD-YY_0hh꞉0mm_0ss">>s
+code-body: yes
+
+\define saveTiddlerFilter()
+[[$:/core]] [all[shadows+tiddlers]has[plugin-type]] [all[tiddlers]prefix[$:/]] -[prefix[$:/temp/]] -[prefix[$:/state/]] -[prefix[$:/status/]] -[prefix[$:/HistoryList]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/boot/boot.css]] -[type[application/javascript]library[yes]] -[[$:/boot/boot.js]] -[[$:/boot/bootprefix.js]] -[has[plugin-type]field:platform[server]] [subfilter<exportFilter>] [[$:/lithic/read-only]] [[$:/lithic/read-only/hide-sidebar/$:/lithic/SidebarQueries]] +[sort[title]]
+\end
+
+{{$:/core/templates/tiddlywiki5.html}}
