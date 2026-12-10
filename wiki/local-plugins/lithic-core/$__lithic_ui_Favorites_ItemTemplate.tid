@@ -1,6 +1,6 @@
 title: $:/lithic/ui/Favorites/ItemTemplate
 
-<$draggable tiddler=<<currentTiddler>>>
+<$draggable tiddler=<<currentTiddler>> enable={{{[[$:/status/IsReadOnly]get[text]match[yes]then[no]else[yes]]}}}>
 <$set name="displayName" value={{{ [<currentTiddler>get[caption]] ~[<currentTiddler>get[description]] ~[<currentTiddler>] }}}>
 <$let 
   filterText={{{ [<currentTiddler>get[filter]] }}}

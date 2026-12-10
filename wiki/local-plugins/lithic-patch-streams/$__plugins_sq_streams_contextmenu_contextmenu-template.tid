@@ -14,7 +14,7 @@ type: text/vnd.tiddlywiki
 
 \define menu-divider() <div class="sq-contextmenu-divider"/>
 
-<$reveal type="popup" state=<<contextmenu-state>> position={{{[<contextmenu-state>get[position]]}}} tag="div">
+<$reveal type="nomatch" state="$:/status/IsReadOnly" text="yes"><$reveal type="popup" state=<<contextmenu-state>> position={{{[<contextmenu-state>get[position]]}}} tag="div">
 	<div class={{{tc-drop-down sq-contextmenu [<contextmenu-state>get[position]match[right]then[sq-contextmenu-alignright]else[]] +[join[ ]]}}}>
 		<$macrocall $name="menu-item" title="insert node above" actions="""<$macrocall $name="add-node-actions" insertPosition="match"/>""" />
 		<$macrocall $name="menu-item" title="insert subnode below" actions="""<$macrocall $name="add-child-node-actions"/>""" />
@@ -35,4 +35,4 @@ type: text/vnd.tiddlywiki
 			</$list>
 		</$let>
 	</div>
-</$reveal>
+</$reveal></$reveal>

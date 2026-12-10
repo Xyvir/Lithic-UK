@@ -1,0 +1,13 @@
+title: $:/lithic/styles/read-only
+tags: $:/tags/Stylesheet
+type: text/css
+
+/* Affordances that are drawn rather than listed. The module adds the
+   lithic-read-only class to the body of a published read-only file.
+
+   The streams "add node" button lives in the outliner's node list, which is
+   an upstream template this repo does not override, so it is hidden here
+   instead of by a read-only branch in that template. */
+.lithic-read-only .stream-node-control-addnew {
+	display: none;
+}

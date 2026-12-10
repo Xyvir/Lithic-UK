@@ -1,7 +1,7 @@
 title: $:/lithic/exporters/export-to-new-wiki
 tags: $:/tags/Exporter
 extension: .html
-description: Export to HTML App
+description: HTML App
 filename: lith_<<now "0MM-0DD-YY_0hh꞉0mm_0ss">>s
 code-body: yes
 

@@ -10,7 +10,7 @@ title: $:/plugins/sq/streams/templates/stream-row-template
 	actions=<<stream-drop-actions>>
 	tag="div"
 	class={{{ stream-droppable [list[!!stream-list]is[tiddler]then[]else[stream-row-nochildren]] +[join[ ]]}}}
-	enable={{{[<drag-title-nextsibling-state>get[text]match<currentTiddler>then[no]] ~[<enable-dnd>]}}}
+	enable={{{[[$:/status/IsReadOnly]get[text]match[yes]then[no]] ~[<drag-title-nextsibling-state>get[text]match<currentTiddler>then[no]] ~[<enable-dnd>]}}}
 	disabledClass="stream-node-disabled"
 	data-node-title=<<currentTiddler>>
 >
@@ -24,6 +24,7 @@ title: $:/plugins/sq/streams/templates/stream-row-template
 		<$draggable
 			tag="div"
 			tiddler=<<currentTiddler>>
+			enable={{{[[$:/status/IsReadOnly]get[text]match[yes]then[no]else[yes]]}}}
 			startactions=<<node-drag-start-actions>>
 			endactions=<<node-drag-end-actions>>
 			class="stream-node-control sq-contextmenu-container"

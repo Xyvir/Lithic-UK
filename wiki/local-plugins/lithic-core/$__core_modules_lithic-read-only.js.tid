@@ -1,0 +1,180 @@
+title: $:/plugins/xyvir/lithic-core/read-only.js
+type: application/javascript
+module-type: startup
+
+/*\
+title: $:/plugins/xyvir/lithic-core/read-only.js
+type: application/javascript
+module-type: startup
+
+Read-only mode for the "HTML App (read only)" export.
+
+The read-only exporter writes a real tiddler called $:/lithic/read-only into
+the exported file's store. The plugin ships that same title, so an ordinary
+wiki holds it only as a shadow and wiki.tiddlerExists() stays false. In the
+exported file it is a real tiddler, and this module switches the wiki to
+reading.
+
+Read-only means "no edit", not "no interaction". A reader still opens and
+closes notes, folds them, searches, follows links and arranges the sidebar;
+what it refuses is a change to the notes themselves and the controls that
+would make one.
+
+What it does, and why:
+  * sets $:/status/IsReadOnly, which the core drafts list and the streams
+    patch already test before they open an editor;
+  * hides the controls that create, edit, delete, import or publish, through
+    the two visibility config namespaces core reads;
+  * prunes the tiddler context menu to the three things a reader can do with
+    a note (spotlight, copy text, copy public share url);
+  * turns the page-wide drop zone off, so no drop bar is painted across the
+    top for an import that would be refused anyway;
+  * marks the body element with lithic-read-only, the hook the read-only
+    stylesheet uses for affordances that are drawn rather than listed;
+  * refuses notes to any write, while system tiddlers keep working, because
+    the story list, the fold state and the sidebar state are all system
+    tiddlers and browsing is made of them;
+  * empties $:/config/SaverFilter, so the config this module forces can never
+    show up as an unsaved change in a file that has nowhere to be saved.
+
+The sidebar is deliberately left as the author arranged it: which sections a
+published site shows is a choice made with the Edit sidebar toggle before the
+export, not something this module decides.
+\*/
+(function() {
+
+"use strict";
+
+exports.name = "lithic-read-only";
+exports.platforms = ["browser"];
+exports.after = ["story"];
+exports.synchronous = true;
+
+// A real tiddler with this title is what marks the file as read-only.
+var MARKER = "$:/lithic/read-only";
+
+// Controls that create, edit, delete or publish.
+var HIDDEN_CONTROLS = [
+	"$:/core/ui/Buttons/new-tiddler",
+	"$:/core/ui/Buttons/new-image",
+	"$:/core/ui/Buttons/new-here",
+	"$:/core/ui/Buttons/new-journal-here",
+	"$:/plugins/tiddlywiki/markdown/new-markdown-button",
+	"$:/core/ui/Buttons/import",
+	"$:/core/ui/Buttons/save-wiki",
+	"$:/core/ui/Buttons/export-page",
+	"$:/core/ui/Buttons/edit",
+	"$:/core/ui/Buttons/delete",
+	"$:/core/ui/Buttons/clone",
+	"$:/core/ui/Buttons/manager",
+	"$:/core/ui/Buttons/tag-manager",
+	"$:/core/ui/Buttons/control-panel",
+	"$:/core/ui/Buttons/palette",
+	"$:/core/ui/Buttons/theme",
+	"$:/core/ui/Buttons/storyview",
+	"$:/core/ui/Buttons/layout",
+	"$:/core/ui/Buttons/encryption",
+	"$:/themes/nico/notebook/ui/Buttons/SwitchPalette",
+	"$:/lithic/buttons/FullscreenWhiteboard",
+	"$:/lithic/ui/RevertButton",
+	"$:/lithic/ui/buttons/favorite"
+];
+
+// A control is hidden whichever bar draws it.
+var VISIBILITY_NAMESPACES = [
+	"$:/config/PageControlButtons/Visibility/",
+	"$:/config/ViewToolbarButtons/Visibility/"
+];
+
+// Tiddler context menu entries a reader must not be offered. Each entry is a
+// config tiddler whose text field is "show" when it appears, and the menu
+// widget reads that field when it builds the list, so the entry is copied with
+// its caption and icon and only its text changed. What stays: spotlight
+// (close-other-tiddlers), copy text and copy public share url.
+var HIDDEN_CONTEXT_MENU = [
+	"$:/config/tiddlercontextmenu/edit-tiddler",
+	"$:/config/tiddlercontextmenu/delete-tiddler",
+	"$:/config/tiddlercontextmenu/clone-tiddler",
+	"$:/config/tiddlercontextmenu/copy-embed",
+	"$:/config/tiddlercontextmenu/copy-link"
+];
+
+// Messages that would open a creator or an editor are refused before they
+// can draw a control that then does nothing.
+var BLOCKED_MESSAGES = [
+	"tm-edit-tiddler",
+	"tm-new-tiddler",
+	"tm-delete-tiddler",
+	"tm-rename-tiddler",
+	"tm-save-tiddler",
+	"tm-import-tiddlers"
+];
+
+exports.startup = function() {
+	var wiki = $tw.wiki;
+	if(!wiki.tiddlerExists(MARKER)) {
+		return;
+	}
+	// Nothing can be saved, so nothing is a pending change.
+	wiki.addTiddler({title: "$:/config/SaverFilter",text: ""});
+	wiki.addTiddler({title: "$:/status/IsReadOnly",text: "yes"});
+	// The page drop zone is how a file is imported, and it paints a drop bar
+	// across the top of the window while a file is over it. No switch, no bar.
+	wiki.addTiddler({title: "$:/config/DragAndDrop/Enable",text: "no"});
+	$tw.utils.each(HIDDEN_CONTROLS,function(title) {
+		$tw.utils.each(VISIBILITY_NAMESPACES,function(namespace) {
+			wiki.addTiddler({title: namespace + title,text: "hide"});
+		});
+	});
+	$tw.utils.each(HIDDEN_CONTEXT_MENU,function(title) {
+		var entry = wiki.getTiddler(title);
+		wiki.addTiddler(new $tw.Tiddler(entry || {}, {title: title,text: "hide"}));
+	});
+	if(document.body) {
+		document.body.classList.add("lithic-read-only");
+	}
+	$tw.utils.each(BLOCKED_MESSAGES,function(name) {
+		$tw.rootWidget.addEventListener(name,function() {
+			return false;
+		});
+	});
+	// Notes are the wiki's content, so no write reaches them. System
+	// tiddlers stay writable: they are how a reader moves around.
+	var addTiddler = wiki.addTiddler,
+		deleteTiddler = wiki.deleteTiddler;
+	wiki.addTiddler = function(tiddler) {
+		if(!isSystemTiddler(titleOf(tiddler))) {
+			return;
+		}
+		return addTiddler.apply(wiki,arguments);
+	};
+	wiki.deleteTiddler = function(title) {
+		if(!isSystemTiddler(title)) {
+			return null;
+		}
+		return deleteTiddler.apply(wiki,arguments);
+	};
+};
+
+// Widgets hand addTiddler a $tw.Tiddler, whose title is fields.title; the
+// editor and the importers hand it a plain object. Reading only .title let
+// every Tiddler through to the guard as an undefined title, which silently
+// blocked the sidebar, the search box and every other piece of view state.
+function titleOf(tiddler) {
+	if(typeof tiddler === "string") {
+		return tiddler;
+	}
+	if(!tiddler) {
+		return undefined;
+	}
+	if(tiddler.fields && typeof tiddler.fields.title === "string") {
+		return tiddler.fields.title;
+	}
+	return typeof tiddler.title === "string" ? tiddler.title : undefined;
+}
+
+function isSystemTiddler(title) {
+	return typeof title === "string" && title.indexOf("$:/") === 0;
+}
+
+})();

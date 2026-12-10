@@ -4,7 +4,7 @@
     "description": "The foundational logic and UI framework for the Lithic edition. Provides essential UI overrides and global session management filters.",
     "name": "Lithic Core",
     "plugin-type": "plugin",
-    "version": "0.0.13",
+    "version": "0.0.14",
     "modified": "20260109181242713",
     "author": "Xyvir",
     "plugin-priority": "2"

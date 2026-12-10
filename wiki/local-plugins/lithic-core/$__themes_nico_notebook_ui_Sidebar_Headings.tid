@@ -31,6 +31,7 @@ type: text/vnd.tiddlywiki
       </$reveal>
     </div>
 
+    <$reveal type="nomatch" state="$:/status/IsReadOnly" text="yes">
     <$button class="tc-btn-invisible lithic-commands-toggle-btn" tooltip="Tweak Sidebar">
       <%if [[$:/state/lithic/tweak-sidebar]get[text]match[yes]] %>
         <!-- Exiting tweak mode: save changes -->
@@ -47,6 +48,7 @@ type: text/vnd.tiddlywiki
          <div class="lithic-nut"><div class="lithic-nut-hole"></div></div>
       </div>
     </$button>
+    </$reveal>
 
     {{$:/lithic/ui/SideBarSegments/Favorites}}
 
