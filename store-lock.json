@@ -3,10 +3,12 @@
     "url": "https://github.com/Xyvir/circuitjs1_tauri/releases/latest/download/circuitjs-site.zip",
     "entry": "circuitjs.html",
     "files": 411,
-    "textBytes": 3353653,
-    "bytes": 1028790,
-    "assetSha256": "11b9ff1601294811a321e47c23ae54a91075d2019cbc5103ddf98bc22838e295",
-    "bodySha256": "116ed729c77656f43b7c42e06944a083446324610c6d6a3aa32cd9951ba73e3e",
+    "textBytes": 3315621,
+    "bytes": 992783,
+    "assetSha256": "90f4179b47a023edc02a8130f92f8c4a4be5066f2e1042fca97f8e082d588b6f",
+    "bodySha256": "b27697ab0f587234b48f94394f7a716382b2312e4f9aa3b9cccebb72c28481fc",
+    "etag": "\"0x8DF59656DBC9686\"",
+    "lastModified": "Sun, 13 Dec 2026 22:07:07 GMT",
     "licence": {
       "target": "wiki/local-plugins/lithic-circuitjs/copying.tid",
       "bodySha256": "11c4a8b414a534365f02da7dad9dc3e471d35b15ed31df9d4006fb2a144c4443"
