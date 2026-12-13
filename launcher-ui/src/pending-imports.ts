@@ -88,6 +88,43 @@ export function tagRootDogear(tiddlers: PendingTiddler[]): PendingTiddler[] {
 }
 
 /**
+ * The query a read-only share link carries, and the tiddler that answers it.
+ *
+ * `?read-only=true` beside `?json=` or `?url=` asks for the same content without an editor.
+ * The engines' read-only module (`lithic-core/read-only.js`) acts on a *real* tiddler called
+ * `$:/lithic/read-only`, which is the one check a file cannot fake with a shadow, so the
+ * launcher answers the query by putting that tiddler in the payload rather than by reaching
+ * into the wiki after it boots. Read with no value (`?read-only`) as well, since that is how
+ * somebody types a link by hand, and `false` or `0` is how they take it off again.
+ */
+export const READ_ONLY_PARAM = 'read-only';
+
+const READ_ONLY_KEYS = [READ_ONLY_PARAM, 'readonly'];
+const READ_ONLY_ON = new Set(['', 'true', '1', 'yes']);
+
+export function readOnlyRequested(params: Pick<URLSearchParams, 'has' | 'get'>): boolean {
+  return READ_ONLY_KEYS.some(
+    (key) => params.has(key) && READ_ONLY_ON.has((params.get(key) ?? '').trim().toLowerCase())
+  );
+}
+
+/** The title the read-only module tests for. See `withReadOnlyMarker`. */
+export const READ_ONLY_MARKER = '$:/lithic/read-only';
+
+/**
+ * The payload plus the tiddler that turns the wiki it opens into a reader.
+ *
+ * Appended rather than prepended, because the root of a shared payload is the first tiddler
+ * (`tagRootDogear` put it there) and the story river opens on it. A payload that already
+ * carries the marker is left alone, so a link shared *from* a read-only file stays read-only
+ * without gaining a second copy of the same title.
+ */
+export function withReadOnlyMarker(tiddlers: PendingTiddler[]): PendingTiddler[] {
+  if (tiddlers.some((tiddler) => tiddler.title === READ_ONLY_MARKER)) return tiddlers;
+  return [...tiddlers, { title: READ_ONLY_MARKER, type: 'text/vnd.tiddlywiki', text: 'yes' }];
+}
+
+/**
  * Parse a payload blob that may be either a JSON tiddler array or a .lith
  * monolith. Used for remote (?url=) payloads and the intro.
  */

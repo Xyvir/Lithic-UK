@@ -13,7 +13,10 @@ import {
   pinCachedTiddler,
   sharedPayload,
   sharedTitle,
-  SHARED_TITLE_LIMIT
+  SHARED_TITLE_LIMIT,
+  readOnlyRequested,
+  withReadOnlyMarker,
+  READ_ONLY_MARKER
 } from './pending-imports.ts';
 
 test('parsePayloadText parses JSON arrays and lith monoliths', () => {
@@ -254,5 +257,25 @@ test('sharedTitle prefers the sender title and falls back to the first content l
   assert.equal(sharedTitle('From The Sender', 'From the content'), 'From The Sender');
   assert.equal(sharedTitle('', '\n\nFrom the content'), 'From the content');
   assert.equal(sharedTitle('', ''), '');
+});
+
+// The query a read-only share link carries. A value-less `?read-only` counts, because that is how
+// somebody types it by hand, and `false` is how they take it off again.
+test('readOnlyRequested reads the query a read-only share link carries', () => {
+  assert.equal(readOnlyRequested(new URLSearchParams('json=W10&read-only=true')), true);
+  assert.equal(readOnlyRequested(new URLSearchParams('url=%2Fa.lith&readonly=1')), true);
+  assert.equal(readOnlyRequested(new URLSearchParams('read-only')), true);
+  assert.equal(readOnlyRequested(new URLSearchParams('json=W10&read-only=false')), false);
+  assert.equal(readOnlyRequested(new URLSearchParams('json=W10')), false);
+});
+
+// Appended, not prepended: the first tiddler is the root the story river opens on. A payload that
+// already carries the marker is left alone, so a link shared from a read-only file stays read-only.
+test('withReadOnlyMarker appends the tiddler the read-only module tests for', () => {
+  const payload = [{ title: 'A', text: 'hi' }];
+  const marked = withReadOnlyMarker(payload);
+  assert.equal(marked[0].title, 'A');
+  assert.deepEqual(marked[1], { title: READ_ONLY_MARKER, type: 'text/vnd.tiddlywiki', text: 'yes' });
+  assert.equal(withReadOnlyMarker(marked), marked);
 });
 

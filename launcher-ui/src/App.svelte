@@ -100,6 +100,8 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     isPayloadShareUrl,
     pinCachedTiddler,
     sharedPayload,
+    readOnlyRequested,
+    withReadOnlyMarker,
     type PendingTiddler
   } from './pending-imports';
 
@@ -4225,6 +4227,10 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     const b64Json = params.get('json') ?? params.get('lith');
     const remoteUrl = params.get('url');
     if (!remoteUrl && !b64Json) return;
+    // A link may ask to be read rather than edited. The answer is a tiddler in the payload,
+    // not a switch on this page: the engine's read-only module tests for a real tiddler, and
+    // the payload is the one thing that reaches the wiki before it boots.
+    const readOnly = readOnlyRequested(params);
     let payload: PendingTiddler[] | null = null;
     try {
       payload = remoteUrl ? await fetchRemotePayload(remoteUrl) : decodePayloadParam(b64Json!);
@@ -4235,7 +4241,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
       // Clear the query params to prevent a reload loop, then boot a fresh
       // wiki with the shared payload queued for injection.
       window.history.replaceState({}, document.title, window.location.pathname);
-      pendingImports = payload;
+      pendingImports = readOnly ? withReadOnlyMarker(payload) : payload;
       report(copy.pending.sharedReady(payload.length));
       await blankLith();
     } else {

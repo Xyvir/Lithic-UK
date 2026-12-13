@@ -301,6 +301,7 @@ This widgets implements context menus to tiddlers
                 this.dispatchEvent({ type: action, event: event });
                 break;
             case "lithic-copy-share-url":
+            case "lithic-copy-readonly-share-url":
                 var exportData = [];
                 var filter = "[[" + targ + "]] [[" + targ + "]get-stream-nodes[]]";
                 var tiddlerTitles = $tw.wiki.filterTiddlers(filter);
@@ -336,7 +337,10 @@ This widgets implements context menus to tiddlers
                 }
                 var jsonPayload = JSON.stringify(exportData);
                 var encodedPayload = btoa(unescape(encodeURIComponent(jsonPayload)));
-                var shareUrl = "https://lithic.uk/?json=" + encodedPayload;
+                // The read-only entry names the same payload and adds the query the launcher
+                // reads to open it without an editor (see readOnlyRequested in pending-imports).
+                var shareUrl = "https://lithic.uk/?json=" + encodedPayload
+                    + (action === "lithic-copy-readonly-share-url" ? "&read-only=true" : "");
 
                 // --- RICH CLIPBOARD IMPLEMENTATION START ---
                 var linkText = targ + " on Lithic.uk";

@@ -91,13 +91,16 @@ var VISIBILITY_NAMESPACES = [
 // config tiddler whose text field is "show" when it appears, and the menu
 // widget reads that field when it builds the list, so the entry is copied with
 // its caption and icon and only its text changed. What stays: spotlight
-// (close-other-tiddlers), copy text and copy public share url.
+// (close-other-tiddlers), copy text and copy public share url. The read-only
+// share link is hidden with the rest: a reader of a published file has no
+// launcher to open the link in.
 var HIDDEN_CONTEXT_MENU = [
 	"$:/config/tiddlercontextmenu/edit-tiddler",
 	"$:/config/tiddlercontextmenu/delete-tiddler",
 	"$:/config/tiddlercontextmenu/clone-tiddler",
 	"$:/config/tiddlercontextmenu/copy-embed",
-	"$:/config/tiddlercontextmenu/copy-link"
+	"$:/config/tiddlercontextmenu/copy-link",
+	"$:/config/tiddlercontextmenu/copy-readonly-share-url"
 ];
 
 // Messages that would open a creator or an editor are refused before they

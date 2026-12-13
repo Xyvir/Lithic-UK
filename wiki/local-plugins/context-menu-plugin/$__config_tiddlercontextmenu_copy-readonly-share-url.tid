@@ -1,0 +1,7 @@
+caption: copy read-only share url
+icon: $:/core/images/globe
+tags: $:/tags/tiddlercontextmenu
+title: $:/config/tiddlercontextmenu/copy-readonly-share-url
+tm-message: lithic-copy-readonly-share-url
+text: show
+type: text/vnd.tiddlywiki
