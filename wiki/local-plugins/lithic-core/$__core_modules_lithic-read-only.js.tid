@@ -35,7 +35,13 @@ What it does, and why:
     the story list, the fold state and the sidebar state are all system
     tiddlers and browsing is made of them;
   * empties $:/config/SaverFilter, so the config this module forces can never
-    show up as an unsaved change in a file that has nowhere to be saved.
+    show up as an unsaved change in a file that has nowhere to be saved;
+  * reads the request from $:/info/url/search, the tiddler the info module
+    writes before startup, so a link can ask for the reading stance with
+    ?read-only, ?read-only=true, ?read-only=1 or ?read-only=yes and a file
+    served from a static host needs no launcher to be read. The marker is not
+    added: the stance is what the link asked for, and nothing in the file
+    changes because a reader opened it.
 
 The sidebar is deliberately left as the author arranged it: which sections a
 published site shows is a choice made with the Edit sidebar toggle before the
@@ -114,9 +120,24 @@ var BLOCKED_MESSAGES = [
 	"tm-import-tiddlers"
 ];
 
+// A link can ask for the reading stance without carrying the marker. The query
+// is read from $:/info/url/search, the tiddler the info module writes before
+// startup runs, so nothing here touches the DOM and the request is visible in
+// the wiki itself. ?read-only, =true, =1 and =yes ask for it; =false and =0 do
+// not, and so does no query at all.
+function queryAsksToRead(wiki) {
+	var query = wiki.getTiddlerText("$:/info/url/search") || "",
+		match = /(?:^|[?&])read-?only(?:=([^&]*))?(?=&|$)/i.exec(query),
+		value = match ? (match[1] || "").toLowerCase() : null;
+	if(value === null) {
+		return false;
+	}
+	return value === "" || value === "true" || value === "1" || value === "yes";
+}
+
 exports.startup = function() {
 	var wiki = $tw.wiki;
-	if(!wiki.tiddlerExists(MARKER)) {
+	if(!wiki.tiddlerExists(MARKER) && !queryAsksToRead(wiki)) {
 		return;
 	}
 	// Nothing can be saved, so nothing is a pending change.
