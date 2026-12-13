@@ -69,6 +69,21 @@
         "requires-reload": "yes"
     },
     {
+        "title": "$:/plugins/xyvir/lithic-circuitjs",
+        "description": "Optional circuit simulator. The <$circuitjs> widget runs Falstad's CircuitJS1 inside a Lith, drawn in an iframe from an app bundled into this plugin. Store only: no Lithic build lists this plugin, so it ships to a wiki only when a reader installs it from the Lithic Plugin Library.",
+        "author": "Lithic",
+        "core-version": ">=5.0.0",
+        "version": "0.1.0",
+        "plugin-type": "plugin",
+        "list": "readme",
+        "priority": "2",
+        "carrier": false,
+        "dependents": "",
+        "type": "application/json",
+        "readme": "This plugin adds one widget:\n\n```\n<$circuitjs height=\"520\"/>\n```\n\nIt draws Falstad's CircuitJS1 in a frame, with the full editor. Draw a circuit, run it, watch the scopes. Nothing is fetched when it runs: the whole app is inside this plugin, so it works offline and from a local file.\n\n''This plugin is optional.'' The shipped Lithic wiki does not carry it, and no build lists it. It arrives only when you install it from the Lithic Plugin Library.\n\n!! Attributes\n\n|!Name|!Default|!Meaning|\n|height|520|Height of the frame in pixels|\n|title|Circuit simulator|Name a screen reader reads for the frame|\n\n!! What to expect\n\n* Each frame is its own simulator. Two widgets on a page do not share a circuit.\n* The frame loads when it scrolls into view, so a long Lith is not slowed by simulators further down.\n* A circuit you draw lives in this browser's storage for this page. Export the circuit as text if you want it in a note.\n\n!! Licence\n\nCircuitJS1 is free software under the GNU General Public License, version 2 or later. The full text is in [[$:/plugins/xyvir/lithic-circuitjs/COPYING]]. The source is Lithic's fork of [[circuitjs1_tauri|https://github.com/Xyvir/circuitjs1_tauri]].",
+        "requires-reload": "yes"
+    },
+    {
         "created": "20260109181217294",
         "title": "$:/plugins/xyvir/lithic-core",
         "description": "The foundational logic and UI framework for the Lithic edition. Provides essential UI overrides and global session management filters.",
