@@ -1,0 +1,373 @@
+title: $:/plugins/xyvir/lithic-circuitjs/widget.js
+type: application/javascript
+module-type: widget
+
+/*
+title: $:/plugins/xyvir/lithic-circuitjs/widget.js
+type: application/javascript
+module-type: widget
+author: Lithic 2026-12-13
+
+The <$circuitjs> widget: Falstad's CircuitJS1 in a frame.
+
+The app is not served from anywhere. `npm run vendor:store` bakes a whole site build into ONE
+tiddler (`circuitjs-app`), as JSON: an entry HTML plus every file beside it. This widget assembles
+a single self-contained document from that JSON — scripts and stylesheets inlined, fonts and images
+as data URIs, and a small shim in front that answers the app's fetch and XHR calls from the same
+map — and hands the result to an iframe with `srcdoc`. That is why the plugin works over `file://`
+and with the network disconnected, which a frame pointing at a relative path could not.
+
+The build already refuses an archive that loads from another host or splits its JavaScript into
+chunks (see scripts/vendor-store-plugin.mjs). The checks here are the same ones again, because a
+tiddler can be imported from a wiki that never ran that script.
+*/
+
+(function() {
+    // jslint node: true, browser: true
+    // global $tw: false
+    'use strict';
+
+    var Widget,
+        APP_TITLE = '$:/plugins/xyvir/lithic-circuitjs/circuitjs-app',
+        DEFAULT_HEIGHT = 520,
+        DEFAULT_TITLE = 'Circuit simulator';
+
+    try {
+        Widget = require('$:/core/modules/widgets/widget.js').widget;
+    } catch (bootDepErr) {
+        console.warn('[lithic-circuitjs] core widget module missing; <$circuitjs> disabled.');
+        return;
+    }
+
+    function escapeHtml(text) {
+        if (text === null || text === undefined) return '';
+        return String(text)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    // A reference that already names a scheme (data:, blob:, https:) or a protocol-relative host.
+    function isRemote(ref) {
+        return /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(ref || '');
+    }
+
+    function resolvePath(basePath, ref) {
+        if (!ref) return '';
+        var clean = String(ref).split('#')[0].split('?')[0];
+        if (isRemote(clean)) return clean;
+        var base = basePath.split('/');
+        base.pop();
+        var parts = clean.split('/');
+        for (var i = 0; i < parts.length; i++) {
+            var part = parts[i];
+            if (!part || part === '.') continue;
+            if (part === '..') { base.pop(); continue; }
+            base.push(part);
+        }
+        return base.join('/');
+    }
+
+    function attrValue(attrs, name) {
+        var match = new RegExp('(?:^|\\s)' + name + '\\s*=\\s*("([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i').exec(attrs || '');
+        if (!match) return null;
+        return match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : match[4]);
+    }
+
+    function withoutAttrs(attrs, names) {
+        var out = attrs || '';
+        for (var i = 0; i < names.length; i++) {
+            // The value is optional: `crossorigin` and `defer` are bare attributes, and a pattern
+            // that insists on `=` would leave them behind on the inlined tag.
+            out = out.replace(
+                new RegExp('(?:^|\\s)' + names[i] + '(?![-\\w])(?:\\s*=\\s*("[^"]*"|\'[^\']*\'|[^\\s>]+))?', 'gi'),
+                ''
+            );
+        }
+        // Room left between the kept attributes is harmless in HTML but ugly in a source view,
+        // and this string ends up in somebody's page source sooner or later.
+        return out.replace(/\s+/g, ' ').replace(/\s+$/, '');
+    }
+
+    function fileText(app, key) {
+        var file = app.files[key];
+        return file && file.text !== undefined ? file.text : null;
+    }
+
+    function dataUri(file) {
+        if (file.b64 !== undefined) return 'data:' + file.mime + ';base64,' + file.b64;
+        return 'data:' + file.mime + ';charset=utf-8,' + encodeURIComponent(file.text);
+    }
+
+    // A stylesheet carries its fonts and background images the same way the page does.
+    function inlineCss(css, cssPath, app) {
+        return css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, function(match, quote, ref) {
+            if (!ref || isRemote(ref) || ref.charAt(0) === '#') return match;
+            var key = resolvePath(cssPath, ref);
+            var file = app.files[key];
+            return file ? 'url(' + dataUri(file) + ')' : match;
+        });
+    }
+
+    /**
+     * The shim in front of the app. It answers requests from the baked map, so a file the app
+     * expects to fetch (an example circuit, a locale table, a font manifest) arrives without a
+     * server. Anything it does not know about goes to the real fetch, which fails offline, as it
+     * should: the build refuses archives that need a host.
+     */
+    function buildShim(files) {
+        var json = JSON.stringify(files).replace(/</g, '\\u003c').replace(/\u2028|\u2029/g, '');
+        return [
+            '(function(){',
+            'var files = ' + json + ';',
+            'var names = Object.keys(files);',
+            'function bytesOf(b64){var bin=atob(b64),out=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)out[i]=bin.charCodeAt(i);return out;}',
+            'function tailOf(name, n){ var parts = name.split("/"); return parts.slice(Math.max(0, parts.length - n)).join("/"); }',
+            'function keyOf(url){',
+            '  var raw;',
+            '  try { raw = String(url); } catch (e) { return ""; }',
+            '  var clean = raw.split("#")[0].split("?")[0];',
+            '  clean = clean.replace(/^[a-z][a-z0-9+.-]*:/i, "").replace(/^\\/\\/[^\\/]*/, "").replace(/^\\/+/, "");',
+            '  if (files[clean]) return clean;',
+            // The app works out its own directory from its script URL, which an inlined
+            // script does not have, and under srcdoc even that resolves oddly, so a request
+            // can arrive with more or fewer leading segments than the baked path has.
+            // Comparing the last two segments covers "locale/en.txt" against
+            // "circuitjs/locale/en.txt"; the longest winning name breaks ties.
+            '  var best = "";',
+            '  for (var i = 0; i < names.length; i++) {',
+            '    var name = names[i];',
+            '    var hit = clean === name || clean.slice(-(name.length + 1)) === "/" + name;',
+            '    if (!hit) { var short = tailOf(name, 2); hit = clean === short || clean.slice(-(short.length + 1)) === "/" + short; }',
+            '    if (hit && name.length > best.length) best = name;',
+            '  }',
+            '  if (best) return best;',
+            // Last resort, by file name alone: the app asks for "setuplist.txt" beside a page
+            // whose own directory is unknown in a frame, while the baked copy is
+            // "circuitjs/setuplist.txt". Ambiguous names resolve to the longest path.
+            '  for (var j = 0; j < names.length; j++) {',
+            '    var other = names[j];',
+            '    var base = tailOf(other, 1);',
+            '    if ((clean === base || clean.slice(-(base.length + 1)) === "/" + base) && other.length > best.length) best = other;',
+            '  }',
+            '  return best;',
+            '}',
+            'function bodyOf(name){var f=files[name];if(!f)return null;return f.b64!==undefined?bytesOf(f.b64):f.text;}',
+            'var realFetch = window.fetch ? window.fetch.bind(window) : null;',
+            'window.fetch = function(input){',
+            '  var url = typeof input === "string" ? input : (input && input.url) || "";',
+            '  var name = keyOf(url);',
+            '  var body = name ? bodyOf(name) : null;',
+            '  if (body === null) { if (realFetch) return realFetch(input); return Promise.reject(new Error("lithic-circuitjs: not in this app: " + url)); }',
+            '  return Promise.resolve(new Response(body, { status: 200, headers: { "Content-Type": files[name].mime || "application/octet-stream" } }));',
+            '};',
+            'var XHR = window.XMLHttpRequest;',
+            'if (XHR) {',
+            '  var realOpen = XHR.prototype.open;',
+            '  XHR.prototype.open = function(method, url){ this.__lithicName = keyOf(url); this.__lithicServed = !!this.__lithicName; if (!this.__lithicServed) return realOpen.apply(this, arguments); };',
+            '  XHR.prototype.send = function(){',
+            '    var self = this;',
+            '    if (!self.__lithicServed) return;',
+            '    var name = self.__lithicName, file = files[name], body = bodyOf(name);',
+            '    self.status = 200; self.statusText = "OK"; self.readyState = 4;',
+            '    self.responseText = typeof body === "string" ? body : "";',
+            '    self.response = self.responseType === "arraybuffer" ? (body && body.buffer ? body.buffer : new ArrayBuffer(0)) : self.responseText;',
+            '    self.getResponseHeader = function(){ return file.mime || "text/plain"; };',
+            '    self.getAllResponseHeaders = function(){ return "content-type: " + (file.mime || "text/plain"); };',
+            '    setTimeout(function(){ try { if (self.onreadystatechange) self.onreadystatechange(); } catch (e) {} try { if (self.onload) self.onload(); } catch (e) {} }, 0);',
+            '  };',
+            '}',
+            'try {',
+            '  var sw = navigator.serviceWorker;',
+            '  if (sw) {',
+            '    try { sw.register = function(){ return Promise.resolve({}); }; } catch (e) {}',
+            '    try { sw.getRegistrations = function(){ return Promise.resolve([]); }; } catch (e) {}',
+            // `ready` throws outright where service workers cannot exist (a file:// page,
+            // an opaque origin), so it answers with a promise that simply never settles.
+            '    try { Object.defineProperty(sw, "ready", { configurable: true, get: function(){ return new Promise(function(){}); } }); } catch (e) {}',
+            '  }',
+            '} catch (e) {}',
+            '})();'
+        ].join('\n');
+    }
+
+    /**
+     * Assemble one self-contained document from the baked app. Exported for the same reason the
+     * mermaid wrapper keeps its helpers readable: this is the part that can be wrong in a way the
+     * page only shows later, so it can be exercised without a wiki.
+     */
+    function assembleDocument(app, options) {
+        if (!app || !app.files || !app.entry) throw new Error('the bundled app is empty or malformed');
+        var entryFile = app.files[app.entry];
+        if (!entryFile || entryFile.text === undefined) throw new Error('the bundled app has no entry page');
+
+        var problems = [];
+        var used = {};
+        var html = entryFile.text;
+
+        // <script src>: inline, keeping type="module" and any other attribute but the load.
+        html = html.replace(/<script\b([^>]*)>\s*<\/script>/gi, function(match, attrs) {
+            var src = attrValue(attrs, 'src');
+            if (!src) return match;
+            if (isRemote(src)) { problems.push('script from another host: ' + src); return match; }
+            var key = resolvePath(app.entry, src);
+            var code = fileText(app, key);
+            if (code === null) { problems.push('missing script: ' + src); return match; }
+            if (/\bimport\s*\(\s*["']\.{0,2}\//.test(code)) problems.push('script fetches its own chunks: ' + src);
+            used[key] = true;
+            return '<script' + withoutAttrs(attrs, ['src', 'crossorigin', 'integrity']) + '>\n' + code + '\n</script>';
+        });
+
+        // <link rel="stylesheet">: inline. Other local links (preload, manifest) would 404, so drop them.
+        html = html.replace(/<link\b([^>]*?)\/?>/gi, function(match, attrs) {
+            var href = attrValue(attrs, 'href');
+            var rel = (attrValue(attrs, 'rel') || '').toLowerCase();
+            if (!href) return match;
+            if (isRemote(href)) {
+                if (rel.indexOf('stylesheet') !== -1) problems.push('stylesheet from another host: ' + href);
+                return rel.indexOf('icon') !== -1 ? match : '';
+            }
+            var key = resolvePath(app.entry, href);
+            var file = app.files[key];
+            if (!file) return '';
+            if (rel.indexOf('stylesheet') !== -1 && file.text !== undefined) {
+                used[key] = true;
+                return '<style>\n' + inlineCss(file.text, key, app).replace(/<\/style/gi, '<\\/style') + '\n</style>';
+            }
+            if (rel.indexOf('icon') !== -1) { used[key] = true; return '<link rel="icon" href="' + dataUri(file) + '">'; }
+            return '';
+        });
+
+        // Images in the markup.
+        html = html.replace(/(<(?:img|source)\b[^>]*?\ssrc=)(["'])([^"']+)\2/gi, function(match, head, quote, ref) {
+            if (isRemote(ref)) { problems.push('image from another host: ' + ref); return match; }
+            var key = resolvePath(app.entry, ref);
+            var file = app.files[key];
+            if (!file) return match;
+            used[key] = true;
+            return head + quote + dataUri(file) + quote;
+        });
+
+        // Everything else the app might fetch gets handed to the shim. The entry page is never
+        // fetched by the app, and carrying it would duplicate the whole document inside itself.
+        var served = {};
+        Object.keys(app.files).forEach(function(name) {
+            if (used[name] || name === app.entry) return;
+            served[name] = app.files[name];
+        });
+
+        var shim = '<script>\n' + buildShim(served) + '\n</script>';
+        if (/<head\b[^>]*>/i.test(html)) {
+            html = html.replace(/<head\b([^>]*)>/i, '<head$1>\n' + shim);
+        } else if (/<html\b[^>]*>/i.test(html)) {
+            html = html.replace(/<html\b([^>]*)>/i, '<html$1>\n' + shim);
+        } else {
+            html = shim + html;
+        }
+
+        if (!/^\s*<!doctype/i.test(html)) html = '<!doctype html>\n' + html;
+        if (problems.length) {
+            throw new Error(problems.join('; '));
+        }
+        return html;
+    }
+
+    function errorBox(title, detail) {
+        return '<div style="border-left:3px solid var(--lithic-c-code-warn);background:var(--lithic-c-note-bg);padding:8px 12px;">' +
+            '<p><strong>' + escapeHtml(title) + '</strong></p>' +
+            '<p style="margin:0;font-size:13px;color:var(--lithic-c-foreground-muted);">' + escapeHtml(detail) + '</p>' +
+            '</div>';
+    }
+
+    var CircuitJsWidget = function(parseTreeNode, options) {
+        this.initialise(parseTreeNode, options);
+    };
+    CircuitJsWidget.prototype = new Widget();
+
+    CircuitJsWidget.prototype.render = function(parent, nextSibling) {
+        this.parentDomNode = parent;
+        this.computeAttributes();
+        this.execute();
+
+        var wrapper = this.document.createElement('div');
+        wrapper.className = 'lithic-circuitjs';
+        parent.insertBefore(wrapper, nextSibling);
+        this.domNodes.push(wrapper);
+
+        if (!$tw.browser) {
+            wrapper.innerHTML = errorBox('Circuit simulator', 'It runs in a browser.');
+            return;
+        }
+
+        var height = parseInt(this.getAttribute('height', String(DEFAULT_HEIGHT)), 10);
+        if (!isFinite(height) || height < 120) height = DEFAULT_HEIGHT;
+        var label = this.getAttribute('title', DEFAULT_TITLE);
+
+        var appTiddler = $tw.wiki.getTiddler(APP_TITLE);
+        if (!appTiddler) {
+            wrapper.innerHTML = errorBox('The circuit simulator is not in this plugin.',
+                'Run npm run vendor:store, which bakes the app into ' + APP_TITLE + '.');
+            return;
+        }
+
+        var self = this;
+        var mounted = false;
+        var mount = function() {
+            if (mounted || !wrapper.isConnected) return;
+            mounted = true;
+            var srcdoc;
+            try {
+                srcdoc = assembleDocument(JSON.parse(appTiddler.fields.text || '{}'));
+            } catch (assembleErr) {
+                wrapper.innerHTML = errorBox('The circuit simulator could not be assembled.', assembleErr.message || String(assembleErr));
+                return;
+            }
+            var frame = self.document.createElement('iframe');
+            frame.setAttribute('title', label);
+            // allow-same-origin is what gives the simulator storage for the circuit being drawn,
+            // and this document is built by the wiki itself rather than loaded from anywhere.
+            frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-modals allow-popups allow-downloads allow-forms');
+            frame.setAttribute('allow', 'clipboard-write');
+            frame.setAttribute('loading', 'lazy');
+            frame.style.width = '100%';
+            frame.style.height = height + 'px';
+            frame.style.border = '1px solid var(--lithic-c-node-border)';
+            frame.style.borderRadius = '4px';
+            frame.style.background = 'var(--lithic-c-surface)';
+            frame.style.display = 'block';
+            frame.srcdoc = srcdoc;
+            wrapper.innerHTML = '';
+            wrapper.appendChild(frame);
+        };
+
+        // A long Lith can hold several simulators. Each is about 2 MB of markup, so they are
+        // assembled when they come into view rather than all at page load.
+        if (this.document.defaultView && this.document.defaultView.IntersectionObserver && wrapper.isConnected) {
+            var view = this.document.defaultView;
+            this.observer = new view.IntersectionObserver(function(entries) {
+                for (var i = 0; i < entries.length; i++) {
+                    if (entries[i].isIntersecting) { mount(); break; }
+                }
+            }, { rootMargin: '400px' });
+            this.observer.observe(wrapper);
+        } else {
+            mount();
+        }
+    };
+
+    CircuitJsWidget.prototype.removeChildDomNodes = function() {
+        if (this.observer) {
+            try { this.observer.disconnect(); } catch (observerErr) { /* already gone */ }
+            this.observer = null;
+        }
+        Widget.prototype.removeChildDomNodes.call(this);
+    };
+
+    CircuitJsWidget.prototype.execute = function() {
+        // Nothing to do
+    };
+
+    exports.circuitjs = CircuitJsWidget;
+    exports.assembleDocument = assembleDocument;
+})();

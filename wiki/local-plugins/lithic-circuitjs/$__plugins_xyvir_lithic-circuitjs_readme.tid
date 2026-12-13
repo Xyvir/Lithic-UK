@@ -1,0 +1,28 @@
+title: $:/plugins/xyvir/lithic-circuitjs/readme
+type: text/vnd.tiddlywiki
+
+This plugin adds one widget:
+
+```
+<$circuitjs height="520"/>
+```
+
+It draws Falstad's CircuitJS1 in a frame, with the full editor. Draw a circuit, run it, watch the scopes. Nothing is fetched when it runs: the whole app is inside this plugin, so it works offline and from a local file.
+
+''This plugin is optional.'' The shipped Lithic wiki does not carry it, and no build lists it. It arrives only when you install it from the Lithic Plugin Library.
+
+!! Attributes
+
+|!Name|!Default|!Meaning|
+|height|520|Height of the frame in pixels|
+|title|Circuit simulator|Name a screen reader reads for the frame|
+
+!! What to expect
+
+* Each frame is its own simulator. Two widgets on a page do not share a circuit.
+* The frame loads when it scrolls into view, so a long Lith is not slowed by simulators further down.
+* A circuit you draw lives in this browser's storage for this page. Export the circuit as text if you want it in a note.
+
+!! Licence
+
+CircuitJS1 is free software under the GNU General Public License, version 2 or later. The full text is in [[$:/plugins/xyvir/lithic-circuitjs/COPYING]]. The source is Lithic's fork of [[circuitjs1_tauri|https://github.com/Xyvir/circuitjs1_tauri]].

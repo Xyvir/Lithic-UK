@@ -9,6 +9,8 @@
     "update-external": "node scripts/mirror.js",
     "vendor": "node scripts/vendor-libraries.mjs",
     "vendor:check": "node scripts/vendor-libraries.mjs --check",
+    "vendor:store": "node scripts/vendor-store-plugin.mjs",
+    "vendor:store:check": "node scripts/vendor-store-plugin.mjs --check",
     "test": "node --test scripts/test-pdf-import.mjs && node --test scripts/test-vendored-libraries.mjs && npm --prefix launcher-ui ci && npm --prefix launcher-ui test",
     "build:launcher": "npm --prefix launcher-ui ci && node scripts/build-launcher.mjs",
     "build:library": "node scripts/build-library.mjs",
@@ -31,7 +33,7 @@
     "contract": "node scripts/sync-contract.mjs",
     "patch:android": "node scripts/patch-android.mjs",
     "check:locale": "node scripts/check-self-host-locale.mjs",
-    "check:push": "node scripts/sync-contract.mjs --check && node scripts/check-launcher-copy.mjs && node scripts/check-self-host-locale.mjs && node scripts/check-launcher-artifact.mjs && node scripts/check-launcher-offline.mjs --browser && node scripts/pre-push-check.mjs"
+    "check:push": "node scripts/sync-contract.mjs --check && node scripts/vendor-libraries.mjs --check && node scripts/vendor-store-plugin.mjs --check && node scripts/check-launcher-copy.mjs && node scripts/check-self-host-locale.mjs && node scripts/check-launcher-artifact.mjs && node scripts/check-launcher-offline.mjs --browser && node scripts/pre-push-check.mjs"
   },
   "author": "Tyler Mills",
   "license": "ISC",

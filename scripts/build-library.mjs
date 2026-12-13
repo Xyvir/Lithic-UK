@@ -43,7 +43,14 @@ const plugins = readdirSync(localPlugins)
   .filter((name) => name !== 'archive' && statSync(path.join(localPlugins, name)).isDirectory())
   .map((name) => {
     const info = JSON.parse(readFileSync(path.join(localPlugins, name, 'plugin.info'), 'utf8'));
-    return { title: info.title, name: info.title.replace(/^\$:\/plugins\//, '') };
+    return {
+      title: info.title,
+      name: info.title.replace(/^\$:\/plugins\//, ''),
+      // A plugin may say `"carrier": false` when it is too heavy to install into the store's own
+      // front page. It still reaches the library, so it stays installable from the table; it just
+      // does not ride the page a visitor drags into their wiki.
+      carried: info.carrier !== false,
+    };
   })
   .sort((a, b) => a.title.localeCompare(b.title));
 
@@ -63,7 +70,7 @@ if (!existsSync(prodInfoPath)) {
   process.exit(1);
 }
 const prodPlugins = JSON.parse(readFileSync(prodInfoPath, 'utf8')).plugins || [];
-const localNames = plugins.map((p) => p.name);
+const localNames = plugins.filter((p) => p.carried).map((p) => p.name);
 const carriedNames = [
   ...prodPlugins.filter((name) => localNames.includes(name)),
   ...localNames.filter((name) => !prodPlugins.includes(name)),

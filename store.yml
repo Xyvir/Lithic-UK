@@ -1,0 +1,51 @@
+# Lithic Store Plugins
+# --------------------
+#
+# The third manifest, for plugins that live in the Lithic Plugin Library but are NOT part of the
+# shipped wiki. A user installs one from the store when they want it.
+#
+# `external.yml` = third-party plugins, fetched into a gitignored cache and built into the wiki.
+# `vendored.yml` = libraries baked INTO a Lithic plugin, one file per entry.
+# `store.yml`    = a whole application, published by its own project, baked into a Lithic-authored
+#                  plugin that only the library publishes.
+#
+# `scripts/vendor-store-plugin.mjs` fetches each entry, expands the archive, and writes ONE
+# `.tid` holding every file of the app as JSON. One tiddler rather than hundreds keeps the repo
+# reviewable, and one hash keeps `--check` honest.
+#
+# An entry needs:
+#
+#   name:     unique id (also the lock key)
+#   plugin:   the local-plugins folder it bakes into, e.g. lithic-circuitjs
+#   repo:     owner/name on GitHub
+#   asset:    exact release asset filename
+#   entry:    the app's HTML entry point inside the archive
+#   title:    the tiddler title the app is stored under
+#   target:   the .tid file to write
+#
+# Optional: `tag` (default `latest`, which uses /releases/latest/download/), `minBytes`,
+# `expect` (strings that must appear), `licence` (a text file to fetch from the same tag).
+#
+# Refresh before a release, exactly like `npm run vendor`:
+#
+#   npm run vendor:store          fetch and rewrite the baked app
+#   npm run vendor:store:check    offline: does the .tid body hash to what the lock says?
+
+- name: circuitjs
+  # Falstad's CircuitJS1, from the developer's own fork. Optional by design: the store offers it,
+  # the shipped wiki never carries it (nothing in *-tiddlywiki.info lists the plugin). It is
+  # GPL-2.0-or-later, which is a further reason to keep it out of the default download.
+  plugin: lithic-circuitjs
+  repo: Xyvir/circuitjs1_tauri
+  asset: circuitjs-site.zip
+  entry: circuitjs.html
+  title: $:/plugins/xyvir/lithic-circuitjs/circuitjs-app
+  target: wiki/local-plugins/lithic-circuitjs/circuitjs-app.tid
+  # A site build is a few MB. Anything much smaller is a 404 page or a broken artifact.
+  minBytes: 400000
+  expect:
+    - circuitjs
+  licence:
+    url: COPYING.txt
+    title: $:/plugins/xyvir/lithic-circuitjs/COPYING
+    target: wiki/local-plugins/lithic-circuitjs/copying.tid
