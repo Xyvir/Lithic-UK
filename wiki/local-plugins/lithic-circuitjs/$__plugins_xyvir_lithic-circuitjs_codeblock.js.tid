@@ -1,0 +1,96 @@
+title: $:/plugins/xyvir/lithic-circuitjs/codeblock.js
+type: application/javascript
+module-type: startup
+
+/*
+title: $:/plugins/xyvir/lithic-circuitjs/codeblock.js
+type: application/javascript
+module-type: startup
+author: Lithic 2026-12-13
+
+A fenced block whose language is `circuitjs` (or `falstad`) draws the simulator, with the block's
+text handed to it as the circuit to load:
+
+```
+```circuitjs
+$ 1 0.000005 16.13108636308289 50 5 50
+...
+```
+```
+
+The core code block widget is WRAPPED rather than replaced: the fence is parsed by the wiki into
+that widget, and the plugin has no rule of its own in the parser. Wrapping keeps core's rendering
+(and its behaviour for every other language) intact, and needs no copy of core's source to stay
+correct when core changes. The block and `<$circuitjs circuit="..."/>` share one mount function, so
+the two forms cannot drift apart.
+*/
+
+(function() {
+    'use strict';
+
+    // The languages a fenced block may name to mean the simulator.
+    var LANGUAGES = { circuitjs: true, falstad: true };
+
+    function startup() {
+        var circuit;
+        try {
+            circuit = require('$:/plugins/xyvir/lithic-circuitjs/widget.js');
+        } catch (requireErr) {
+            console.warn('[lithic-circuitjs] widget module missing; the fenced block is disabled.');
+            return;
+        }
+        if (!circuit || typeof circuit.mountCircuit !== 'function') return;
+
+        var core;
+        try {
+            core = require('$:/core/modules/widgets/codeblock.js');
+        } catch (coreErr) {
+            return;
+        }
+        var CodeBlock = core && (core.codeblock || core.default);
+        if (!CodeBlock || !CodeBlock.prototype || CodeBlock.prototype.__lithicCircuitjs) return;
+
+        var renderCore = CodeBlock.prototype.render;
+        CodeBlock.prototype.__lithicCircuitjs = true;
+
+        CodeBlock.prototype.render = function(parent, nextSibling) {
+            var language = '';
+            try {
+                this.computeAttributes();
+                language = String(this.getAttribute('language', '') || '').trim().toLowerCase();
+            } catch (attributeErr) {
+                language = '';
+            }
+            if (!LANGUAGES[language]) return renderCore.apply(this, arguments);
+
+            this.parentDomNode = parent;
+            var container = this.document.createElement('div');
+            container.className = 'lithic-circuitjs';
+            parent.insertBefore(container, nextSibling);
+            this.domNodes.push(container);
+
+            this.circuitFrame = circuit.mountCircuit(container, this.document, {
+                circuit: this.getAttribute('code', ''),
+                title: 'Circuit simulator'
+            });
+        };
+
+        var removeCore = CodeBlock.prototype.removeChildDomNodes;
+        CodeBlock.prototype.removeChildDomNodes = function() {
+            if (this.circuitFrame) {
+                this.circuitFrame.destroy();
+                this.circuitFrame = null;
+            }
+            return removeCore.apply(this, arguments);
+        };
+    }
+
+    exports.name = 'lithic-circuitjs-codeblock';
+    exports.platforms = ['browser'];
+    exports.synchronous = true;
+    // The first page is drawn by the `story` startup step, so the wrapper has to be in place before
+    // it: a miss here is silent, and shows up as a code block that stayed a code block.
+    exports.after = ['startup'];
+    exports.before = ['rootwidget'];
+    exports.startup = startup;
+})();

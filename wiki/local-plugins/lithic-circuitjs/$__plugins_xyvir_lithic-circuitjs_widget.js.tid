@@ -193,6 +193,41 @@ tiddler can be imported from a wiki that never ran that script.
     }
 
     /**
+     * The circuit a frame starts from, when the caller supplies one. The app calls
+     * `window.oncircuitjsloaded` when its simulation has initialised, and that is the moment its
+     * API answers; the app's own JS interface shows `importCircuit(text, false)`, which returns a
+     * promise because some elements need their code loaded first. This script is a classic one in
+     * the head, so it sets the hook before the app's deferred module runs.
+     */
+    function circuitScript(text) {
+        return [
+            '(function(){',
+            'var text = ' + JSON.stringify(String(text)).replace(/</g, '\\u003c') + ';',
+            'if (!text) return;',
+            'function give(){',
+            '  try {',
+            '    var sim = window.CircuitJS1;',
+            '    if (!sim || typeof sim.importCircuit !== "function") return;',
+            '    var result = sim.importCircuit(text, false);',
+            // A circuit that the app refuses leaves the frame usable and says why in the console,
+            // which is better than a widget that draws nothing and explains nothing.
+            '    if (result && result.catch) result.catch(function(e){ console.warn("[lithic-circuitjs] the circuit did not load: " + e); });',
+            '  } catch (e) { console.warn("[lithic-circuitjs] the circuit did not load: " + e); }',
+            '}',
+            'var previous = window.oncircuitjsloaded;',
+            'window.oncircuitjsloaded = function(){',
+            '  try { if (typeof previous === "function") previous.apply(this, arguments); } catch (e) {}',
+            // The app loads its own start circuit AFTER this callback fires, and that load replaces
+            // whatever is on the canvas. So the circuit is handed over three times: the last one
+            // lands after the start circuit and is the one the reader sees.
+            '  var tries = [0, 800, 2200];',
+            '  for (var i = 0; i < tries.length; i++) setTimeout(give, tries[i]);',
+            '};',
+            '})();'
+        ].join('\n');
+    }
+
+    /**
      * Assemble one self-contained document from the baked app. Exported for the same reason the
      * mermaid wrapper keeps its helpers readable: this is the part that can be wrong in a way the
      * page only shows later, so it can be exercised without a wiki.
@@ -258,6 +293,7 @@ tiddler can be imported from a wiki that never ran that script.
         });
 
         var shim = '<script>\n' + buildShim(served) + '\n</script>';
+        if (options && options.circuit) shim += '\n<script>\n' + circuitScript(options.circuit) + '\n</script>';
         if (/<head\b[^>]*>/i.test(html)) {
             html = html.replace(/<head\b([^>]*)>/i, '<head$1>\n' + shim);
         } else if (/<html\b[^>]*>/i.test(html)) {
@@ -280,6 +316,95 @@ tiddler can be imported from a wiki that never ran that script.
             '</div>';
     }
 
+    /**
+     * Draw a frame inside `container`. Shared by `<$circuitjs>` and by the fenced code block, so
+     * the two forms cannot drift: same height rule, same lazy mount, same errors, and the same
+     * route for a circuit the caller supplied.
+     */
+    function mountInto(container, doc, options) {
+        var opts = options || {};
+        var height = parseInt(opts.height, 10);
+        if (!isFinite(height) || height < 120) height = DEFAULT_HEIGHT;
+        var label = opts.title || DEFAULT_TITLE;
+        var handle = { destroy: function() {} };
+
+        if (!$tw.browser) {
+            container.innerHTML = errorBox('Circuit simulator', 'It runs in a browser.');
+            return handle;
+        }
+
+        var appTiddler = $tw.wiki.getTiddler(APP_TITLE);
+        if (!appTiddler) {
+            container.innerHTML = errorBox('The circuit simulator is not in this plugin.',
+                'Run npm run vendor:store, which bakes the app into ' + APP_TITLE + '.');
+            return handle;
+        }
+
+        var observer = null;
+        var mounted = false;
+        handle.destroy = function() {
+            if (observer) {
+                try { observer.disconnect(); } catch (observerErr) { /* already gone */ }
+                observer = null;
+            }
+        };
+
+        var mount = function() {
+            if (mounted || !container.isConnected) return;
+            mounted = true;
+            var srcdoc;
+            try {
+                srcdoc = assembleDocument(JSON.parse(appTiddler.fields.text || '{}'), { circuit: opts.circuit });
+            } catch (assembleErr) {
+                container.innerHTML = errorBox('The circuit simulator could not be assembled.', assembleErr.message || String(assembleErr));
+                return;
+            }
+            var frame = doc.createElement('iframe');
+            frame.setAttribute('title', label);
+            // allow-same-origin is what gives the simulator storage for the circuit being drawn,
+            // and this document is built by the wiki itself rather than loaded from anywhere.
+            frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-modals allow-popups allow-downloads allow-forms');
+            frame.setAttribute('allow', 'clipboard-write');
+            frame.setAttribute('loading', 'lazy');
+            frame.style.width = '100%';
+            frame.style.height = height + 'px';
+            frame.style.border = '1px solid var(--lithic-c-node-border)';
+            frame.style.borderRadius = '4px';
+            frame.style.background = 'var(--lithic-c-surface)';
+            frame.style.display = 'block';
+            frame.srcdoc = srcdoc;
+            container.innerHTML = '';
+            container.appendChild(frame);
+        };
+
+        // A long Lith can hold several simulators. Each is about 2 MB of markup, so they are
+        // assembled when they come into view rather than all at page load.
+        var view = doc.defaultView;
+        // A widget can be rendered into a tree that is not in the document yet (the whole tiddler
+        // is built first), and a frame cannot be measured or observed until it is. Wait for it.
+        if (!container.isConnected && view && view.requestAnimationFrame) {
+            var tries = 0;
+            var waitForDocument = function() {
+                if (container.isConnected) { mount(); return; }
+                if (++tries > 120) return;
+                view.requestAnimationFrame(waitForDocument);
+            };
+            view.requestAnimationFrame(waitForDocument);
+            return handle;
+        }
+        if (view && view.IntersectionObserver && container.isConnected) {
+            observer = new view.IntersectionObserver(function(entries) {
+                for (var i = 0; i < entries.length; i++) {
+                    if (entries[i].isIntersecting) { mount(); break; }
+                }
+            }, { rootMargin: '400px' });
+            observer.observe(container);
+        } else {
+            mount();
+        }
+        return handle;
+    }
+
     var CircuitJsWidget = function(parseTreeNode, options) {
         this.initialise(parseTreeNode, options);
     };
@@ -295,71 +420,17 @@ tiddler can be imported from a wiki that never ran that script.
         parent.insertBefore(wrapper, nextSibling);
         this.domNodes.push(wrapper);
 
-        if (!$tw.browser) {
-            wrapper.innerHTML = errorBox('Circuit simulator', 'It runs in a browser.');
-            return;
-        }
-
-        var height = parseInt(this.getAttribute('height', String(DEFAULT_HEIGHT)), 10);
-        if (!isFinite(height) || height < 120) height = DEFAULT_HEIGHT;
-        var label = this.getAttribute('title', DEFAULT_TITLE);
-
-        var appTiddler = $tw.wiki.getTiddler(APP_TITLE);
-        if (!appTiddler) {
-            wrapper.innerHTML = errorBox('The circuit simulator is not in this plugin.',
-                'Run npm run vendor:store, which bakes the app into ' + APP_TITLE + '.');
-            return;
-        }
-
-        var self = this;
-        var mounted = false;
-        var mount = function() {
-            if (mounted || !wrapper.isConnected) return;
-            mounted = true;
-            var srcdoc;
-            try {
-                srcdoc = assembleDocument(JSON.parse(appTiddler.fields.text || '{}'));
-            } catch (assembleErr) {
-                wrapper.innerHTML = errorBox('The circuit simulator could not be assembled.', assembleErr.message || String(assembleErr));
-                return;
-            }
-            var frame = self.document.createElement('iframe');
-            frame.setAttribute('title', label);
-            // allow-same-origin is what gives the simulator storage for the circuit being drawn,
-            // and this document is built by the wiki itself rather than loaded from anywhere.
-            frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-modals allow-popups allow-downloads allow-forms');
-            frame.setAttribute('allow', 'clipboard-write');
-            frame.setAttribute('loading', 'lazy');
-            frame.style.width = '100%';
-            frame.style.height = height + 'px';
-            frame.style.border = '1px solid var(--lithic-c-node-border)';
-            frame.style.borderRadius = '4px';
-            frame.style.background = 'var(--lithic-c-surface)';
-            frame.style.display = 'block';
-            frame.srcdoc = srcdoc;
-            wrapper.innerHTML = '';
-            wrapper.appendChild(frame);
-        };
-
-        // A long Lith can hold several simulators. Each is about 2 MB of markup, so they are
-        // assembled when they come into view rather than all at page load.
-        if (this.document.defaultView && this.document.defaultView.IntersectionObserver && wrapper.isConnected) {
-            var view = this.document.defaultView;
-            this.observer = new view.IntersectionObserver(function(entries) {
-                for (var i = 0; i < entries.length; i++) {
-                    if (entries[i].isIntersecting) { mount(); break; }
-                }
-            }, { rootMargin: '400px' });
-            this.observer.observe(wrapper);
-        } else {
-            mount();
-        }
+        this.frame = mountInto(wrapper, this.document, {
+            height: this.getAttribute('height', String(DEFAULT_HEIGHT)),
+            title: this.getAttribute('title', DEFAULT_TITLE),
+            circuit: this.getAttribute('circuit', '')
+        });
     };
 
     CircuitJsWidget.prototype.removeChildDomNodes = function() {
-        if (this.observer) {
-            try { this.observer.disconnect(); } catch (observerErr) { /* already gone */ }
-            this.observer = null;
+        if (this.frame) {
+            this.frame.destroy();
+            this.frame = null;
         }
         Widget.prototype.removeChildDomNodes.call(this);
     };
@@ -370,4 +441,5 @@ tiddler can be imported from a wiki that never ran that script.
 
     exports.circuitjs = CircuitJsWidget;
     exports.assembleDocument = assembleDocument;
+    exports.mountCircuit = mountInto;
 })();
