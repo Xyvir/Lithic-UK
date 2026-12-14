@@ -1610,7 +1610,15 @@ const SHEETS = [
         name: '020-webapp-recents',
         view: 'phone',
         seed: {
-          recents: [handleRow('notes.lith'), handleRow('ideas.lith'), handleRow('recipes.lith')],
+          // The second row's name is longer than a phone's list is wide, so the sheet shows
+          // what a title that cannot fit looks like: cut, with the extension kept and a `~`
+          // in front of it (see `fitRecentNames`), never running under the buttons.
+          recents: [
+            handleRow('notes.lith'),
+            handleRow('personal-diary-of-a-very-long-winter-in-the-north.lith'),
+            handleRow('ideas.lith'),
+            handleRow('recipes.lith')
+          ],
           caches: { 'search_cache_notes.lith': cache([{ title: 'A', text: 'note text' }]) },
           meta: { 'search_cache_meta_notes.lith': history() }
         },
@@ -2185,7 +2193,13 @@ const SHEETS = [
         name: '220-webapp-recents',
         view: 'wide',
         seed: {
-          recents: [handleRow('notes.lith'), handleRow('ideas.lith')],
+          // The same long name the phone sheet draws, at the width this layout has: the cut
+          // lands further along because the row is measured rather than assumed.
+          recents: [
+            handleRow('notes.lith'),
+            handleRow('personal-diary-of-a-very-long-winter-in-the-north.lith'),
+            handleRow('ideas.lith')
+          ],
           caches: { 'search_cache_notes.lith': cache([{ title: 'A', text: 'note text' }]) },
           meta: { 'search_cache_meta_notes.lith': history(), 'search_cache_meta_ideas.lith': history() }
         },

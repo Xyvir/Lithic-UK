@@ -23,4 +23,17 @@ type: text/css
     border-top: 1px solid var(--lithic-c-line-alpha-12);
     padding: 6px 0;
   }
+
+  /* A band that cannot fit the space it has must not float: a sticky
+     element is shifted up when it is taller than that space, which put a
+     large backlink cloud over the tiddler and its title. The startup module
+     measures each band and sets this class, so it falls back to the plain
+     footer at the end of the frame. */
+  .lithic-pill-bar-sticky.lithic-pill-bar-tall {
+    position: static;
+    z-index: auto;
+    background: none;
+    border-top: 0;
+    padding: 0;
+  }
 }

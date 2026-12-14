@@ -1228,11 +1228,26 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
  * the platform scrollbar is 10-11px wide, which puts the rows a pixel or two past
  * the search box, so this number and that rule move together. */
 .recent-list { flex: 1 1 auto; min-height: 0; max-height: none; margin: 10px -8px 10px 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; padding-bottom: 60px; }
+/*
+ * A row is a grid of three columns: the name, then however many controls the row has, each
+ * one control wide. The name spans both rows so a long title keeps the row's whole height,
+ * the controls sit in the top right, and the file's size sits under them in the bottom right
+ * (`.row-size`), which is what makes a row read as a name on the left and everything about
+ * the file on the right rather than as a line of text with a number pushed into the middle
+ * of it. The size sits below the buttons instead of beside the name so that a title is never
+ * shortened by a number that is not part of it.
+ *
+ * `overflow: hidden` on the row and on the name is the belt, not the braces: the name is
+ * measured and shortened by `fitRecentNames`, and this only guarantees that a first paint, a
+ * font the canvas does not have, or a row too narrow for even `~.lith` cannot spill into the
+ * controls beside it.
+ */
 .recent-row {
   position: relative;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   align-items: stretch;
-  gap: 0;
   min-height: 52px;
   margin-bottom: 6px;
   overflow: hidden;
@@ -1241,8 +1256,11 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
   background: var(--lithic-surface-control);
 }
 .recent-name {
-  flex: 1;
+  grid-column: 1;
+  grid-row: 1;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   padding: 12px 15px;
   border: 0;
   outline: 0;
@@ -1269,6 +1287,27 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
 .recent-icon-button:hover { background: var(--lithic-sheen-wash-7); color: var(--lithic-accent); }
 .recent-icon-button:disabled { opacity: 0.25; cursor: default; }
 .recent-icon-button svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
+/* The controls are the top row of the grid, and one width for each of them is what the size
+ * below lines up with on every row: the same column whether a row has a history button or
+ * only the remove one, so the two are always in the same place. */
+.recent-row .recent-icon-button { grid-row: 1; width: 36px; }
+/*
+ * The size, in the corner the controls leave: bottom right, under the remove button, small
+ * enough to be a footnote to the row rather than a second label. It is right-aligned with the
+ * same inset as the row's own text, so it ends where the × above it ends rather than on the
+ * row's border.
+ */
+.row-size {
+  grid-column: 2 / -1;
+  grid-row: 2;
+  padding: 0 9px 6px;
+  color: var(--lithic-ink-ghost);
+  font-size: 0.66rem;
+  font-weight: 400;
+  line-height: 1;
+  text-align: right;
+  white-space: nowrap;
+}
 .cache-history-button { color: var(--lithic-ink-muted); }
 /*
  * The saved-logins key on a bookmark row. Grey means nothing is saved for this
@@ -1826,6 +1865,7 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
   main.container.panelled .recent-row { min-height: var(--landscape-row); margin-bottom: 4px; }
   main.container.panelled .recent-name { display: flex; align-items: center; padding: 5px 8px; font-size: 0.75rem; }
   main.container.panelled .recent-icon-button { flex-basis: 26px; }
+  main.container.panelled .recent-row .recent-icon-button { width: 26px; }
   main.container.panelled .recent-icon-button svg { width: 17px; height: 17px; }
   /*
    * Unscoped, because the foot is drawn twice: at the panel's foot, and in the empty
@@ -2445,7 +2485,10 @@ body.drag-over::after {
  * ellipsis keeps a long address and this sentence from fighting over the same line.
  */
 .instance-truncated-note {
-  flex: none; align-self: center; max-width: 40%; overflow: hidden;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  justify-self: end;
+  max-width: 60%; overflow: hidden;
   margin-right: 6px; color: var(--lithic-ink-muted); font-size: 0.62rem; white-space: nowrap; text-overflow: ellipsis;
 }
 

@@ -7,6 +7,9 @@
  * change what nobody is looking at.
  */
 
+import { fitLithName } from './name-fit.ts';
+import { titleMarkup } from './name-match.ts';
+
 export function positionCachePreview(node: HTMLElement) {
   let frame = 0;
   const list = node.closest('.recent-list');
@@ -50,6 +53,59 @@ export function positionCachePreview(node: HTMLElement) {
       list?.removeEventListener('scroll', schedule);
     }
   };
+}
+
+/**
+ * Shorten every recent row's name to the width that row actually has.
+ *
+ * The width is measured from the same box the name will be drawn in, after the row's padding
+ * is taken off, and the drawing is handed to a canvas in the row's own computed font. That is
+ * what makes the answer right on a phone and on a desktop without a breakpoint of its own: the
+ * row is narrower there, so fewer characters are kept, and the extension always survives with
+ * a `~` in front of it (see `fitLithName`).
+ *
+ * Called after every update rather than from an action, because Svelte already owns the markup
+ * inside the name (`titleMarkup` marks the query), and it must not be patched behind Svelte's
+ * back on the render that changes it. A resize listener is attached on first use: a window that
+ * narrows or a phone that turns gives every row a new width and no update of its own.
+ */
+export function fitRecentNames(root: ParentNode = document) {
+  if (typeof window !== 'undefined') {
+    if (!namesListening) {
+      namesListening = true;
+      window.addEventListener('resize', () => fitRecentNames());
+    }
+  }
+
+  for (const node of root.querySelectorAll<HTMLElement>('[data-fit-name]')) {
+    const name = node.dataset.fitName ?? '';
+    const query = node.dataset.fitQuery ?? '';
+    if (!name) continue;
+    const style = getComputedStyle(node);
+    const context = canvasMeasurer(style.font);
+    if (!context) continue;
+    const inset = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
+    const available = node.clientWidth - inset;
+    // A row inside a closed dialog or a hidden branch has no width to measure against, and
+    // drawing `~.lith` into it would be an answer to a question nobody asked.
+    if (!(available > 0)) continue;
+    const fitted = fitLithName(name, available, (text) => context.measureText(text).width);
+    const markup = titleMarkup(fitted, query);
+    if (node.innerHTML !== markup) node.innerHTML = markup;
+  }
+}
+
+let namesListening = false;
+let measureCanvas: CanvasRenderingContext2D | null | undefined;
+
+/** A 2D context wearing the row's font, reused across rows and renders. */
+function canvasMeasurer(font: string) {
+  if (measureCanvas === undefined) {
+    measureCanvas = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  }
+  if (!measureCanvas) return null;
+  if (measureCanvas.font !== font) measureCanvas.font = font;
+  return measureCanvas;
 }
 
 /**

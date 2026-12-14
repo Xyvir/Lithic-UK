@@ -1,0 +1,125 @@
+title: $:/lithic/startup/pill-bar-fit.js
+type: application/javascript
+module-type: startup
+
+/*\
+title: $:/lithic/startup/pill-bar-fit.js
+type: application/javascript
+module-type: startup
+
+The pill band (backlinks and prev/next) sticks above the bottom bar on
+phones. A sticky element that is taller than the space it has is shifted up
+over the content it scrolls past, so a large backlink cloud covered the
+tiddler and its title. This adds a class that stops the band floating
+whenever it does not fit. The space is measured, never assumed.
+\*/
+(function () {
+  "use strict";
+
+  exports.name = "lithic-pill-bar-fit";
+  exports.platforms = ["browser"];
+  exports.after = ["startup"];
+  exports.synchronous = true;
+
+  var BAND_SELECTOR = ".lithic-pill-bar-sticky";
+  var TALL_CLASS = "lithic-pill-bar-tall";
+  // Air kept between the band and the title it must not cover.
+  var GAP = 8;
+
+  var observer = null;
+  var watched = null;
+
+  // The room the band may use while it floats: the viewport below its own
+  // sticky offset, capped by the tiddler frame, less the title on top.
+  function spaceFor(band) {
+    var bandStyle = window.getComputedStyle(band);
+    var stickyOffset = parseFloat(bandStyle.bottom) || 0;
+
+    var frame = band.closest ? band.closest(".tc-tiddler-frame") : null;
+    var title = frame ? frame.querySelector(".tc-titlebar") : null;
+    var titleHeight = title ? title.offsetHeight : 0;
+
+    var space = window.innerHeight - stickyOffset - titleHeight - GAP;
+
+    if (frame) {
+      var frameStyle = window.getComputedStyle(frame);
+      var frameInner = frame.clientHeight -
+        (parseFloat(frameStyle.paddingTop) || 0) -
+        (parseFloat(frameStyle.paddingBottom) || 0);
+      space = Math.min(space, frameInner - titleHeight - GAP);
+    }
+
+    return space;
+  }
+
+  function fit(band) {
+    var tall = band.offsetHeight > spaceFor(band);
+    if (tall !== band.classList.contains(TALL_CLASS)) {
+      band.classList.toggle(TALL_CLASS, tall);
+    }
+  }
+
+  function watch(band) {
+    if (observer && watched && !watched.has(band)) {
+      watched.add(band);
+      observer.observe(band);
+    }
+  }
+
+  function scan() {
+    var bands = document.querySelectorAll(BAND_SELECTOR);
+    for (var i = 0; i < bands.length; i++) {
+      watch(bands[i]);
+      fit(bands[i]);
+    }
+  }
+
+  var queued = false;
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    var run = function () {
+      queued = false;
+      scan();
+    };
+    if (window.requestAnimationFrame) {
+      window.requestAnimationFrame(run);
+    } else {
+      run();
+    }
+  }
+
+  exports.startup = function () {
+    if (!window.document || !document.querySelectorAll) {
+      return;
+    }
+
+    // The cloud can change height without a re-render (pills load, the
+    // collapse toggle hides them), so watch each band's own box.
+    if (window.ResizeObserver && window.WeakSet) {
+      watched = new window.WeakSet();
+      observer = new window.ResizeObserver(function (entries) {
+        for (var i = 0; i < entries.length; i++) {
+          fit(entries[i].target);
+        }
+      });
+    }
+
+    scan();
+
+    // Tiddlers open and close all the time, so look for new bands.
+    if (window.MutationObserver && document.body) {
+      new window.MutationObserver(schedule).observe(document.body, {
+        childList: true,
+        subtree: true
+      });
+    }
+
+    window.addEventListener("resize", schedule);
+    window.addEventListener("orientationchange", schedule);
+    if (document.fonts && document.fonts.ready && document.fonts.ready.then) {
+      document.fonts.ready.then(schedule);
+    }
+  };
+
+})();

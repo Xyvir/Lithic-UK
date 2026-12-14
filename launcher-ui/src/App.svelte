@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { afterUpdate, onMount } from 'svelte';
   // Every word this component shows. Nothing below spells copy of its own.
   import { LOCALE_TAG, copy, type LaunchEntry } from './copy';
   import { boardFromDeepLink, declaresBrowserOnly, handoffIntent, handoffQuery, LAUNCHER_QUERY_PARAM, launcherReturn, openedInApp, withLauncherHandoff, type LauncherMode } from './mode';
@@ -56,7 +56,7 @@
   import { copyDropNote, forgetInstanceCopy } from './instance-copy';
   import { offlineMode, looksUnreachable } from './offline-mode';
   import { IMPORT_FALLBACK_NAME, IMPORT_FILES_REQUEST, IMPORT_REQUEST, importContainerTitle, importKindOf, importLithName, type ImportKind } from './import-kinds';
-  import { alignNewLithLabel, positionCachePreview, trackListScroll } from './launcher-geometry';
+  import { alignNewLithLabel, fitRecentNames, positionCachePreview, trackListScroll } from './launcher-geometry';
   import { createStageBeat, type InstallPreflight, type StageBeat } from './launcher-stage';
   import PinEntry from './PinEntry.svelte';
   import FlashDialog from './FlashDialog.svelte';
@@ -5866,6 +5866,11 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     void refreshBackupCoverage();
   }
 
+  // Every row shortens its own name to the width it has. The measurement is taken from the row
+  // (see `fitRecentNames`), so a phone keeps fewer characters than a desktop and neither is
+  // assumed: the extension and a `~` always survive, and the title never reaches the buttons.
+  afterUpdate(() => fitRecentNames());
+
   onMount(() => {
     // A board this app was launched from is opened before anything else, since that is the page
     // the person asked for and this one is only the way in.
@@ -7819,7 +7824,8 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
             {#each offlineRows as entry (entry.name)}
               {@const offlineTitle = modifiedTitle(cachedEntries[entry.name]?.lastModified, LOCALE_TAG) ?? copy.offline.rowOpenTitle}
               <div class="recent-row offline-row">
-                <button class="recent-name" title={offlineTitle} on:click={() => void openCachedEntry(entry)}>{@html titleMarkup(entry.name, search)}<span class="cached-size">{formatCacheSize(entry.sizeBytes)}</span></button>
+                <button class="recent-name" data-fit-name={entry.name} data-fit-query={search} title={offlineTitle} on:click={() => void openCachedEntry(entry)}>{@html titleMarkup(entry.name, search)}</button>
+                <span class="row-size">{formatCacheSize(entry.sizeBytes)}</span>
                 <button class="recent-icon-button cache-history-button modified" type="button" title={copy.offline.rowMarkTitle} aria-label={copy.row.historyAria(entry.name)} on:click={() => openHistoryModal(entry.name)}>
                   <svg class="history-download-icon modified" viewBox="56 108 33 36" aria-hidden="true"><path class="history-icon-shape" d="m 73.595508,109.76746 c -7.198235,0 -13.103617,5.58342 -13.647229,12.64471 h -0.0072 V 138.2696 H 58.61606 l 2.32389,4.02559 2.324405,-4.02559 h -1.323433 v -15.85123 c 0.530186,-5.97937 5.534806,-10.65103 11.654586,-10.65103 6.474618,0 11.703161,5.22855 11.703161,11.70316 0,6.47462 -5.228543,11.70161 -11.703161,11.70161 -2.644513,0 -5.080809,-0.87232 -7.037814,-2.34508 v 2.39572 c 2.058162,1.23707 4.46633,1.94924 7.037814,1.94924 7.555498,0 13.703556,-6.14599 13.703556,-13.70149 0,-7.5555 -6.148058,-13.70304 -13.703556,-13.70304 z"></path><path class="history-icon-mark" d="M72.3 116h2.6v9h-2.6z"></path><circle class="history-icon-mark" cx="73.6" cy="128.4" r="1.6"></circle></svg>
                 </button>
@@ -7865,7 +7871,8 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
                   suffix is absent when the store does not report a size, rather than shown
                   as a zero.
                 -->
-                <button class="recent-name" title={remoteRowTitle(file)} on:click={() => openRemoteFile(file.name)}>{@html titleMarkup(file.name, search)}{#if file.sizeBytes !== null}<span class="cached-size">{formatLithSize(file.sizeBytes)}</span>{/if}</button>
+                <button class="recent-name" data-fit-name={file.name} data-fit-query={search} title={remoteRowTitle(file)} on:click={() => openRemoteFile(file.name)}>{@html titleMarkup(file.name, search)}</button>
+                {#if file.sizeBytes !== null}<span class="row-size">{formatLithSize(file.sizeBytes)}</span>{/if}
                 <!--
                   The one fact about a Lith in a store that only this client can tell you:
                   what *it* has read of that Lith, and when. Same control, same place and the
@@ -8031,7 +8038,8 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
               to ask. A row with neither keeps the place it lives, which is what the hover said
               before, and a row with no place at all keeps no tooltip rather than a made-up one.
             -->
-            <button class="recent-name" title={rowTitle} on:click={() => openRecent(file)}>{@html titleMarkup(name, search)}{#if cachedEntries[name]}<span class="cached-size">{formatCacheSize(cachedEntries[name].sizeBytes)}</span>{/if}</button>
+            <button class="recent-name" data-fit-name={name} data-fit-query={search} title={rowTitle} on:click={() => openRecent(file)}>{@html titleMarkup(name, search)}</button>
+            {#if cachedEntries[name]}<span class="row-size">{formatCacheSize(cachedEntries[name].sizeBytes)}</span>{/if}
             <!--
               One mark for every kind of unfinished row: no file at all, a file
               outside every backed-up folder, or edits never saved. It is the
