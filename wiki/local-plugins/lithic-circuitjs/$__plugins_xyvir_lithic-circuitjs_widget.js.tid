@@ -30,7 +30,9 @@ tiddler can be imported from a wiki that never ran that script.
     var Widget,
         APP_TITLE = '$:/plugins/xyvir/lithic-circuitjs/circuitjs-app',
         DEFAULT_HEIGHT = 520,
-        DEFAULT_TITLE = 'Circuit simulator';
+        DEFAULT_TITLE = 'Circuit simulator',
+        // The app's own blank circuit, used when the baked archive does not carry the file.
+        BLANK_CIRCUIT = '$ 1 5.0E-6 10 50 5.0\n';
 
     try {
         Widget = require('$:/core/modules/widgets/widget.js').widget;
@@ -193,12 +195,67 @@ tiddler can be imported from a wiki that never ran that script.
     }
 
     /**
-     * The circuit a frame starts from, when the caller supplies one. The app calls
+     * The fallback route for a circuit the caller supplies, after the start text above. The app calls
      * `window.oncircuitjsloaded` when its simulation has initialised, and that is the moment its
      * API answers; the app's own JS interface shows `importCircuit(text, false)`, which returns a
      * promise because some elements need their code loaded first. This script is a classic one in
      * the head, so it sets the hook before the app's deferred module runs.
      */
+    /**
+     * The circuit a frame opens on when the caller supplies none: the app's own blank circuit,
+     * taken from the baked archive so it stays in step with the Circuits menu, with the literal
+     * above as a fallback for an archive that renames the file.
+     */
+    function blankCircuit(app) {
+        var baked = fileText(app, 'circuitjs/circuits/blank.txt');
+        return typeof baked === 'string' && baked.charAt(0) === '$' ? baked : BLANK_CIRCUIT;
+    }
+
+    /**
+     * The app's start circuit, set before the app's own code runs. `window.startCircuitText` is the
+     * hook the desktop build uses to hand the simulator a circuit to open, and the app reads it
+     * BEFORE it reads its setup list, so the demo circuit the setup list names is never drawn.
+     * Without it a frame opened on the demo and replaced it a moment later, which a reader sees as
+     * a flash. Blank is the right start for a frame with no circuit of its own, and the caller's
+     * text is the right start for one that has a circuit.
+     */
+    function startCircuitScript(text) {
+        return [
+            '(function(){',
+            'window.startCircuitText = ' + JSON.stringify(String(text)).replace(/</g, '\\u003c') + ';',
+            '})();'
+        ].join('\n');
+    }
+
+    /**
+     * The sidebar's "Current Circuit" box is an `<iframe src="iframe.html">`, and the vendored app
+     * ships that page empty (it holds a link the upstream build removes). A frame in this document
+     * has no address of its own, so that relative path is resolved by whatever hosts the wiki: a
+     * desktop instance answers `asset not found: iframe.html` in an error box, and a browser shows
+     * its own page-not-found. An empty page is what the file holds, so the frame is given one and
+     * nothing is fetched for it.
+     */
+    function blankFrameScript() {
+        return [
+            '(function(){',
+            'function blank(node){',
+            '  if (!node || node.nodeName !== "IFRAME" || !node.getAttribute) return;',
+            '  var src = node.getAttribute("src") || "";',
+            '  if (!/(^|\\/)iframe\\.html(\\?|$)/.test(src)) return;',
+            '  node.removeAttribute("src");',
+            '  node.srcdoc = "<!doctype html><html><body></body></html>";',
+            '}',
+            'if (!window.MutationObserver || !document.documentElement) return;',
+            'new MutationObserver(function(records){',
+            '  for (var i = 0; i < records.length; i++) {',
+            '    var added = records[i].addedNodes;',
+            '    for (var j = 0; j < added.length; j++) blank(added[j]);',
+            '  }',
+            '}).observe(document.documentElement, { childList: true, subtree: true });',
+            '})();'
+        ].join('\n');
+    }
+
     function circuitScript(text) {
         return [
             '(function(){',
@@ -292,8 +349,12 @@ tiddler can be imported from a wiki that never ran that script.
             served[name] = app.files[name];
         });
 
+        // The start circuit is set here, in the head, before the app's deferred script runs.
+        var circuit = options && options.circuit ? String(options.circuit) : '';
         var shim = '<script>\n' + buildShim(served) + '\n</script>';
-        if (options && options.circuit) shim += '\n<script>\n' + circuitScript(options.circuit) + '\n</script>';
+        shim += '\n<script>\n' + blankFrameScript() + '\n</script>';
+        shim += '\n<script>\n' + startCircuitScript(circuit || blankCircuit(app)) + '\n</script>';
+        if (circuit) shim += '\n<script>\n' + circuitScript(circuit) + '\n</script>';
         if (/<head\b[^>]*>/i.test(html)) {
             html = html.replace(/<head\b([^>]*)>/i, '<head$1>\n' + shim);
         } else if (/<html\b[^>]*>/i.test(html)) {

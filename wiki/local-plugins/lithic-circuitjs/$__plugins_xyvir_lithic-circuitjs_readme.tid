@@ -45,7 +45,7 @@ A code block has no attributes: it uses the default height, and its own text is 
 
 !! What to expect
 
-* Each frame is its own simulator, so two on a page do not share a circuit.
+* Each frame opens on a blank circuit, or on the circuit you gave it. It does not open on the app's demo circuit.
 * The frame loads when it scrolls into view, so a long Lith is not slowed by simulators further down.
 * A circuit you draw lives in this browser's storage for this page. To keep it, export it as text and put that text in a note, a `circuit` attribute or a code block.
 * A circuit the app cannot read leaves the frame open and says why in the browser console.
