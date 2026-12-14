@@ -17,3 +17,20 @@ title: $:/lithic/styles/mobile-tweaks.css
     }
 }
 
+/* Mobile: the Notebook theme caps the story river at the story-width metric
+   (88%) and centres it, which leaves a band of page background at both
+   sides. Below the sidebar breakpoint the river takes the full width, and a
+   thin band of page background separates one tiddler from the next. The
+   body prefix outranks the theme's own !important river rule. */
+@media (max-width: {{$:/themes/tiddlywiki/vanilla/metrics/sidebarbreakpoint}}) {
+    body .tc-story-river {
+        max-width: 100% !important;
+        width: 100% !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+    }
+
+    .tc-story-river .tc-tiddler-frame {
+        margin: 6px 0 !important;
+    }
+}

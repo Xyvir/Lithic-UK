@@ -1,13 +1,13 @@
 title: $:/lithic/ui/Sidebar/LithicSettings
 type: text/vnd.tiddlywiki
 
-\define lithicSettingsToggle(target, label, default, reload, hint)
-<$vars target="$target$" label="$label$" default="$default$" reload="$reload$" hint="$hint$">
+\define lithicSettingsToggle(target, label, default, reload, hint, on:"yes", off:"no")
+<$vars target="$target$" label="$label$" default="$default$" reload="$reload$" hint="$hint$" on="$on$" off="$off$">
   <$button class="tc-btn-invisible lithic-settings-row" tooltip=<<label>>>
-    <$action-setfield $tiddler=<<target>> text={{{ [<target>get[text]else<default>match[yes]then[no]else[yes]] }}}/>
+    <$action-setfield $tiddler=<<target>> text={{{ [<target>get[text]else<default>match<on>then<off>else<on>] }}}/>
     <$list filter="[<reload>match[yes]]" variable="ignore"><$action-deletetiddler $tiddler="$:/temp/HidePluginWarning"/><$action-setfield $tiddler="$:/status/RequireReloadDueToPluginChange" text="yes"/></$list>
     <span class="lithic-settings-label"><<label>> <$list filter="[<hint>!is[blank]]" variable="ignore"><span class="lithic-settings-hint"><<hint>></span></$list></span>
-    <span class={{{ [<target>get[text]else<default>match[yes]then[lithic-nut-slider active]else[lithic-nut-slider]] }}}>
+    <span class={{{ [<target>get[text]else<default>match<on>then[lithic-nut-slider active]else[lithic-nut-slider]] }}}>
       <span class="lithic-nut"><span class="lithic-nut-hole"></span></span>
     </span>
   </$button>
@@ -17,6 +17,7 @@ type: text/vnd.tiddlywiki
 <div class="segment section lithic-settings-section">
   <div class="lithic-settings-heading">Lithic Settings</div>
   <<lithicSettingsToggle target:"$:/config/AutoSave" label:"Autosave" default:"no" reload:"yes" hint:"(takes effect after reload)">>
+  <<lithicSettingsToggle target:"$:/config/WikiParserRules/Inline/wikilink" label:"Camel case links" default:"enable" reload:"yes" on:"enable" off:"disable" hint:"(takes effect after reload)">>
   <<lithicSettingsToggle target:"$:/themes/nico/notebook/options/stickytitles" label:"Sticky titles" default:"yes">>
   <<lithicSettingsToggle target:"$:/config/lithic/sticky-pill-bar" label:"Sticky backlink bar" default:"yes" hint:"(mobile only)">>
   <$reveal type="match" state="$:/state/lithic/ephemeral-runner/mode" text="self-host">
