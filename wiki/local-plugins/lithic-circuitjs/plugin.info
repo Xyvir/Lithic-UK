@@ -3,7 +3,7 @@
 	"description": "Optional circuit simulator. The <$circuitjs> widget runs Falstad's CircuitJS1 inside a Lith, drawn in an iframe from an app bundled into this plugin, and a code block whose language is circuitjs or falstad draws the same frame around its own circuit text. Store only: no Lithic build lists this plugin, so it ships to a wiki only when a reader installs it from the Lithic Plugin Library.",
 	"author": "Lithic",
 	"core-version": ">=5.0.0",
-	"version": "0.2.1",
+	"version": "0.2.2",
 	"plugin-type": "plugin",
 	"list": "readme",
 	"priority": "2",
