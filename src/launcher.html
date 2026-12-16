@@ -1382,6 +1382,40 @@ ${ve}`)}return e.replace(/<\/head>/i,`${Dt}
     if (!tauriInvoke) return;
     root.__LITHIC_LINK_OPENER__ = true;
 
+    // A UNC path is written with backslashes in the anchor's own href attribute; the property
+    // resolves them against this page's https origin, so the raw attribute is what gets read.
+    // A file:// address with a host is the same network path in URL form. No backslash appears
+    // in this emitted script: it is one template literal in the source, so the separator is a
+    // character code.
+    var SEP = String.fromCharCode(92);
+    function uncPathFromHref(href) {
+      if (typeof href !== 'string') return null;
+      href = href.trim();
+      if (!href) return null;
+      var candidate;
+      if (href.slice(0, 2) === SEP + SEP) {
+        candidate = href;
+      } else {
+        var match = new RegExp('^file://([^/?#]+)(/[^?#]*)', 'i').exec(href);
+        if (!match) return null;
+        var host = match[1];
+        var tail = match[2];
+        try { host = decodeURIComponent(host); tail = decodeURIComponent(tail); } catch (e) { return null; }
+        if (host.indexOf('/') !== -1) return null;
+        var parts = tail.split('/').filter(function(part) { return part.length > 0; });
+        if (!parts.length) return null;
+        candidate = SEP + SEP + host + SEP + parts.join(SEP);
+      }
+      if (candidate.indexOf('/') !== -1) return null;
+      for (var i = 0; i < candidate.length; i++) {
+        if (candidate.charCodeAt(i) < 32) return null;
+      }
+      var components = candidate.slice(2).split(SEP);
+      if (!components[0] || !components[1]) return null;
+      if (components[0] === '?' || components[0] === '.') return null;
+      return candidate;
+    }
+
     // Capture phase, so the click is claimed before anything in the document acts on it. Only a
     // plain left click is: the middle click, the context menu, "Copy link" and the modifier keys
     // all stay the document's own, which is what they are in a browser too.
@@ -1390,6 +1424,16 @@ ${ve}`)}return e.replace(/<\/head>/i,`${Dt}
       var target = event.target;
       var anchor = target && target.closest ? target.closest('a[href]') : null;
       if (!anchor) return;
+      // A network path opens in the file manager, from either the UNC or the file:// form.
+      var rawHref = anchor.getAttribute ? anchor.getAttribute('href') : anchor.href;
+      var uncPath = uncPathFromHref(rawHref);
+      if (uncPath) {
+        event.preventDefault();
+        try {
+          tauriInvoke('open_path', { path: uncPath });
+        } catch (e) { /* refused, and the path is still in the href */ }
+        return;
+      }
       // http and https only, the same limit Rust's open_external enforces, so an anchor in a page
       // cannot reach a local file or a shell scheme through this. A tiddler link, a fragment, a
       // relative address and a mailto are each left to the document that produced them.
