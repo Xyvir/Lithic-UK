@@ -787,6 +787,25 @@ pub fn open_in_browser(app: &tauri::AppHandle, url: &str) -> Result<(), String> 
     }
 }
 
+/// Open a UNC path in the platform's own file manager.
+///
+/// Only the desktop platforms have a file manager to hand a network path to; Android and
+/// any other platform answer with an error rather than silently doing nothing.
+pub fn open_path(path: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        windows::open_path(path)
+    }
+    #[cfg(not(windows))]
+    {
+        match current() {
+            Os::Macos => macos::open_path(path),
+            Os::Linux => linux::open_path(path),
+            _ => Err("This platform cannot open a network path".to_string()),
+        }
+    }
+}
+
 /// The Chromium browser on this machine that can reach a serial port, when one is installed.
 ///
 /// Chrome, Chromium and Edge are the three that implement Web Serial; where each platform keeps

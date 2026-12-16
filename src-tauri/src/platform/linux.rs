@@ -109,6 +109,19 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
     }
 }
 
+/// Open a network path or folder in the desktop's file manager.
+pub fn open_path(path: &str) -> Result<(), String> {
+    let opened = Command::new("xdg-open")
+        .arg(path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    match opened {
+        Ok(_) => Ok(()),
+        Err(error) => Err(format!("xdg-open could not open {}: {}", path, error)),
+    }
+}
+
 /// Show a file in the file manager.
 ///
 /// The parent folder, because the freedesktop file managers have no portable "and select

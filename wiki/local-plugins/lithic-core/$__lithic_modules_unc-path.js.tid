@@ -1,0 +1,79 @@
+title: $:/lithic/modules/unc-path.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/lithic/modules/unc-path.js
+type: application/javascript
+module-type: library
+
+One parser for the two shapes a local network path arrives in: a UNC path
+(`\\host\share\folder`) and the markdown link form (`[label](file://host/share/folder)`).
+Both the `unc` macro and the markdown parser call this, so the desktop app and the
+copyable fallback never disagree about what a path is.
+\*/
+(function(){
+"use strict";
+
+var SEP = String.fromCharCode(92);
+
+function isUncPath(path) {
+    if (typeof path !== "string" || path.length < 5) return false;
+    if (path.slice(0, 2) !== SEP + SEP) return false;
+    if (path.indexOf("/") !== -1) return false;
+    if (/["<>]/.test(path)) return false;
+    for (var i = 0; i < path.length; i++) {
+        if (path.charCodeAt(i) < 32) return false;
+    }
+    var parts = path.slice(2).split(SEP);
+    var host = parts[0];
+    var share = parts[1];
+    if (!host || !share) return false;
+    if (host === "?" || host === ".") return false;
+    return true;
+}
+
+function uncPathFromHref(href) {
+    if (typeof href !== "string") return null;
+    var value = href.trim();
+    if (!value) return null;
+    if (value.slice(0, 2) === SEP + SEP) return isUncPath(value) ? value : null;
+    var match = /^file:\/\/([^\/?#]+)(\/[^?#]*)$/i.exec(value);
+    if (!match) return null;
+    var tail = match[2];
+    try { tail = decodeURIComponent(tail); } catch (e) { return null; }
+    var parts = [];
+    var raw = tail.split("/");
+    for (var i = 0; i < raw.length; i++) {
+        if (raw[i]) parts.push(raw[i]);
+    }
+    if (!parts.length) return null;
+    var path = SEP + SEP + match[1] + SEP + parts.join(SEP);
+    return isUncPath(path) ? path : null;
+}
+
+function markdownLink(source) {
+    if (typeof source !== "string") return null;
+    var match = /^\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/.exec(source.trim());
+    if (!match) return null;
+    return { label: match[1], href: match[2] };
+}
+
+function inDesktopApp() {
+    return typeof window !== "undefined" && !!window.__TAURI__;
+}
+
+function escapeHtml(value) {
+    return String(value)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+}
+
+exports.isUncPath = isUncPath;
+exports.uncPathFromHref = uncPathFromHref;
+exports.markdownLink = markdownLink;
+exports.inDesktopApp = inDesktopApp;
+exports.escapeHtml = escapeHtml;
+})();

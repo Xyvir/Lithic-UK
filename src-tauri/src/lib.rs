@@ -3093,6 +3093,37 @@ fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
     platform::open_in_browser(&app, &url)
 }
 
+/// Open a UNC path in the user's file manager.
+///
+/// The desktop app's half of the wiki's local-path links (`\\host\share\...`).
+/// Only a UNC path with a host and a share is accepted: another scheme, a local drive
+/// path or a relative name is refused here, so a wiki link cannot reach anything but
+/// the network location it names.
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    if !is_unc_path(&path) {
+        return Err("Only UNC paths can be opened".to_string());
+    }
+    platform::open_path(&path)
+}
+
+/// Whether `path` is a UNC path with a host and a share (`\\host\share...`).
+fn is_unc_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix(r"\\") else {
+        return false;
+    };
+    if rest.is_empty() || rest.starts_with('\\') || path.contains('/') {
+        return false;
+    }
+    if path.chars().any(char::is_control) || path.contains('"') || path.contains('<') || path.contains('>') {
+        return false;
+    }
+    let mut parts = rest.split('\\');
+    let host = parts.next().unwrap_or("");
+    let share = parts.next().unwrap_or("");
+    !host.is_empty() && !share.is_empty() && host != "?" && host != "."
+}
+
 /// Write the launcher page out and open it in a Chromium browser, at `?flash=1`.
 ///
 /// The fallback for a window that cannot flash: WKWebView and WebKitGTK implement no Web Serial,
@@ -3658,6 +3689,7 @@ pub fn run() {
             set_install_dismissed,
             install_update_check,
             open_external,
+            open_path,
             read_recents_sidecar,
             write_recents_sidecar,
             git_sync_setup,
@@ -3712,6 +3744,24 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a UNC path with a host and a share reaches the open command: schemes, drive paths,
+    /// device prefixes and a bare host all stay refused.
+    #[test]
+    fn only_a_unc_path_with_a_host_and_a_share_is_opened() {
+        assert!(is_unc_path(r"\\server\share"));
+        assert!(is_unc_path(r"\\server\share\subfolder\file.txt"));
+        assert!(!is_unc_path(r"\\server"), "a host without a share names nothing to open");
+        assert!(!is_unc_path(r"\\\server\share"));
+        assert!(!is_unc_path(r"\\?\C:\docs"), "a device namespace is not a network share");
+        assert!(!is_unc_path(r"\\.\pipe\name"), "a device path is not a network share");
+        assert!(!is_unc_path(r"C:\docs\notes.txt"));
+        assert!(!is_unc_path("file://server/share"));
+        assert!(!is_unc_path("https://server/share"));
+        assert!(!is_unc_path(r"\\server/share"));
+        assert!(!is_unc_path("relative/path"));
+        assert!(!is_unc_path(""));
+    }
 
     /// The close guard's whole state: a window's page answers for itself, an unasked window is
     /// unguarded, and one window's answer is never read as another's.

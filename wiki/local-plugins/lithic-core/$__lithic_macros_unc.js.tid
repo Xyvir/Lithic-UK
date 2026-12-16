@@ -1,0 +1,50 @@
+module-type: macro
+tags: 
+title: $:/lithic/macros/unc
+type: application/javascript
+
+/*\
+title: $:/lithic/macros/unc
+type: application/javascript
+module-type: macro
+
+Renders a UNC path as a link the desktop app opens in the file manager, and as a
+copyable code block everywhere else (the PWA and a plain browser cannot open a
+local path). Accepts the bare path or a markdown link whose target is a file URL:
+
+  <<unc "\\server\share\folder">>
+  <<unc "[folder notes](file://server/share/folder)">>
+  <<unc "\\server\share\folder" "folder notes">>
+
+An optional second argument supplies the link label when the first is a bare path.
+\*/
+(function(){
+"use strict";
+
+var unc = require("$:/lithic/modules/unc-path.js");
+
+exports.name = "unc";
+exports.params = [
+    { name: "source" },
+    { name: "label" }
+];
+
+exports.run = function(source, label) {
+    var text = String(source == null ? "" : source).trim();
+    if (!text) return "";
+    var parsedLabel = "";
+    var href = text;
+    var link = unc.markdownLink(text);
+    if (link) {
+        parsedLabel = link.label;
+        href = link.href;
+    }
+    var path = unc.uncPathFromHref(href);
+    if (!path) return unc.escapeHtml(text);
+    var caption = String(label == null ? "" : label).trim() || parsedLabel || path;
+    if (unc.inDesktopApp()) {
+        return '<a class="tc-tiddlylink-external" href="' + path + '">' + unc.escapeHtml(caption) + "</a>";
+    }
+    return '<$codeblock code="' + path + '" language="text"/>';
+};
+})();

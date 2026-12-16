@@ -41,6 +41,19 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Open a UNC path in File Explorer.
+///
+/// Explorer takes the path as its own argument and opens the folder (or the file's folder)
+/// in its window. The process is detached: Explorer answers with its own exit code and its
+/// output is not ours to show.
+pub fn open_path(path: &str) -> Result<(), String> {
+    std::process::Command::new("explorer")
+        .arg(path)
+        .spawn()
+        .map_err(|error| format!("Could not open {path}: {error}"))?;
+    Ok(())
+}
+
 /// The Chromium browser this app can hand the flash page to, when one is installed.
 ///
 /// Chrome first, then Edge. Both implement Web Serial, which is the only thing the offer needs;

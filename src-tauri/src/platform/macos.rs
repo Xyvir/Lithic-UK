@@ -79,6 +79,11 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
     spawn(open_arguments(url))
 }
 
+/// Open a network path or folder in Finder.
+pub fn open_path(path: &str) -> Result<(), String> {
+    spawn(vec![path.to_string()])
+}
+
 /// Show a file in Finder, with the file itself selected.
 pub fn reveal(path: &Path) -> Result<(), String> {
     spawn(reveal_arguments(path))

@@ -390,9 +390,9 @@ function linkBootstrapBody(html: string): string {
  * here that a real webview and this harness cannot share.
  */
 function mountLinkHarness(body: string, options: { shape?: 'v2' | 'v1' | 'bare' | 'none'; origin?: string } = {}) {
-  const opened: Array<{ command: string; url: string }> = [];
-  const invoke = (command: string, args: { url: string }) => {
-    opened.push({ command, url: args.url });
+  const opened: Array<{ command: string; url?: string; path?: string }> = [];
+  const invoke = (command: string, args: { url?: string; path?: string }) => {
+    opened.push(args.path !== undefined ? { command, path: args.path } : { command, url: args.url as string });
     return Promise.resolve();
   };
   const shape = options.shape ?? 'v2';
@@ -446,6 +446,47 @@ test('a mounted wiki hands an external link to the machine, and only in the app'
   assert.equal(browser.click({ href: 'https://lithic.uk/notes', protocol: 'https:', origin: 'https://lithic.uk' }), false);
   assert.deepEqual(browser.opened, []);
   assert.equal(browser.listeners.length, 0, 'nothing is registered where it could not be acted on');
+});
+
+test('a mounted wiki opens a UNC path in the file manager, in both its own and markdown-link forms', () => {
+  const body = linkBootstrapBody(buildEngineHtml(ENGINE_STUB, { name: 'x.lith', text: '' }));
+  const app = mountLinkHarness(body);
+
+  const unc = {
+    href: 'https://foobar/share/subfolder',
+    protocol: 'https:',
+    origin: 'https://foobar',
+    getAttribute: (name: string) => (name === 'href' ? '\\\\foobar\\share\\subfolder' : null)
+  };
+  assert.equal(app.click(unc), true, 'a UNC path is claimed before the browser resolves it against the page origin');
+  assert.deepEqual(app.opened, [{ command: 'open_path', path: '\\\\foobar\\share\\subfolder' }]);
+
+  const fileUrl = {
+    href: 'file://foobar/share/file.txt',
+    protocol: 'file:',
+    origin: 'null',
+    getAttribute: (name: string) => (name === 'href' ? 'file://foobar/share/file.txt' : null)
+  };
+  assert.equal(app.click(fileUrl), true, 'a file URL with a host is the same network path');
+  assert.deepEqual(app.opened.at(-1), { command: 'open_path', path: '\\\\foobar\\share\\file.txt' });
+
+  // Without getAttribute, the href property is still read when it is a file URL.
+  const bare = mountLinkHarness(body, { shape: 'v1' });
+  bare.click({ href: 'file://files/share/a.txt', protocol: 'file:', origin: 'null' });
+  assert.deepEqual(bare.opened, [{ command: 'open_path', path: '\\\\files\\share\\a.txt' }]);
+
+  // Malformed or non-network paths are left to the document, not handed to the machine.
+  for (const raw of ['\\\\server', '\\\\?\\C:\\docs', 'file:///C:/docs/a.txt']) {
+    const previousCount: number = app.opened.length;
+    const anchor = {
+      href: 'https://tauri.localhost/x',
+      protocol: 'https:',
+      origin: 'https://tauri.localhost',
+      getAttribute: (name: string) => (name === 'href' ? raw : null)
+    };
+    assert.equal(app.click(anchor), false, `${raw} is not a UNC path`);
+    assert.equal(app.opened.length, previousCount);
+  }
 });
 
 test('the link bootstrap leaves every address it cannot open to the document', () => {

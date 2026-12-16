@@ -1,0 +1,93 @@
+title: $:/lithic/startup/unc-links.js
+type: application/javascript
+module-type: startup
+
+/*\
+title: $:/lithic/startup/unc-links.js
+type: application/javascript
+module-type: startup
+
+The markdown half of the UNC link support: markdown-it refuses a `file:` target by
+default (so `[notes](file://host/share)` stayed as raw text), and a file link in a
+wiki is only useful when the desktop app can open the path it names.
+
+This extends the markdown parser once, in place, after the markdown plugin has built
+it: a file URL with a host is accepted as a link, and then each such link renders as
+an ordinary anchor for the app's link bootstrap, or as a copyable code block in a
+browser where no local path can be opened.
+\*/
+(function(){
+"use strict";
+
+var unc = require("$:/lithic/modules/unc-path.js");
+
+exports.name = "lithic-unc-links";
+exports.after = ["load-modules"];
+exports.before = ["startup"];
+exports.synchronous = true;
+
+exports.startup = function() {
+    var parsers = $tw.Wiki && $tw.Wiki.parsers;
+    var MarkdownParser = parsers && parsers["text/markdown"];
+    var md = MarkdownParser && MarkdownParser.prototype && MarkdownParser.prototype.md;
+    if (!md || md.__lithicUncLinks) return;
+    md.__lithicUncLinks = true;
+
+    var originalValidateLink = md.validateLink;
+    md.validateLink = function(url) {
+        if (unc.uncPathFromHref(url)) return true;
+        return originalValidateLink.call(md, url);
+    };
+
+    md.renderer.rules.lithic_unc = function(tokens, idx) {
+        return '<$codeblock code=e"' + unc.escapeHtml(tokens[idx].content) + '" language="text"/>';
+    };
+
+    md.core.ruler.after("wikify", "lithic_unc_links", function(state) {
+        var desktop = unc.inDesktopApp();
+        state.tokens.forEach(function(blockToken) {
+            if (blockToken.type !== "inline" || !blockToken.children) return;
+            var children = blockToken.children;
+            var out = [];
+            for (var i = 0; i < children.length; i++) {
+                var token = children[i];
+                if (token.type !== "link_open") {
+                    out.push(token);
+                    continue;
+                }
+                var path = unc.uncPathFromHref(token.attrGet("href"));
+                if (!path) {
+                    out.push(token);
+                    continue;
+                }
+                var label = [];
+                var depth = 1;
+                var j = i + 1;
+                while (j < children.length) {
+                    var inner = children[j];
+                    if (inner.type === "link_open") depth++;
+                    else if (inner.type === "link_close") {
+                        depth--;
+                        if (depth === 0) break;
+                    }
+                    label.push(inner);
+                    j++;
+                }
+                if (desktop) {
+                    token.attrSet("href", path);
+                    token.attrSet("target", "_blank");
+                    token.attrSet("class", "tc-tiddlylink-external _codified_");
+                    token.attrSet("rel", "noopener noreferrer");
+                    out.push(token);
+                    out.push.apply(out, label);
+                    if (j < children.length) out.push(children[j]);
+                } else {
+                    out.push({ type: "lithic_unc", content: path });
+                }
+                i = j;
+            }
+            blockToken.children = out;
+        });
+    });
+};
+})();
