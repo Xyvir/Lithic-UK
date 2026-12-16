@@ -470,6 +470,15 @@ test('a mounted wiki opens a UNC path in the file manager, in both its own and m
   assert.equal(app.click(fileUrl), true, 'a file URL with a host is the same network path');
   assert.deepEqual(app.opened.at(-1), { command: 'open_path', path: '\\\\foobar\\share\\file.txt' });
 
+  const encodedFileUrl = {
+    href: 'file://foobar/my%20share/file%20name.txt',
+    protocol: 'file:',
+    origin: 'null',
+    getAttribute: (name: string) => (name === 'href' ? 'file://foobar/my%20share/file%20name.txt' : null)
+  };
+  assert.equal(app.click(encodedFileUrl), true, 'a percent-encoded file URL decodes to the network path');
+  assert.deepEqual(app.opened.at(-1), { command: 'open_path', path: '\\\\foobar\\my share\\file name.txt' });
+
   // Without getAttribute, the href property is still read when it is a file URL.
   const bare = mountLinkHarness(body, { shape: 'v1' });
   bare.click({ href: 'file://files/share/a.txt', protocol: 'file:', origin: 'null' });

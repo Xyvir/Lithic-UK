@@ -1194,11 +1194,13 @@ const MOUNTED_LINK_BOOTSTRAP = `(function(){
       } else {
         var match = new RegExp('^file://([^/?#]+)(/[^?#]*)', 'i').exec(href);
         if (!match) return null;
+        var host = match[1];
         var tail = match[2];
-        try { tail = decodeURIComponent(tail); } catch (e) { return null; }
+        try { host = decodeURIComponent(host); tail = decodeURIComponent(tail); } catch (e) { return null; }
+        if (host.indexOf('/') !== -1) return null;
         var parts = tail.split('/').filter(function(part) { return part.length > 0; });
         if (!parts.length) return null;
-        candidate = SEP + SEP + match[1] + SEP + parts.join(SEP);
+        candidate = SEP + SEP + host + SEP + parts.join(SEP);
       }
       if (candidate.indexOf('/') !== -1) return null;
       for (var i = 0; i < candidate.length; i++) {

@@ -7,10 +7,11 @@ title: $:/lithic/modules/unc-path.js
 type: application/javascript
 module-type: library
 
-One parser for the two shapes a local network path arrives in: a UNC path
-(`\\host\share\folder`) and the markdown link form (`[label](file://host/share/folder)`).
-Both the `unc` macro and the markdown parser call this, so the desktop app and the
-copyable fallback never disagree about what a path is.
+Reads the local network path a markdown link target names: a UNC path
+(`\\host\share\folder`) as markdown-it normalizes it, and the file URL form
+(`[label](file://host/share/folder)`, with any part percent-encoded).
+The markdown parser extension calls this, so the desktop app and the copyable
+fallback always agree about what a path is.
 \*/
 (function(){
 "use strict";
@@ -33,30 +34,43 @@ function isUncPath(path) {
     return true;
 }
 
+function percentDecode(value) {
+    try { return decodeURIComponent(value); } catch (e) { return null; }
+}
+
 function uncPathFromHref(href) {
     if (typeof href !== "string") return null;
     var value = href.trim();
     if (!value) return null;
     if (value.slice(0, 2) === SEP + SEP) return isUncPath(value) ? value : null;
-    var match = /^file:\/\/([^\/?#]+)(\/[^?#]*)$/i.exec(value);
-    if (!match) return null;
-    var tail = match[2];
-    try { tail = decodeURIComponent(tail); } catch (e) { return null; }
-    var parts = [];
-    var raw = tail.split("/");
-    for (var i = 0; i < raw.length; i++) {
-        if (raw[i]) parts.push(raw[i]);
-    }
-    if (!parts.length) return null;
-    var path = SEP + SEP + match[1] + SEP + parts.join(SEP);
-    return isUncPath(path) ? path : null;
-}
 
-function markdownLink(source) {
-    if (typeof source !== "string") return null;
-    var match = /^\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/.exec(source.trim());
-    if (!match) return null;
-    return { label: match[1], href: match[2] };
+    var match = /^file:\/\/([^\/?#]+)(\/[^?#]*)$/i.exec(value);
+    if (match) {
+        var host = percentDecode(match[1]);
+        var tail = percentDecode(match[2]);
+        if (host === null || tail === null) return null;
+        if (host.indexOf("/") !== -1 || host.indexOf(SEP) !== -1) return null;
+        var raw = tail.split("/");
+        var parts = [];
+        for (var i = 0; i < raw.length; i++) {
+            if (raw[i]) parts.push(raw[i]);
+        }
+        if (!parts.length) return null;
+        var path = SEP + SEP + host + SEP + parts.join(SEP);
+        return isUncPath(path) ? path : null;
+    }
+
+    // markdown-it percent-encodes link targets and turns the opening `\\` into
+    // one escaped backslash, so `[label](\\host\share)` arrives as
+    // `%5Chost%5Cshare`. Decode it, then restore the opening separator.
+    var decoded = value.indexOf("%") !== -1 ? percentDecode(value) : value;
+    if (decoded === null) return null;
+    if (decoded.charAt(0) === SEP && decoded.charAt(1) !== SEP) {
+        var restored = SEP + decoded;
+        if (isUncPath(restored)) return restored;
+    }
+    if (decoded.slice(0, 2) === SEP + SEP) return isUncPath(decoded) ? decoded : null;
+    return null;
 }
 
 function inDesktopApp() {
@@ -71,9 +85,7 @@ function escapeHtml(value) {
         .replace(/"/g, "&quot;");
 }
 
-exports.isUncPath = isUncPath;
 exports.uncPathFromHref = uncPathFromHref;
-exports.markdownLink = markdownLink;
 exports.inDesktopApp = inDesktopApp;
 exports.escapeHtml = escapeHtml;
 })();

@@ -7,14 +7,16 @@ title: $:/lithic/startup/unc-links.js
 type: application/javascript
 module-type: startup
 
-The markdown half of the UNC link support: markdown-it refuses a `file:` target by
+Markdown link support for network paths: markdown-it refuses a `file:` target by
 default (so `[notes](file://host/share)` stayed as raw text), and a file link in a
-wiki is only useful when the desktop app can open the path it names.
+wiki is only useful when the desktop app can open the path it names. A UNC target
+(`[notes](\\host\share\folder)`) is accepted as well; markdown-it percent-encodes
+its backslashes, and the shared parser decodes them back to a path.
 
 This extends the markdown parser once, in place, after the markdown plugin has built
-it: a file URL with a host is accepted as a link, and then each such link renders as
-an ordinary anchor for the app's link bootstrap, or as a copyable code block in a
-browser where no local path can be opened.
+it: a UNC path or a file URL with a host is accepted as a link, and then each such
+link renders as an ordinary anchor for the app's link bootstrap, or as a copyable
+code block in a browser where no local path can be opened.
 \*/
 (function(){
 "use strict";
