@@ -2,9 +2,18 @@ title: $:/lithic/mobile-keyboard-fix
 tags: $:/tags/RawMarkup
 
 <script>
-window.addEventListener('keydown', function(event) {
-    if (event.keyCode === 13 && event.getModifierState && (event.getModifierState("Shift") || event.getModifierState("CapsLock"))) {
-        try { Object.defineProperty(event, 'shiftKey', {value: true, configurable: true}); } catch (e) {}
-    }
-}, true);
+(function() {
+    // A phone keyboard has no Shift+Enter, so double-tap Shift (CapsLock) asks
+    // for a newline there. That only applies to touch-primary devices: on a
+    // desktop, CapsLock must not change what Enter does.
+    var touchPrimary = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    window.addEventListener('keydown', function(event) {
+        if (event.keyCode !== 13 || !event.getModifierState) return;
+        var shift = event.getModifierState("Shift");
+        var capsAsShift = touchPrimary && event.getModifierState("CapsLock");
+        if (shift || capsAsShift) {
+            try { Object.defineProperty(event, 'shiftKey', {value: true, configurable: true}); } catch (e) {}
+        }
+    }, true);
+})();
 </script>
