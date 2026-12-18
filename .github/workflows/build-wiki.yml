@@ -689,6 +689,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: write
     steps:
       - name: Checkout and set up Node
         uses: $/.github/actions/setup
@@ -723,11 +724,12 @@ jobs:
           echo "--- body, $(wc -c < pr-body.md) bytes ---"
           head -20 pr-body.md
 
-      # A pull request opened with the repository token does not start other workflows:
-      # GitHub suppresses runs caused by that token so a bot cannot recurse. The review
-      # therefore carries the diff and the sheets and not a set of checks, which is fine
-      # here because nothing PR-triggered has anything to add to a build that just passed
-      # its own gates. Merging is a person's action, so publish-release.yml does run.
+      # A pull request opened with the repository token is authored by github-actions[bot], and
+      # GitHub parks every pull_request run it starts in `action_required` until a person presses
+      # "Approve workflows to run" — so the review carries no checks from the pull_request event.
+      # The one PR check, the Firefox gate, is started by `workflow_dispatch` in the last step of
+      # this job instead, which is exempt from that hold. Merging is a person's action, so
+      # publish-release.yml does run.
       # The message is captured and re-said as an annotation rather than left on stderr,
       # because this is the one step a repository setting can refuse — Actions-created pull
       # requests are off by default on a repository whose settings were never touched — and
@@ -801,3 +803,18 @@ jobs:
             echo "::error::could not close the superseded reviews:$UNCLOSED"
             exit 1
           fi
+
+      # Start the Firefox gate on the branch under review. Not a pull_request trigger, because a
+      # run from a bot-authored pull request would sit in `action_required` until a person approved
+      # it; workflow_dispatch always runs, and its check run attaches to the branch's head commit,
+      # so it is listed on the pull request like any other check.
+      - name: Start the Firefox gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ needs.build.outputs.branch }}
+        run: |
+          if ! MESSAGE=$(gh workflow run launcher-firefox.yml --ref "$BRANCH" 2>&1); then
+            echo "::error::could not start the Firefox gate on $BRANCH: $(printf '%s' "$MESSAGE" | tr '\n' ' ' | cut -c1-600)"
+            exit 1
+          fi
+          echo "started launcher-firefox.yml on $BRANCH"

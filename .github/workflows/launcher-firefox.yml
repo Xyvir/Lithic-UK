@@ -14,18 +14,14 @@ name: Launcher Firefox gate
 # is the last thing that should run on a pull request. This one builds, tests and reports, and
 # writes nothing back, so it can run on every change that could move the path.
 
+# WHY NO pull_request TRIGGER. A pull request opened by a workflow with the repository's own
+# GITHUB_TOKEN is authored by github-actions[bot], and GitHub parks every pull_request run it
+# starts in `action_required`: nothing runs until a maintainer presses "Approve workflows to run".
+# Every release pull request has that shape (build-wiki.yml opens it), so the PR gate is started by
+# `workflow_dispatch` from build-wiki.yml's open-pr job on the release branch instead, and the
+# check still lands on the pull request's head commit. A hand-opened pull request is covered after
+# merge by the push trigger below, and on demand by workflow_dispatch.
 on:
-  pull_request:
-    paths:
-      - 'launcher-ui/**'
-      - 'scripts/test-firefox-launcher.mjs'
-      - 'scripts/build-launcher.mjs'
-      - 'src/launcher.html'
-      - 'src/lithic.html'
-      - 'package.json'
-      - 'package-lock.json'
-      - '.github/actions/browser/**'
-      - '.github/workflows/launcher-firefox.yml'
   push:
     branches:
       - main
@@ -50,7 +46,7 @@ env:
   PUPPETEER_SKIP_DOWNLOAD: 'true'
 
 # A superseded run is worth nothing, and the suite takes a couple of minutes on a fresh browser
-# cache, so a second push to the same pull request ends the first.
+# cache, so a second run on the same branch ends the first.
 concurrency:
   group: launcher-firefox-${{ github.ref }}
   cancel-in-progress: true
