@@ -131,8 +131,9 @@ StructureSchemaWidget.prototype.removeOutsideListener = function () {
 	}
 };
 
-StructureSchemaWidget.prototype.destroy = function () {
+StructureSchemaWidget.prototype.destroy = function (options) {
 	this.removeOutsideListener();
+	Widget.prototype.destroy.call(this, options);
 };
 
 StructureSchemaWidget.prototype.clearEditing = function () {

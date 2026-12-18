@@ -1,4 +1,5 @@
 ## Todo
+- [ ] Consider adding a graphical JSON editor for tiddlers that store structured JSON in their body (for example StructureSchema tiddlers), to support the TiddlyWiki idea that the wiki is its own editor/configurator. Low priority; the StructureSchema table editor already hides the JSON for normal use.
 
 ## Post Modularization Todo
 - [ ] update pdf-to-whiteboard plugin to convert svgs into editable "native whiteboards" maintaining individual objects?
