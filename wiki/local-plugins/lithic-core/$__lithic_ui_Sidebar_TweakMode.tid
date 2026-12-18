@@ -13,8 +13,20 @@ type: text/vnd.tiddlywiki
 <$action-setfield $tiddler={{{ [<currentTiddler>addprefix[$:/config/lithic/sidebar-visibility/]] }}} text={{{ [<currentTiddler>addprefix[$:/config/lithic/sidebar-visibility/]get[text]match[hide]then[show]else[hide]] }}}/>
 \end
 
+\define is-sidebar-item()
+[list[$:/tags/SideBar]] [all[shadows+tiddlers]tag[$:/tags/SideBar]] +[unique[]] +[match<actionTiddler>]
+\end
+
 \define drop-actions()
+<$list filter=<<is-sidebar-item>>>
 <$action-listops $tiddler="$:/tags/SideBar" $subfilter="+[insertbefore:currentTiddler<actionTiddler>]"/>
+</$list>
+\end
+
+\define append-actions()
+<$list filter=<<is-sidebar-item>>>
+<$action-listops $tiddler="$:/tags/SideBar" $subfilter="[<actionTiddler>]"/>
+</$list>
 \end
 
 <!-- Visible Items -->
@@ -34,7 +46,7 @@ type: text/vnd.tiddlywiki
     </$draggable>
   </$droppable>
 </$list>
-<$droppable actions="""<$action-listops $tiddler="$:/tags/SideBar" $subfilter="[<actionTiddler>]"/>""" tag="div">
+<$droppable actions=<<append-actions>> tag="div">
   <div class="tc-droppable-placeholder" style="height:0.5em;">&nbsp;</div>
 </$droppable>
 

@@ -64,7 +64,7 @@ TODO : CHECK if needed
 	 * <li>mask: replaced by "" when presenting completion options</li>
 	 * </ul>
 	 */
-	var Template = function (pat, filter, mask, field, start, end, startOffset) {
+	var Template = function (pat, filter, mask, field, start, end, startOffset, options, wholeValue) {
 		this.pat = pat;
 		this.filter = filter;
 		this.mask = "^" + regExpEscape(mask);
@@ -73,6 +73,8 @@ TODO : CHECK if needed
 		this.end = end;
 		this.pos = 0;
 		this.startOffset = startOffset;
+		this.options = options || null;
+		this.wholeValue = !!wholeValue;
 	};
 	/**
 	 * Struct for storing completion options, as we need to memorise 
@@ -177,7 +179,8 @@ TODO : CHECK if needed
 							temp.mask ? temp.mask : "",
 							"body",
 							temp.start, temp.end,
-							temp.startOffset)
+							temp.startOffset,
+							temp.options, temp.wholeValue)
 					);
 				}
 				else {
@@ -187,7 +190,8 @@ TODO : CHECK if needed
 							temp.mask ? temp.mask : "",
 							"title",
 							temp.start, temp.end,
-							temp.startOffset)
+							temp.startOffset,
+							temp.options, temp.wholeValue)
 					);
 				}
 				//DEBUG temp = this._listTemp[this._listTemp.length-1];
@@ -244,7 +248,7 @@ TODO : CHECK if needed
 						this._bestMatches.push(new OptCompletion("", "..."));
 						return;
 					} else {
-						this._bestMatches.push(new OptCompletion(listChoice[i], maskedChoice));
+						this._bestMatches.push(new OptCompletion(this._template.wholeValue ? "" : listChoice[i], maskedChoice));
 						nbMatch += 1;
 					}
 				}
@@ -258,7 +262,7 @@ TODO : CHECK if needed
 						this._bestMatches.push(new OptCompletion("", "..."));
 						return;
 					} else {
-						otherMatches.push(new OptCompletion(listChoice[i], maskedChoice));
+						otherMatches.push(new OptCompletion(this._template.wholeValue ? "" : listChoice[i], maskedChoice));
 						nbMatch += 1;
 					}
 				}
@@ -315,7 +319,7 @@ TODO : CHECK if needed
 				targetNode.setAttribute("patt-selected", "true");
 
 				var item = this._bestMatches[idx];
-				if (item && item.title) {
+				if (item && item.title && !(this._template && this._template.wholeValue)) {
 					var titleToPreview = item.title;
 					var wiki = this._widget.wiki;
 					var delayStr = wiki.getTextReference("$:/plugins/tobibeer/preview/defaults/delay");
@@ -651,18 +655,22 @@ TODO : CHECK if needed
 					// JANE OPTIMIZATION FIX v2
 					// ============================================
 					var allOptions;
-					var baseFilter = (this._template) ? this._template.filter : "[all[tiddlers]!is[system]!is[shadow]]";
+					if (this._template && this._template.options) {
+						allOptions = this._template.options.slice();
+					} else {
+						var baseFilter = (this._template) ? this._template.filter : "[all[tiddlers]!is[system]!is[shadow]]";
 
-					// FIX: Always search the TITLE.
-					var fieldMode = "title";
+						// FIX: Always search the TITLE.
+						var fieldMode = "title";
 
-					// Clean up the input
-					var cleanPat = pattern.text.replace(/\[/g, "").replace(/\]/g, "");
+						// Clean up the input
+						var cleanPat = pattern.text.replace(/\[/g, "").replace(/\]/g, "");
 
-					// We append a search + limit to the filter. 
-					var searchPart = " +[search:" + fieldMode + "[" + cleanPat + "]limit[" + (this._maxMatch + 5) + "]]";
+						// We append a search + limit to the filter. 
+						var searchPart = " +[search:" + fieldMode + "[" + cleanPat + "]limit[" + (this._maxMatch + 5) + "]]";
 
-					allOptions = this._widget.wiki.filterTiddlers(baseFilter + searchPart);
+						allOptions = this._widget.wiki.filterTiddlers(baseFilter + searchPart);
+					}
 					// ============================================
 					// JANE OPTIMIZATION END
 					// ============================================
@@ -698,9 +706,16 @@ TODO : CHECK if needed
 						this._display(this._areaNode, this._popNode);
 					}
 					else { // no matches
-						this._state = "PATTERN";
+						this._state = (this._template && this._template.wholeValue) ? "VOID" : "PATTERN";
 						this._undisplay(this._popNode);
 					}
+				}
+				else if (this._template && this._template.wholeValue) {
+					this._state = "VOID";
+					this._template = undefined;
+					this._bestMatches = [];
+					this._idxChoice = -1;
+					this._undisplay(this._popNode);
 				}
 			}
 			else { // no pattern detected
@@ -779,6 +794,13 @@ TODO : CHECK if needed
 	 * * If no pattern -> undefined
 	 */
 	var extractPattern = function (text, pos, template) {
+		if (template.wholeValue) {
+			return {
+				text: text.slice(0, pos),
+				start: 0,
+				end: text.length
+			};
+		}
 		// Detect previous and next ]]=>STOP or [[=>START
 		var sPat = template.pat !== undefined ? template.pat : '[[';
 		var pos_prevOpen = text.lastIndexOf(sPat, pos);
@@ -840,6 +862,11 @@ TODO : CHECK if needed
 	 */
 	var insertInto = function (node, text, posBefore, posAfter, template, tiddlerTitle) {
 		//DEBUG console.log( "__INSERT : "+template.pattern+":"+template.filter+":"+template.mask+":"+template.field+":"+template.start+":"+template.end );
+		if (template.wholeValue) {
+			node.value = text;
+			node.setSelectionRange(text.length, text.length);
+			return;
+		}
 		var val = node.value;
 		var sStart = template.start !== undefined ? template.start : '[[';
 		var sEnd = template.end !== undefined ? template.end : ']]';

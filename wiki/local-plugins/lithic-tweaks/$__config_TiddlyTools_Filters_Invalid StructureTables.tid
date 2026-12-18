@@ -1,0 +1,4 @@
+title: $:/config/TiddlyTools/Filters/Invalid StructureTables
+tags: $:/tags/Filter
+description: Invalid StructureTables
+filter: [structuretable-invalid[]]

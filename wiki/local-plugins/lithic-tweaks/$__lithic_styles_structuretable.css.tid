@@ -1,0 +1,148 @@
+title: $:/lithic/styles/structuretable.css
+type: text/css
+tags: $:/tags/Stylesheet
+
+.lithic-structuretable-widget {
+	margin: 0.5em 0;
+}
+
+.lithic-structuretable {
+	width: 100%;
+	table-layout: fixed;
+	border-collapse: collapse;
+}
+
+.lithic-structuretable th {
+	background: var(--lithic-c-surface);
+	border-bottom: 1px solid var(--lithic-c-node-border);
+	padding: 6px;
+	text-align: center;
+}
+
+.lithic-structuretable td {
+	border-bottom: 1px solid var(--lithic-c-node-border);
+	padding: 0;
+	vertical-align: middle;
+}
+
+.lithic-structure-cell-td {
+	height: 100%;
+}
+
+.lithic-structure-cell {
+	position: relative;
+	min-height: 1.5em;
+	padding: 6px;
+	text-align: center;
+	cursor: pointer;
+}
+
+.lithic-structure-placeholder {
+	opacity: 0.6;
+	font-style: italic;
+}
+
+.lithic-structure-invalid {
+	background: var(--lithic-c-code-warn-alpha-12);
+	box-shadow: inset 0 0 0 1px var(--lithic-c-code-warn);
+}
+
+.lithic-structure-input,
+.lithic-structure-select {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.lithic-structure-action-col {
+	width: 36px;
+	text-align: center;
+}
+
+.lithic-structure-delete {
+	color: var(--lithic-c-code-warn);
+	font-weight: bold;
+	padding: 4px 8px;
+	cursor: pointer;
+}
+
+.lithic-structure-add-cell {
+	padding: 0;
+}
+
+.lithic-structure-add {
+	width: 100%;
+	padding: 6px;
+	text-align: left;
+	font-style: italic;
+	color: var(--lithic-c-accent);
+	cursor: pointer;
+}
+
+.lithic-structure-error {
+	color: var(--lithic-c-code-warn);
+	padding: 4px 0;
+}
+
+.lithic-structureschema {
+	margin: 0.5em 0;
+}
+
+.lithic-structureschema-heading {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.lithic-structureschema-uid {
+	font-size: 0.8em;
+	opacity: 0.7;
+}
+
+.lithic-structureschema-description {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.lithic-structureschema-description input {
+	flex: 1;
+}
+
+.lithic-structureschema-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.lithic-structureschema-table th,
+.lithic-structureschema-table td {
+	border-bottom: 1px solid var(--lithic-c-node-border);
+	padding: 4px;
+	text-align: left;
+}
+
+.lithic-structureschema-table input,
+.lithic-structureschema-table select {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.lithic-structureschema-buttons {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	margin-top: 8px;
+}
+
+.lithic-structure-save {
+	padding: 4px 10px;
+	color: var(--lithic-c-accent);
+	font-weight: bold;
+	cursor: pointer;
+}
+
+.lithic-structureschema-status {
+	margin-top: 6px;
+	min-height: 1.2em;
+}

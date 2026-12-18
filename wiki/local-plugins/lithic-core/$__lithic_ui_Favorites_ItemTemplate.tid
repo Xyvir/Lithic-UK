@@ -20,7 +20,7 @@ title: $:/lithic/ui/Favorites/ItemTemplate
   <$let tweakClass={{{ [[$:/state/lithic/tweak-sidebar]get[text]match[yes]then[lithic-favorite-item-tweak]else[]] }}}>
   <$list filter="[<currentTiddler>tag[$:/tags/Filter]]" emptyMessage="""
     <div class=<<tweakClass>> style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
-      <$button class={{{ [[tc-btn-invisible tc-tiddlylink ]addsuffix<activeClass>] }}} style="text-align:left; flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+      <$button class={{{ [[tc-btn-invisible tc-tiddlylink ]addsuffix<activeClass>] }}} data-tiddler-title=<<currentTiddler>> style="text-align:left; flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
         <$action-sendmessage $message="tm-close-all-tiddlers"/>
         <$action-navigate $to=<<currentTiddler>>/>
         <$text text=<<displayName>>/>
@@ -34,7 +34,7 @@ title: $:/lithic/ui/Favorites/ItemTemplate
     </div>
   """>
     <div class=<<tweakClass>> style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
-      <$button class={{{ [[tc-btn-invisible tc-tiddlylink ]addsuffix<activeClass>] }}} style="text-align:left; flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+      <$button class={{{ [[tc-btn-invisible tc-tiddlylink ]addsuffix<activeClass>] }}} data-tiddler-title=<<currentTiddler>> style="text-align:left; flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
         <$action-sendmessage $message="tm-close-all-tiddlers"/>
         <$list filter={{{ [<currentTiddler>get[filter]] }}}>
           <$action-navigate $to=<<currentTiddler>>/>

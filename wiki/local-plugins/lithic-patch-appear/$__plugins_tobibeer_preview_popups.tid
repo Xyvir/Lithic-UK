@@ -36,4 +36,15 @@ tc-popup appear appear-block appear-reveal tc-preview-tiddler tc-preview-tiddler
 	max-width: min(600px, calc(100vw - 2rem));
 	overflow: auto;
 }
+/* Images inside a preview keep their own proportions and scale down to fit
+   the popup instead of being skewed by fixed width/height attributes. The
+   whiteboard image widget writes both (width="80%" and the board height), so
+   inside the 600px ceiling the fixed height stretched the picture. Auto
+   dimensions with max-width/max-height let the browser shrink it evenly. */
+.tc-popup.tc-preview-tiddler.appear-reveal img {
+	max-width: 100%;
+	max-height: 70vh;
+	width: auto;
+	height: auto;
+}
 </style>

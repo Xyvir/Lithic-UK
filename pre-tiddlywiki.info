@@ -1,7 +1,5 @@
 {
     "description": "Lithic (Pre)",
-    "plugins": [
-        "tw-jspython/jspython"
-    ],
+    "plugins": [],
     "themes": []
 }

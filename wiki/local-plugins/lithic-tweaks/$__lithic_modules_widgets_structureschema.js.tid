@@ -1,0 +1,347 @@
+title: $:/lithic/modules/widgets/structureschema.js
+type: application/javascript
+module-type: widget
+
+/*\
+title: $:/lithic/modules/widgets/structureschema.js
+type: application/javascript
+module-type: widget
+
+Interactive editor for a StructureTable schema.
+\*/
+(function () {
+"use strict";
+
+var Widget = require("$:/core/modules/widgets/widget.js").widget;
+var schemaLib = require("$:/lithic/modules/structuretable/schema.js");
+
+var StructureSchemaWidget = function (parseTreeNode, options) {
+	this.initialise(parseTreeNode, options);
+};
+
+StructureSchemaWidget.prototype = new Widget();
+
+StructureSchemaWidget.prototype.render = function (parent, nextSibling) {
+	this.parentDomNode = parent;
+	this.computeAttributes();
+	this.execute();
+
+	var container = this.document.createElement("div");
+	container.className = "lithic-structureschema";
+
+	if (this.schemaInfo && this.schemaInfo.error && !this.schemaInfo.notFound) {
+		var error = this.document.createElement("div");
+		error.className = "lithic-structure-error";
+		error.textContent = this.schemaInfo.error;
+		container.appendChild(error);
+	} else {
+		this.buildEditor(container);
+	}
+
+	parent.insertBefore(container, nextSibling);
+	this.domNodes.push(container);
+};
+
+StructureSchemaWidget.prototype.execute = function () {
+	this.schemaRef = this.getAttribute("schema", "");
+	if (!this._initialized || this._loadedSchemaRef !== this.schemaRef) {
+		this._initialized = true;
+		this._loadedSchemaRef = this.schemaRef;
+		this.statusMessage = "";
+		this.statusIsError = false;
+		if (this.schemaRef) {
+			this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.schemaRef);
+			if (this.schemaInfo.schema) {
+				this.schemaTitle = this.schemaInfo.title;
+				this.description = this.schemaInfo.schema.description;
+				this.attributes = [];
+				for (var i = 0; i < this.schemaInfo.schema.attributes.length; i++) {
+					var attr = this.schemaInfo.schema.attributes[i];
+					this.attributes.push({
+						type: attr.type,
+						name: attr.name,
+						mask: attr.mask,
+						originalName: attr.name
+					});
+				}
+			} else if (this.schemaInfo.notFound) {
+				this.schemaTitle = null;
+				this.description = this.schemaRef;
+				this.attributes = [{type: "Free", name: "", mask: "", originalName: null}];
+			} else {
+				this.schemaTitle = null;
+				this.description = "";
+				this.attributes = [];
+			}
+		} else {
+			this.schemaInfo = {title: null, schema: null, error: null};
+			this.schemaTitle = null;
+			this.description = "";
+			this.attributes = [{type: "Free", name: "", mask: "", originalName: null}];
+		}
+	}
+};
+
+StructureSchemaWidget.prototype.buildEditor = function (container) {
+	var self = this;
+
+	var heading = this.document.createElement("div");
+	heading.className = "lithic-structureschema-heading";
+	var title = this.document.createElement("strong");
+	title.textContent = this.schemaTitle ? (this.description || "Untitled Schema") : "New Schema";
+	heading.appendChild(title);
+	if (this.schemaTitle) {
+		var uid = this.document.createElement("span");
+		uid.className = "lithic-structureschema-uid";
+		uid.textContent = this.schemaTitle;
+		heading.appendChild(uid);
+	}
+	container.appendChild(heading);
+
+	var descRow = this.document.createElement("label");
+	descRow.className = "lithic-structureschema-description";
+	var descLabel = this.document.createElement("span");
+	descLabel.textContent = "Description";
+	descRow.appendChild(descLabel);
+	var descInput = this.document.createElement("input");
+	descInput.type = "text";
+	descInput.className = "tc-edit-texteditor";
+	descInput.value = this.description;
+	descInput.addEventListener("input", function () {
+		self.description = descInput.value;
+	});
+	descRow.appendChild(descInput);
+	container.appendChild(descRow);
+
+	var table = this.document.createElement("table");
+	table.className = "tc-table lithic-structureschema-table";
+	var thead = this.document.createElement("thead");
+	var headRow = this.document.createElement("tr");
+	var headers = ["AttributeType", "AttributeName", "EntryMask", ""];
+	for (var h = 0; h < headers.length; h++) {
+		var th = this.document.createElement("th");
+		th.textContent = headers[h];
+		headRow.appendChild(th);
+	}
+	thead.appendChild(headRow);
+	table.appendChild(thead);
+
+	var tbody = this.document.createElement("tbody");
+	for (var i = 0; i < this.attributes.length; i++) {
+		tbody.appendChild(this.buildAttributeRow(i));
+	}
+	table.appendChild(tbody);
+	container.appendChild(table);
+
+	var buttons = this.document.createElement("div");
+	buttons.className = "lithic-structureschema-buttons";
+
+	var addButton = this.document.createElement("button");
+	addButton.type = "button";
+	addButton.className = "tc-btn-invisible lithic-structure-add";
+	addButton.textContent = "+ Add Attribute";
+	addButton.addEventListener("click", function () {
+		self.attributes.push({type: "Free", name: "", mask: "", originalName: null});
+		self.refreshSelf();
+	});
+	buttons.appendChild(addButton);
+
+	var saveButton = this.document.createElement("button");
+	saveButton.type = "button";
+	saveButton.className = "tc-btn-invisible lithic-structure-save";
+	saveButton.textContent = "Save Schema";
+	saveButton.addEventListener("click", function () {
+		self.save();
+	});
+	buttons.appendChild(saveButton);
+	container.appendChild(buttons);
+
+	var status = this.document.createElement("div");
+	status.className = "lithic-structureschema-status";
+	if (this.statusMessage) {
+		status.textContent = this.statusMessage;
+		if (this.statusIsError) status.className += " lithic-structure-error";
+	}
+	this.statusNode = status;
+	container.appendChild(status);
+};
+
+StructureSchemaWidget.prototype.buildAttributeRow = function (index) {
+	var self = this;
+	var attr = this.attributes[index];
+	var tr = this.document.createElement("tr");
+
+	var typeTd = this.document.createElement("td");
+	var typeSelect = this.document.createElement("select");
+	typeSelect.className = "lithic-structure-select";
+	var types = ["Free", "Choice", "Mask"];
+	for (var t = 0; t < types.length; t++) {
+		var option = this.document.createElement("option");
+		option.value = types[t];
+		option.textContent = types[t];
+		typeSelect.appendChild(option);
+	}
+	typeSelect.value = attr.type;
+	typeTd.appendChild(typeSelect);
+	tr.appendChild(typeTd);
+
+	var nameTd = this.document.createElement("td");
+	var nameInput = this.document.createElement("input");
+	nameInput.type = "text";
+	nameInput.className = "tc-edit-texteditor";
+	nameInput.value = attr.name;
+	nameInput.placeholder = "Attribute name";
+	nameInput.addEventListener("input", function () {
+		attr.name = nameInput.value;
+	});
+	nameTd.appendChild(nameInput);
+	tr.appendChild(nameTd);
+
+	var maskTd = this.document.createElement("td");
+	var maskInput = this.document.createElement("input");
+	maskInput.type = "text";
+	maskInput.className = "tc-edit-texteditor";
+	maskInput.value = attr.mask;
+	var updateMaskInput = function () {
+		if (attr.type === "Free") {
+			maskInput.disabled = true;
+			maskInput.placeholder = "Not used";
+		} else if (attr.type === "Choice") {
+			maskInput.disabled = false;
+			maskInput.placeholder = "Value1; Value2";
+		} else {
+			maskInput.disabled = false;
+			maskInput.placeholder = "(###) ###-####";
+		}
+	};
+	updateMaskInput();
+	typeSelect.addEventListener("change", function () {
+		attr.type = typeSelect.value;
+		updateMaskInput();
+	});
+	maskInput.addEventListener("input", function () {
+		attr.mask = maskInput.value;
+	});
+	maskTd.appendChild(maskInput);
+	tr.appendChild(maskTd);
+
+	var removeTd = this.document.createElement("td");
+	var removeButton = this.document.createElement("button");
+	removeButton.type = "button";
+	removeButton.className = "tc-btn-invisible lithic-structure-delete";
+	removeButton.title = "Remove attribute";
+	removeButton.textContent = "×";
+	removeButton.addEventListener("click", function () {
+		self.attributes.splice(index, 1);
+		self.refreshSelf();
+	});
+	removeTd.appendChild(removeButton);
+	tr.appendChild(removeTd);
+
+	return tr;
+};
+
+StructureSchemaWidget.prototype.setStatus = function (message, isError) {
+	this.statusMessage = message;
+	this.statusIsError = !!isError;
+	if (this.statusNode) {
+		this.statusNode.textContent = message;
+		this.statusNode.className = "lithic-structureschema-status" + (isError ? " lithic-structure-error" : "");
+	}
+};
+
+StructureSchemaWidget.prototype.save = function () {
+	var errors = [];
+	var description = (this.description || "").trim();
+	if (!description) errors.push("Description is required.");
+	if (!this.attributes || this.attributes.length === 0) errors.push("Add at least one attribute.");
+
+	var normalized = [];
+	var seen = {};
+	for (var i = 0; i < this.attributes.length; i++) {
+		var attr = this.attributes[i];
+		var name = (attr.name || "").trim();
+		var type = attr.type;
+		var mask = attr.mask || "";
+		if (!name) {
+			errors.push("Attribute " + (i + 1) + " needs a name.");
+		} else if (!schemaLib.isValidFieldName(name)) {
+			errors.push("\"" + name + "\" is not a valid field name.");
+		} else if (seen[name]) {
+			errors.push("Attribute name \"" + name + "\" is used more than once.");
+		}
+		if (name) seen[name] = true;
+		if (type === "Choice") {
+			var choices = schemaLib.parseChoices(mask);
+			if (choices.length === 0) errors.push("Choice attribute \"" + name + "\" needs at least one value.");
+			mask = choices.join("; ");
+		} else if (type === "Mask") {
+			if (!mask.trim()) errors.push("Mask attribute \"" + name + "\" needs a mask.");
+		} else {
+			mask = "";
+		}
+		normalized.push({
+			type: type,
+			name: name,
+			mask: mask,
+			originalName: attr.originalName
+		});
+	}
+
+	if (errors.length > 0) {
+		this.setStatus(errors.join(" "), true);
+		return;
+	}
+
+	var renameNotes = [];
+	if (this.schemaTitle) {
+		for (var r = 0; r < normalized.length; r++) {
+			var item = normalized[r];
+			if (item.originalName && item.originalName !== item.name) {
+				var doRename = window.confirm("Rename field \"" + item.originalName + "\" to \"" + item.name + "\" on all rows using this schema?");
+				if (doRename) {
+					var count = schemaLib.renameFieldOnRows(this.wiki, this.schemaTitle, item.originalName, item.name);
+					renameNotes.push("Renamed " + count + " row field(s).");
+				}
+			}
+		}
+	}
+
+	var title = this.schemaTitle || schemaLib.newSchemaTitle(this.wiki);
+	var cleanAttributes = [];
+	for (var a = 0; a < normalized.length; a++) {
+		cleanAttributes.push({
+			type: normalized[a].type,
+			name: normalized[a].name,
+			mask: normalized[a].mask
+		});
+	}
+	schemaLib.saveSchema(this.wiki, title, description, cleanAttributes);
+	this.schemaTitle = title;
+	this.description = description;
+	this.attributes = [];
+	for (var b = 0; b < normalized.length; b++) {
+		this.attributes.push({
+			type: normalized[b].type,
+			name: normalized[b].name,
+			mask: normalized[b].mask,
+			originalName: normalized[b].name
+		});
+	}
+	this.setStatus("Saved. " + renameNotes.join(" "), false);
+	this.refreshSelf();
+};
+
+StructureSchemaWidget.prototype.refresh = function (changedTiddlers) {
+	var changedAttributes = this.computeAttributes();
+	if (changedAttributes.schema) {
+		this._initialized = false;
+		this.refreshSelf();
+		return true;
+	}
+	return false;
+};
+
+exports["structureschema"] = StructureSchemaWidget;
+
+})();

@@ -9,13 +9,15 @@ tags: $:/tags/Global
 <$list filter="[<codeBlockRenderer>is[blank]]" variable="ignore">
 <div class="wilk-copy-code-button">
 	<$list filter="[<language>match[jspython]]" variable="ignore">
-		<$button tooltip="Run Code" class="tc-btn-invisible run-jspython-btn">&gt;_
-			<$set name="consoleTiddler" value={{{ [<currentTiddler>addsuffix[/console]] }}}>
-				<$action-jspython code=<<code>> outputTiddler=<<consoleTiddler>> />
-				<$action-listops $tiddler=<<currentTiddler>> $field="stream-list" $subfilter="[<consoleTiddler>]" />
-				<$action-setfield $tiddler=<<consoleTiddler>> parent=<<currentTiddler>> />
-			</$set>
-		</$button>
+		<$list filter="[[$:/plugins/xyvir/tw-jspython]is[tiddler]]" variable="ignore">
+			<$button tooltip="Run Code" class="tc-btn-invisible run-jspython-btn">&gt;_
+				<$set name="consoleTiddler" value={{{ [<currentTiddler>addsuffix[/console]] }}}>
+					<$action-jspython code=<<code>> outputTiddler=<<consoleTiddler>> />
+					<$action-listops $tiddler=<<currentTiddler>> $field="stream-list" $subfilter="[<consoleTiddler>]" />
+					<$action-setfield $tiddler=<<consoleTiddler>> parent=<<currentTiddler>> />
+				</$set>
+			</$button>
+		</$list>
 	</$list>
 	<$set name="ephemeralDefault" filter="[[$:/state/lithic/ephemeral-runner/mode]get[text]match[self-host]]" value="yes" emptyValue="no"><$list filter="[[$:/config/lithic/ephemeral-runner/enabled]get[text]else<ephemeralDefault>match[yes]]" variable="ignore">
 		<$list filter="[<language>!match[jspython]!match[txt]!match[text]!match[plaintext]!match[plain]!match[]]" variable="ignore">

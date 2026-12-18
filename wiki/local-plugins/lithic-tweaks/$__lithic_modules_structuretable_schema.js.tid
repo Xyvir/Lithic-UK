@@ -1,0 +1,431 @@
+title: $:/lithic/modules/structuretable/schema.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/lithic/modules/structuretable/schema.js
+type: application/javascript
+module-type: library
+
+Shared schema, mask and validation helpers for StructureTable and StructureSchema.
+\*/
+(function () {
+"use strict";
+
+var SCHEMA_PREFIX = "$:/lithic/schemas/";
+var SCHEMA_TAG = "$:/tags/StructureSchema";
+var RESERVED_FIELDS = {
+	title: true,
+	tags: true,
+	text: true,
+	type: true,
+	created: true,
+	modified: true,
+	modifier: true,
+	creator: true,
+	list: true,
+	"list-before": true,
+	"list-after": true,
+	"structure-schema": true,
+	"structure-table": true
+};
+
+function hasVisibleChar(value) {
+	return typeof value === "string" && /\S/.test(value);
+}
+
+function isReservedField(name) {
+	return !!RESERVED_FIELDS[name];
+}
+
+function isValidFieldName(name) {
+	if (typeof name !== "string") return false;
+	if (!name || name !== name.trim()) return false;
+	if (isReservedField(name)) return false;
+	if (/[\[\]{}|]/.test(name)) return false;
+	if (/[\u0000-\u001f\u007f]/.test(name)) return false;
+	return true;
+}
+
+function parseChoices(mask) {
+	if (typeof mask !== "string") return [];
+	var parts = mask.split(";");
+	var choices = [];
+	for (var i = 0; i < parts.length; i++) {
+		var choice = parts[i].trim();
+		if (choice && choices.indexOf(choice) === -1) choices.push(choice);
+	}
+	return choices;
+}
+
+function parseMask(mask) {
+	var tokens = [];
+	if (typeof mask !== "string") return tokens;
+	for (var i = 0; i < mask.length; i++) {
+		var ch = mask.charAt(i);
+		if (ch === "\\") {
+			if (i + 1 < mask.length) {
+				i++;
+				tokens.push({type: "literal", value: mask.charAt(i)});
+			} else {
+				tokens.push({type: "literal", value: "\\"});
+			}
+		} else if (ch === "*" && i + 1 < mask.length && (mask.charAt(i + 1) === "#" || mask.charAt(i + 1) === "?" || mask.charAt(i + 1) === "$")) {
+			i++;
+			var kind = mask.charAt(i);
+			tokens.push({type: "repeat", kind: kind === "#" ? "digit" : (kind === "?" ? "any" : "symbol")});
+		} else if (ch === "#") {
+			tokens.push({type: "digit"});
+		} else if (ch === "?") {
+			tokens.push({type: "any"});
+		} else if (ch === "$") {
+			tokens.push({type: "symbol"});
+		} else {
+			tokens.push({type: "literal", value: ch});
+		}
+	}
+	return tokens;
+}
+
+function charMatches(kind, ch) {
+	if (typeof ch !== "string" || ch.length !== 1) return false;
+	if (kind === "digit") return /[0-9]/.test(ch);
+	if (kind === "any") return true;
+	if (kind === "symbol") return !/[A-Za-z0-9\s]/.test(ch);
+	return false;
+}
+
+function matchTokens(tokens, ti, str, si) {
+	if (ti === tokens.length) return si === str.length;
+	var token = tokens[ti];
+	if (token.type === "literal") {
+		if (str.charAt(si) !== token.value) return false;
+		return matchTokens(tokens, ti + 1, str, si + 1);
+	}
+	if (token.type === "digit" || token.type === "any" || token.type === "symbol") {
+		if (si >= str.length || !charMatches(token.type, str.charAt(si))) return false;
+		return matchTokens(tokens, ti + 1, str, si + 1);
+	}
+	if (token.type === "repeat") {
+		var count = 0;
+		while (si + count < str.length && charMatches(token.kind, str.charAt(si + count))) {
+			count++;
+			if (matchTokens(tokens, ti + 1, str, si + count)) return true;
+		}
+		return false;
+	}
+	return false;
+}
+
+function validateMask(mask, value) {
+	if (typeof value !== "string") return false;
+	var tokens = parseMask(mask);
+	if (tokens.length === 0) return false;
+	return matchTokens(tokens, 0, value, 0);
+}
+
+function formatCandidate(tokens, candidate, cursorIndex) {
+	var out = "";
+	var j = 0;
+	var cursor = null;
+	var i = 0;
+	while (i < tokens.length) {
+		var token = tokens[i];
+		if (token.type === "literal") {
+			out += token.value;
+			if (j < candidate.length && candidate.charAt(j) === token.value) {
+				if (j === cursorIndex) cursor = out.length;
+				j++;
+			}
+			i++;
+			continue;
+		}
+		if (token.type === "digit" || token.type === "any" || token.type === "symbol") {
+			if (j >= candidate.length) break;
+			if (!charMatches(token.type, candidate.charAt(j))) return null;
+			out += candidate.charAt(j);
+			if (j === cursorIndex) cursor = out.length;
+			j++;
+			i++;
+			continue;
+		}
+		if (token.type === "repeat") {
+			var startJ = j;
+			var next = tokens[i + 1];
+			while (j < candidate.length) {
+				var ch = candidate.charAt(j);
+				if (next && next.type === "literal" && ch === next.value && j > startJ) break;
+				if (!charMatches(token.kind, ch)) break;
+				out += ch;
+				if (j === cursorIndex) cursor = out.length;
+				j++;
+			}
+			if (j === startJ) {
+				if (j >= candidate.length) break;
+				return null;
+			}
+			i++;
+			if (j >= candidate.length) break;
+			continue;
+		}
+	}
+	if (j < candidate.length) return null;
+	return {value: out, cursor: cursor === null ? out.length : cursor};
+}
+
+function maskInsert(mask, value, pos, ch) {
+	var tokens = parseMask(mask);
+	var candidate = value.slice(0, pos) + ch + value.slice(pos);
+	var result = formatCandidate(tokens, candidate, pos);
+	if (!result) return null;
+	return result;
+}
+
+function maskBackspace(mask, value, pos) {
+	var tokens = parseMask(mask);
+	if (pos <= 0) return {value: value, cursor: 0};
+	for (var k = pos - 1; k >= 0; k--) {
+		var candidate = value.slice(0, k) + value.slice(k + 1);
+		var result = formatCandidate(tokens, candidate, -1);
+		if (result && result.value !== value) {
+			return {value: result.value, cursor: result.value.length};
+		}
+	}
+	return {value: value, cursor: pos};
+}
+
+function maskDelete(mask, value, pos) {
+	var tokens = parseMask(mask);
+	if (pos >= value.length) return {value: value, cursor: pos};
+	for (var k = pos; k < value.length; k++) {
+		var candidate = value.slice(0, k) + value.slice(k + 1);
+		var result = formatCandidate(tokens, candidate, -1);
+		if (result && result.value !== value) {
+			return {value: result.value, cursor: result.value.length};
+		}
+	}
+	return {value: value, cursor: pos};
+}
+
+function maskPaste(mask, value, pos, text) {
+	var tokens = parseMask(mask);
+	var current = value;
+	var cursor = pos;
+	for (var i = 0; i < text.length; i++) {
+		var candidate = current.slice(0, cursor) + text.charAt(i) + current.slice(cursor);
+		var result = formatCandidate(tokens, candidate, cursor);
+		if (!result) break;
+		current = result.value;
+		cursor = result.cursor;
+	}
+	return {value: current, cursor: cursor};
+}
+
+function validateValue(attr, value) {
+	if (!hasVisibleChar(value)) return {valid: false, reason: "Blank value"};
+	if (attr.type === "Free") return {valid: true};
+	if (attr.type === "Choice") {
+		var choices = parseChoices(attr.mask);
+		if (choices.indexOf(value) === -1) return {valid: false, reason: "Not an allowed choice"};
+		return {valid: true};
+	}
+	if (attr.type === "Mask") {
+		if (!attr.mask || !attr.mask.trim()) return {valid: false, reason: "Mask is empty"};
+		if (!validateMask(attr.mask, value)) return {valid: false, reason: "Does not match mask"};
+		return {valid: true};
+	}
+	return {valid: false, reason: "Unknown attribute type"};
+}
+
+function validateRow(schema, fields) {
+	var invalid = [];
+	if (!schema || !schema.attributes) {
+		invalid.push({name: "", reason: "Unknown schema"});
+		return invalid;
+	}
+	for (var i = 0; i < schema.attributes.length; i++) {
+		var attr = schema.attributes[i];
+		var value = fields ? fields[attr.name] : undefined;
+		var result = validateValue(attr, value);
+		if (!result.valid) invalid.push({name: attr.name, reason: result.reason});
+	}
+	return invalid;
+}
+
+function parseSchemaText(text) {
+	try {
+		var data = JSON.parse(text || "{}");
+		if (!data || !Array.isArray(data.attributes)) return null;
+		var attributes = [];
+		for (var i = 0; i < data.attributes.length; i++) {
+			var raw = data.attributes[i] || {};
+			var type = raw.type === "Choice" || raw.type === "Mask" ? raw.type : "Free";
+			attributes.push({
+				type: type,
+				name: typeof raw.name === "string" ? raw.name : "",
+				mask: typeof raw.mask === "string" ? raw.mask : ""
+			});
+		}
+		return {attributes: attributes};
+	} catch (e) {
+		return null;
+	}
+}
+
+function loadSchema(wiki, title) {
+	var tiddler = wiki.getTiddler(title);
+	if (!tiddler) return null;
+	var parsed = parseSchemaText(tiddler.fields.text);
+	if (!parsed) return null;
+	return {
+		title: title,
+		description: tiddler.fields.description || "",
+		attributes: parsed.attributes
+	};
+}
+
+function resolveSchema(wiki, ref) {
+	if (!ref) return {title: null, schema: null, error: "No schema was given."};
+	if (wiki.getTiddler(ref) && ref.indexOf(SCHEMA_PREFIX) === 0) {
+		var direct = loadSchema(wiki, ref);
+		if (direct) return {title: ref, schema: direct, error: null};
+		return {title: ref, schema: null, error: "Schema tiddler is not valid JSON."};
+	}
+	var titles = wiki.filterTiddlers("[prefix[" + SCHEMA_PREFIX + "]]");
+	var matches = [];
+	for (var i = 0; i < titles.length; i++) {
+		var schema = loadSchema(wiki, titles[i]);
+		if (schema && schema.description === ref) matches.push(titles[i]);
+	}
+	if (matches.length === 1) {
+		return {title: matches[0], schema: loadSchema(wiki, matches[0]), error: null};
+	}
+	if (matches.length > 1) {
+		return {title: null, schema: null, error: "More than one schema has the description \"" + ref + "\"."};
+	}
+	return {title: null, schema: null, error: "Schema \"" + ref + "\" was not found.", notFound: true};
+}
+
+function timestampUid() {
+	var d = new Date();
+	function pad(n, len) {
+		var s = String(n);
+		while (s.length < len) s = "0" + s;
+		return s;
+	}
+	return String(d.getUTCFullYear()) + pad(d.getUTCMonth() + 1, 2) + pad(d.getUTCDate(), 2) +
+		pad(d.getUTCHours(), 2) + pad(d.getUTCMinutes(), 2) + pad(d.getUTCSeconds(), 2) +
+		pad(d.getUTCMilliseconds(), 3);
+}
+
+function newSchemaTitle(wiki) {
+	var base = SCHEMA_PREFIX + timestampUid();
+	var title = base;
+	var n = 1;
+	while (wiki.getTiddler(title)) {
+		title = base + "-" + n;
+		n++;
+	}
+	return title;
+}
+
+function saveSchema(wiki, title, description, attributes) {
+	var existing = wiki.getTiddler(title);
+	var fields = {
+		title: title,
+		description: description,
+		type: "application/json",
+		text: JSON.stringify({attributes: attributes}, null, 2)
+	};
+	if (existing) {
+		wiki.addTiddler(new $tw.Tiddler(existing, fields, wiki.getModificationFields()));
+	} else {
+		fields.tags = [SCHEMA_TAG];
+		wiki.addTiddler(new $tw.Tiddler(wiki.getCreationFields(), fields, wiki.getModificationFields()));
+	}
+}
+
+function getRowsForSchema(wiki, schemaTitle) {
+	var titles = wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]");
+	var rows = [];
+	for (var i = 0; i < titles.length; i++) {
+		var tiddler = wiki.getTiddler(titles[i]);
+		if (tiddler && tiddler.fields["structure-schema"] === schemaTitle) rows.push(titles[i]);
+	}
+	return rows;
+}
+
+function getSuggestions(wiki, schemaTitle, attrName, excludeRowTitle) {
+	var titles = getRowsForSchema(wiki, schemaTitle);
+	var seen = {};
+	var values = [];
+	for (var i = 0; i < titles.length; i++) {
+		if (titles[i] === excludeRowTitle) continue;
+		var tiddler = wiki.getTiddler(titles[i]);
+		if (!tiddler) continue;
+		var value = tiddler.fields[attrName];
+		if (typeof value !== "string" || !hasVisibleChar(value)) continue;
+		var key = value.toLowerCase();
+		if (!seen[key]) {
+			seen[key] = true;
+			values.push(value);
+		}
+	}
+	values.sort(function (a, b) {
+		return a.toLowerCase().localeCompare(b.toLowerCase());
+	});
+	return values;
+}
+
+function renameFieldOnRows(wiki, schemaTitle, oldName, newName) {
+	if (!oldName || !newName || oldName === newName) return 0;
+	var titles = getRowsForSchema(wiki, schemaTitle);
+	var changed = 0;
+	for (var i = 0; i < titles.length; i++) {
+		var tiddler = wiki.getTiddler(titles[i]);
+		if (!tiddler || !Object.prototype.hasOwnProperty.call(tiddler.fields, oldName)) continue;
+		var fields = {};
+		for (var key in tiddler.fields) {
+			if (Object.prototype.hasOwnProperty.call(tiddler.fields, key)) fields[key] = tiddler.fields[key];
+		}
+		fields[newName] = fields[oldName];
+		delete fields[oldName];
+		wiki.addTiddler(new $tw.Tiddler(fields, wiki.getModificationFields()));
+		changed++;
+	}
+	return changed;
+}
+
+function rowIsInvalid(wiki, rowTiddler) {
+	if (!rowTiddler) return true;
+	var schemaTitle = rowTiddler.fields["structure-schema"];
+	var schema = schemaTitle ? loadSchema(wiki, schemaTitle) : null;
+	if (!schema) return true;
+	return validateRow(schema, rowTiddler.fields).length > 0;
+}
+
+exports.SCHEMA_PREFIX = SCHEMA_PREFIX;
+exports.SCHEMA_TAG = SCHEMA_TAG;
+exports.hasVisibleChar = hasVisibleChar;
+exports.isReservedField = isReservedField;
+exports.isValidFieldName = isValidFieldName;
+exports.parseChoices = parseChoices;
+exports.parseMask = parseMask;
+exports.validateMask = validateMask;
+exports.maskInsert = maskInsert;
+exports.maskBackspace = maskBackspace;
+exports.maskDelete = maskDelete;
+exports.maskPaste = maskPaste;
+exports.validateValue = validateValue;
+exports.validateRow = validateRow;
+exports.parseSchemaText = parseSchemaText;
+exports.loadSchema = loadSchema;
+exports.resolveSchema = resolveSchema;
+exports.newSchemaTitle = newSchemaTitle;
+exports.saveSchema = saveSchema;
+exports.getRowsForSchema = getRowsForSchema;
+exports.getSuggestions = getSuggestions;
+exports.renameFieldOnRows = renameFieldOnRows;
+exports.rowIsInvalid = rowIsInvalid;
+
+})();

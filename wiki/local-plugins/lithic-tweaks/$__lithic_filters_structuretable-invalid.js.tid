@@ -1,0 +1,56 @@
+title: $:/lithic/filters/structuretable-invalid.js
+type: application/javascript
+module-type: filteroperator
+description: Returns StructureTable tiddlers that contain at least one invalid row
+
+/*\
+title: $:/lithic/filters/structuretable-invalid.js
+type: application/javascript
+module-type: filteroperator
+description: Returns StructureTable tiddlers that contain at least one invalid row
+
+Usage:
+  [structuretable-invalid[]]
+  [structuretable-invalid[Schema Description]]
+  [structuretable-invalid[$:/lithic/schemas/<UID>]]
+\*/
+(function () {
+"use strict";
+
+var schemaLib = require("$:/lithic/modules/structuretable/schema.js");
+
+exports["structuretable-invalid"] = function (source, operator, options) {
+	var wiki = options.wiki;
+	var schemaFilterTitle = null;
+	if (operator.operand) {
+		var resolved = schemaLib.resolveSchema(wiki, operator.operand);
+		if (!resolved.schema) return [];
+		schemaFilterTitle = resolved.title;
+	}
+	var rowTitles = wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]");
+	var seen = {};
+	var results = [];
+	for (var i = 0; i < rowTitles.length; i++) {
+		var row = wiki.getTiddler(rowTitles[i]);
+		if (!row) continue;
+		if (schemaFilterTitle && row.fields["structure-schema"] !== schemaFilterTitle) continue;
+		if (!schemaLib.rowIsInvalid(wiki, row)) continue;
+		var table = row.fields["structure-table"];
+		if (!table) {
+			var tags = row.fields.tags || [];
+			for (var t = 0; t < tags.length; t++) {
+				if (wiki.getTiddler(tags[t])) {
+					table = tags[t];
+					break;
+				}
+			}
+		}
+		if (table && wiki.getTiddler(table) && !seen[table]) {
+			seen[table] = true;
+			results.push(table);
+		}
+	}
+	return results;
+};
+
+})();
