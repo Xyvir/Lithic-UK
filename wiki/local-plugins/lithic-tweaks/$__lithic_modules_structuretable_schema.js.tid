@@ -329,6 +329,14 @@ function newSchemaTitle(wiki) {
 	return title;
 }
 
+function ensureSchema(wiki, ref) {
+	var resolved = resolveSchema(wiki, ref);
+	if (resolved.schema || !resolved.notFound) return resolved;
+	var title = newSchemaTitle(wiki);
+	saveSchema(wiki, title, ref, []);
+	return {title: title, schema: loadSchema(wiki, title), error: null};
+}
+
 function saveSchema(wiki, title, description, attributes) {
 	var existing = wiki.getTiddler(title);
 	var fields = {
@@ -441,6 +449,7 @@ exports.parseSchemaText = parseSchemaText;
 exports.loadSchema = loadSchema;
 exports.resolveSchema = resolveSchema;
 exports.newSchemaTitle = newSchemaTitle;
+exports.ensureSchema = ensureSchema;
 exports.saveSchema = saveSchema;
 exports.getRowsForSchema = getRowsForSchema;
 exports.rowBelongsToTable = rowBelongsToTable;

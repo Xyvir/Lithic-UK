@@ -98,7 +98,7 @@ StructureSchemaWidget.prototype.resetFromSchema = function () {
 		return;
 	}
 
-	this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.description);
+	this.schemaInfo = schemaLib.ensureSchema(this.wiki, this.description);
 	if (this.schemaInfo.schema) {
 		this.schemaTitle = this.schemaInfo.title;
 		this.loadAttributesFromSchema(this.schemaInfo.schema);
@@ -562,7 +562,7 @@ StructureSchemaWidget.prototype.refresh = function (changedTiddlers) {
 		this.dragIndex = null;
 		this.statusMessage = "";
 		this.statusIsError = false;
-		this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.description);
+		this.schemaInfo = schemaLib.ensureSchema(this.wiki, this.description);
 		if (this.schemaInfo.schema) {
 			this.loadAttributesFromSchema(this.schemaInfo.schema);
 			this._lastSavedText = text;
