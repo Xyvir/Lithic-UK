@@ -279,6 +279,10 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 				select._lithicSaved = true;
 				self.editing = null;
 				self.refreshSelf();
+			} else if (event.keyCode === 13) {
+				event.preventDefault();
+				select._lithicSaved = true;
+				self.advanceCell(rowTitle, attr.name, select.value);
 			}
 		});
 		td.appendChild(select);
@@ -405,7 +409,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 		} else if (event.keyCode === 13) {
 			event.preventDefault();
 			input._lithicSaved = true;
-			self.saveCell(rowTitle, attr.name, input.value);
+			self.advanceCell(rowTitle, attr.name, input.value);
 		}
 	});
 	input.addEventListener("blur", function () {
@@ -440,9 +444,37 @@ StructureTableWidget.prototype.saveCell = function (rowTitle, attrName, value) {
 	this.scheduleRefresh();
 };
 
-StructureTableWidget.prototype.addRow = function () {
-	var schema = this.schemaInfo.schema;
-	if (!schema) return;
+StructureTableWidget.prototype.advanceCell = function (rowTitle, attrName, value) {
+	this.saveCellValue(rowTitle, attrName, value);
+	this._focusNode = null;
+	var schema = this.schemaInfo && this.schemaInfo.schema;
+	if (!schema || schema.attributes.length === 0) {
+		this.saveCell(rowTitle, attrName, value);
+		return;
+	}
+	var attributes = schema.attributes;
+	var colIndex = -1;
+	for (var i = 0; i < attributes.length; i++) {
+		if (attributes[i].name === attrName) {
+			colIndex = i;
+			break;
+		}
+	}
+	if (colIndex >= 0 && colIndex < attributes.length - 1) {
+		this.editing = {rowTitle: rowTitle, attrName: attributes[colIndex + 1].name};
+	} else {
+		var rowIndex = this.rows.indexOf(rowTitle);
+		if (rowIndex >= 0 && rowIndex < this.rows.length - 1) {
+			this.editing = {rowTitle: this.rows[rowIndex + 1], attrName: attributes[0].name};
+		} else {
+			var newTitle = this.createRow();
+			this.editing = {rowTitle: newTitle, attrName: attributes[0].name};
+		}
+	}
+	this.scheduleRefresh();
+};
+
+StructureTableWidget.prototype.createRow = function () {
 	var base = this.tableTitle + "-row";
 	var n = this.rows.length + 1;
 	var title = base + n;
@@ -457,6 +489,13 @@ StructureTableWidget.prototype.addRow = function () {
 		"structure-table": this.tableTitle
 	};
 	this.wiki.addTiddler(new $tw.Tiddler(this.wiki.getCreationFields(), fields, this.wiki.getModificationFields()));
+	return title;
+};
+
+StructureTableWidget.prototype.addRow = function () {
+	var schema = this.schemaInfo.schema;
+	if (!schema) return;
+	var title = this.createRow();
 	if (schema.attributes.length > 0) {
 		this.editing = {rowTitle: title, attrName: schema.attributes[0].name};
 	}
