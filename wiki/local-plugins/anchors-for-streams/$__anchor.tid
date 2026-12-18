@@ -28,7 +28,7 @@ title: $:/anchor
                         text=<<node-text>>
                     />
                     <$action-listops $tiddler=<<p-tiddler>> $field="stream-list" $subfilter="+[insertafter:currentTiddler<new-title>]" />
-                    <$action-setfield $tiddler=<<row-edit-state>> text=<<new-title>>/>
+                    <$list filter="[<node-text>split[<$]count[]compare:number:gt[1]] [<node-text>split[<<]count[]compare:number:gt[1]] +[first[]]" variable="has-macro" emptyMessage="<$action-setfield $tiddler=<<row-edit-state>> text=<<new-title>>/>"></$list>
                 </$wikify>
                 </$wikify>
                 </$vars>
