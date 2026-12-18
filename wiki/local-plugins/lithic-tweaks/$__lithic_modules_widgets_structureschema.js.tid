@@ -160,7 +160,7 @@ StructureSchemaWidget.prototype.cancelEditing = function () {
 };
 
 StructureSchemaWidget.prototype.moveNextCell = function (index, field) {
-	if (!this.commitSchema()) return false;
+	this.commitSchema();
 	var order = ["type", "name", "mask"];
 	var pos = order.indexOf(field);
 	var nextIndex = index;
@@ -206,6 +206,15 @@ StructureSchemaWidget.prototype.buildEditor = function (container) {
 	for (var h = 0; h < headers.length; h++) {
 		var th = this.document.createElement("th");
 		th.textContent = headers[h];
+		if (h === 2) {
+			var help = this.document.createElement("span");
+			help.className = "lithic-structureschema-help";
+			help.textContent = "?";
+			help.title = "Mask symbols: # = digit, ? = any character, $ = symbol. Add * to repeat: *#, *?, *$. Use \\ to escape a special character.";
+			help.setAttribute("aria-label", help.title);
+			th.appendChild(this.document.createTextNode(" "));
+			th.appendChild(help);
+		}
 		if (h === 3) th.className = "lithic-structure-action-col";
 		headRow.appendChild(th);
 	}
@@ -405,6 +414,7 @@ StructureSchemaWidget.prototype.buildCellEditor = function (td, index, attr, fie
 				self.cancelEditing();
 			} else if (event.keyCode === 13) {
 				event.preventDefault();
+				attr.type = select.value;
 				self.moveNextCell(index, "type");
 			}
 		});
@@ -423,7 +433,7 @@ StructureSchemaWidget.prototype.buildCellEditor = function (td, index, attr, fie
 	if (field === "name") {
 		input.placeholder = "Attribute name";
 	} else if (attr.type === "Free") {
-		input.placeholder = "Not used";
+		input.placeholder = "Optional entry hint";
 	} else if (attr.type === "Choice") {
 		input.placeholder = "Value1; Value2";
 	} else {
@@ -490,7 +500,7 @@ StructureSchemaWidget.prototype.commitSchema = function () {
 		} else if (type === "Mask") {
 			if (!mask.trim()) errors.push("Mask attribute \"" + (name || ("#" + (i + 1))) + "\" needs a mask.");
 		} else {
-			mask = "";
+			mask = mask.trim();
 		}
 		normalized.push({
 			type: type,

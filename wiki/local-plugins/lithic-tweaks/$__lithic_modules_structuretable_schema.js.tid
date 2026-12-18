@@ -173,52 +173,252 @@ function formatCandidate(tokens, candidate, cursorIndex) {
 	return {value: out, cursor: cursor === null ? out.length : cursor};
 }
 
-function maskInsert(mask, value, pos, ch) {
+function kindHintChar(kind) {
+	if (kind === "digit") return "#";
+	if (kind === "any") return "?";
+	if (kind === "symbol") return "$";
+	return "";
+}
+
+function maskLeadingStatic(mask) {
 	var tokens = parseMask(mask);
-	var candidate = value.slice(0, pos) + ch + value.slice(pos);
-	var result = formatCandidate(tokens, candidate, pos);
-	if (!result) return null;
-	return result;
+	var out = "";
+	for (var i = 0; i < tokens.length; i++) {
+		if (tokens[i].type !== "literal") break;
+		out += tokens[i].value;
+	}
+	return out;
+}
+
+function maskPrepareValue(mask, value) {
+	var tokens = parseMask(mask);
+	var prefix = maskLeadingStatic(mask);
+	if (!value) return prefix;
+	var result = formatCandidate(tokens, value, -1);
+	if (result) return result.value;
+	if (prefix && value.indexOf(prefix) !== 0) return prefix + value;
+	return value;
+}
+
+function analyzeMask(mask, value) {
+	var tokens = parseMask(mask);
+	var map = [];
+	var raw = [];
+	var ti = 0;
+	var vi = 0;
+	while (vi < value.length && ti < tokens.length) {
+		var token = tokens[ti];
+		var ch = value.charAt(vi);
+		if (token.type === "literal") {
+			if (ch === token.value) {
+				map[vi] = {static: true, rawIndex: null, token: token};
+				vi++;
+			}
+			ti++;
+			continue;
+		}
+		if (token.type === "repeat") {
+			var next = tokens[ti + 1];
+			var start = vi;
+			while (vi < value.length) {
+				var repeatChar = value.charAt(vi);
+				if (next && next.type === "literal" && repeatChar === next.value && vi > start) break;
+				if (!charMatches(token.kind, repeatChar)) break;
+				map[vi] = {static: false, rawIndex: raw.length, token: token};
+				raw.push(repeatChar);
+				vi++;
+			}
+			ti++;
+			continue;
+		}
+		map[vi] = {static: false, rawIndex: raw.length, token: token};
+		raw.push(ch);
+		vi++;
+		ti++;
+	}
+	while (vi < value.length) {
+		map[vi] = {static: false, rawIndex: raw.length, token: null};
+		raw.push(value.charAt(vi));
+		vi++;
+	}
+	return {tokens: tokens, map: map, raw: raw.join("")};
+}
+
+function formatRaw(tokens, raw) {
+	var result = formatCandidate(tokens, raw, -1);
+	return result ? result.value : null;
+}
+
+function hasRepeatToken(tokens) {
+	for (var i = 0; i < tokens.length; i++) {
+		if (tokens[i].type === "repeat") return true;
+	}
+	return false;
+}
+
+function cursorForRawCount(value, analysis, rawCount) {
+	if (rawCount <= 0) {
+		var start = 0;
+		while (start < value.length && analysis.map[start] && analysis.map[start].static) start++;
+		return start;
+	}
+	var seen = 0;
+	for (var i = 0; i < value.length; i++) {
+		var item = analysis.map[i];
+		if (!item || item.rawIndex === null) continue;
+		seen++;
+		if (seen === rawCount) {
+			var pos = i + 1;
+			while (pos < value.length && analysis.map[pos] && analysis.map[pos].static) pos++;
+			return pos;
+		}
+	}
+	return value.length;
+}
+
+function rawCountBefore(analysis, pos) {
+	var count = 0;
+	for (var i = 0; i < pos && i < analysis.map.length; i++) {
+		if (analysis.map[i] && analysis.map[i].rawIndex !== null) count++;
+	}
+	return count;
+}
+
+function maskInsert(mask, value, pos, ch) {
+	if (!ch) return null;
+	var analysis = analyzeMask(mask, value);
+	if (!analysis.tokens.length) return null;
+	if (pos < 0) pos = 0;
+	if (pos > value.length) pos = value.length;
+	while (pos < value.length && analysis.map[pos] && analysis.map[pos].static) pos++;
+	var rawCount = rawCountBefore(analysis, pos);
+	if (hasRepeatToken(analysis.tokens)) {
+		var candidate = value.slice(0, pos) + ch + value.slice(pos);
+		var repeated = formatCandidate(analysis.tokens, candidate, -1);
+		if (!repeated) return null;
+		var repeatedAnalysis = analyzeMask(mask, repeated.value);
+		return {value: repeated.value, cursor: cursorForRawCount(repeated.value, repeatedAnalysis, rawCount + 1)};
+	}
+	var raw = analysis.raw.slice(0, rawCount) + ch + analysis.raw.slice(rawCount);
+	var formatted = formatRaw(analysis.tokens, raw);
+	if (formatted === null) return null;
+	var newAnalysis = analyzeMask(mask, formatted);
+	return {value: formatted, cursor: cursorForRawCount(formatted, newAnalysis, rawCount + 1)};
 }
 
 function maskBackspace(mask, value, pos) {
-	var tokens = parseMask(mask);
-	if (pos <= 0) return {value: value, cursor: 0};
-	for (var k = pos - 1; k >= 0; k--) {
-		var candidate = value.slice(0, k) + value.slice(k + 1);
-		var result = formatCandidate(tokens, candidate, -1);
-		if (result && result.value !== value) {
-			return {value: result.value, cursor: result.value.length};
+	var analysis = analyzeMask(mask, value);
+	if (pos < 0) pos = 0;
+	if (pos > value.length) pos = value.length;
+	if (hasRepeatToken(analysis.tokens)) {
+		for (var k = pos - 1; k >= 0; k--) {
+			var candidate = value.slice(0, k) + value.slice(k + 1);
+			var repeated = formatCandidate(analysis.tokens, candidate, -1);
+			if (repeated && repeated.value !== value) return {value: repeated.value, cursor: repeated.value.length};
 		}
+		return {value: value, cursor: pos};
 	}
-	return {value: value, cursor: pos};
+	var rawCount = rawCountBefore(analysis, pos);
+	if (rawCount <= 0) {
+		return {value: value, cursor: cursorForRawCount(value, analysis, 0)};
+	}
+	var raw = analysis.raw.slice(0, rawCount - 1) + analysis.raw.slice(rawCount);
+	var formatted = formatRaw(analysis.tokens, raw);
+	if (formatted === null) return {value: value, cursor: pos};
+	var newAnalysis = analyzeMask(mask, formatted);
+	return {value: formatted, cursor: cursorForRawCount(formatted, newAnalysis, rawCount - 1)};
 }
 
 function maskDelete(mask, value, pos) {
-	var tokens = parseMask(mask);
-	if (pos >= value.length) return {value: value, cursor: pos};
-	for (var k = pos; k < value.length; k++) {
-		var candidate = value.slice(0, k) + value.slice(k + 1);
-		var result = formatCandidate(tokens, candidate, -1);
-		if (result && result.value !== value) {
-			return {value: result.value, cursor: result.value.length};
+	var analysis = analyzeMask(mask, value);
+	if (pos < 0) pos = 0;
+	if (pos > value.length) pos = value.length;
+	if (hasRepeatToken(analysis.tokens)) {
+		for (var k = pos; k < value.length; k++) {
+			var candidate = value.slice(0, k) + value.slice(k + 1);
+			var repeated = formatCandidate(analysis.tokens, candidate, -1);
+			if (repeated && repeated.value !== value) return {value: repeated.value, cursor: repeated.value.length};
 		}
+		return {value: value, cursor: pos};
 	}
-	return {value: value, cursor: pos};
+	var rawCount = rawCountBefore(analysis, pos);
+	if (rawCount >= analysis.raw.length) return {value: value, cursor: pos};
+	var raw = analysis.raw.slice(0, rawCount) + analysis.raw.slice(rawCount + 1);
+	var formatted = formatRaw(analysis.tokens, raw);
+	if (formatted === null) return {value: value, cursor: pos};
+	var newAnalysis = analyzeMask(mask, formatted);
+	return {value: formatted, cursor: cursorForRawCount(formatted, newAnalysis, rawCount)};
 }
 
 function maskPaste(mask, value, pos, text) {
-	var tokens = parseMask(mask);
 	var current = value;
 	var cursor = pos;
 	for (var i = 0; i < text.length; i++) {
-		var candidate = current.slice(0, cursor) + text.charAt(i) + current.slice(cursor);
-		var result = formatCandidate(tokens, candidate, cursor);
-		if (!result) break;
+		var result = maskInsert(mask, current, cursor, text.charAt(i));
+		if (!result) continue;
 		current = result.value;
 		cursor = result.cursor;
 	}
 	return {value: current, cursor: cursor};
+}
+
+function maskDisplay(mask, value, cursorPos) {
+	var tokens = parseMask(mask);
+	var out = [];
+	var vi = 0;
+	var len = value.length;
+	var push = function (text, hint, isStatic, token, nonposition) {
+		out.push({text: text, hint: hint, static: isStatic, token: token, nonposition: !!nonposition, active: false});
+	};
+	for (var ti = 0; ti < tokens.length; ti++) {
+		var token = tokens[ti];
+		if (vi >= len) {
+			if (token.type === "literal") {
+				push(token.value, true, true, token, false);
+			} else if (token.type === "repeat") {
+				push(kindHintChar(token.kind), true, false, token, false);
+				push("\u2026", true, false, token, true);
+			} else {
+				push(kindHintChar(token.type), true, false, token, false);
+			}
+			continue;
+		}
+		if (token.type === "literal") {
+			var lit = value.charAt(vi);
+			push(lit, false, lit === token.value, token, false);
+			vi++;
+			continue;
+		}
+		if (token.type === "repeat") {
+			var next = tokens[ti + 1];
+			var start = vi;
+			while (vi < len) {
+				var repeatChar = value.charAt(vi);
+				if (next && next.type === "literal" && repeatChar === next.value && vi > start) break;
+				if (!charMatches(token.kind, repeatChar)) break;
+				push(repeatChar, false, false, token, false);
+				vi++;
+			}
+			if (vi === start) {
+				push(kindHintChar(token.kind), true, false, token, false);
+				push("\u2026", true, false, token, true);
+			}
+			continue;
+		}
+		push(value.charAt(vi), false, false, token, false);
+		vi++;
+	}
+	while (vi < len) {
+		push(value.charAt(vi), false, false, null, false);
+		vi++;
+	}
+	if (cursorPos >= 0 && cursorPos < out.length && out[cursorPos].static) {
+		for (var ai = cursorPos; ai < out.length; ai++) {
+			if (out[ai].nonposition || !out[ai].static) break;
+			out[ai].active = true;
+		}
+	}
+	return out;
 }
 
 function validateValue(attr, value) {
@@ -439,6 +639,9 @@ exports.isValidFieldName = isValidFieldName;
 exports.parseChoices = parseChoices;
 exports.parseMask = parseMask;
 exports.validateMask = validateMask;
+exports.maskLeadingStatic = maskLeadingStatic;
+exports.maskPrepareValue = maskPrepareValue;
+exports.maskDisplay = maskDisplay;
 exports.maskInsert = maskInsert;
 exports.maskBackspace = maskBackspace;
 exports.maskDelete = maskDelete;

@@ -58,6 +58,7 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 				var len = focusNode.value.length;
 				focusNode.setSelectionRange(len, len);
 			}
+			if (typeof focusNode._lithicUpdateMaskHint === "function") focusNode._lithicUpdateMaskHint();
 		} catch (e) {}
 	}
 };
@@ -163,6 +164,8 @@ StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 	if (!text) {
 		if (attr.type === "Choice") {
 			text = "Nothing / Non-selected";
+		} else if (attr.type === "Free" && attr.mask && attr.mask.trim()) {
+			text = attr.mask.trim();
 		} else {
 			text = "Blank";
 		}
@@ -236,16 +239,48 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 	input.type = "text";
 	input.className = "tc-edit-texteditor lithic-structure-input";
 	input.value = value;
-	td.appendChild(input);
+	if (attr.type === "Free" && attr.mask && attr.mask.trim()) input.placeholder = attr.mask.trim();
 	this._focusNode = input;
 
 	if (attr.type === "Mask" && attr.mask) {
+		input.className += " lithic-structure-mask-input";
+		input.value = schemaLib.maskPrepareValue(attr.mask, value);
+		var maskWrap = this.document.createElement("div");
+		maskWrap.className = "lithic-structure-mask-wrap";
+		var maskHint = this.document.createElement("div");
+		maskHint.className = "lithic-structure-mask-hint";
+		maskHint.setAttribute("aria-hidden", "true");
+		var updateMaskHint = function () {
+			var cursor = typeof input.selectionStart === "number" ? input.selectionStart : input.value.length;
+			var display = schemaLib.maskDisplay(attr.mask, input.value, cursor);
+			while (maskHint.firstChild) maskHint.removeChild(maskHint.firstChild);
+			for (var d = 0; d < display.length; d++) {
+				var part = display[d];
+				var span = self.document.createElement("span");
+				span.textContent = part.text;
+				var className = part.hint ? "lithic-structure-mask-hint-char" : "lithic-structure-mask-typed";
+				if (part.static) className += " lithic-structure-mask-static";
+				if (part.active) className += " lithic-structure-mask-static-active";
+				span.className = className;
+				maskHint.appendChild(span);
+			}
+		};
+		input._lithicUpdateMaskHint = updateMaskHint;
+		maskWrap.appendChild(input);
+		maskWrap.appendChild(maskHint);
+		td.appendChild(maskWrap);
+		updateMaskHint();
+
 		var applyMaskResult = function (result) {
-			if (!result) return;
+			if (!result) {
+				updateMaskHint();
+				return;
+			}
 			input.value = result.value;
 			try {
 				input.setSelectionRange(result.cursor, result.cursor);
 			} catch (e) {}
+			updateMaskHint();
 			input.dispatchEvent(new Event("input", {bubbles: true}));
 		};
 		input.addEventListener("keydown", function (event) {
@@ -269,6 +304,14 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 			event.preventDefault();
 			applyMaskResult(schemaLib.maskPaste(attr.mask, input.value, input.selectionStart, text));
 		});
+		input.addEventListener("input", updateMaskHint);
+		input.addEventListener("keyup", updateMaskHint);
+		input.addEventListener("click", updateMaskHint);
+		input.addEventListener("mouseup", updateMaskHint);
+		input.addEventListener("select", updateMaskHint);
+		input.addEventListener("focus", updateMaskHint);
+	} else {
+		td.appendChild(input);
 	}
 
 	if (CompletionLib && CompletionLib.Completion) {
