@@ -42,7 +42,7 @@ let idbKeyval = (function (exports) {
 }({}));
 
 /* Service Worker Logic */
-const VERSION = '0.0.390'; // Updated by build pipeline
+const VERSION = '0.0.391'; // Updated by build pipeline
 const CACHE_NAME = 'lithic-cache-v' + VERSION;
 const ASSETS_TO_CACHE = [
   '/',
