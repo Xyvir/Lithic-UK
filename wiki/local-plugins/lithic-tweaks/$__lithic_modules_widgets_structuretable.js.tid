@@ -65,7 +65,7 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 StructureTableWidget.prototype.execute = function () {
 	this.schemaRef = this.getAttribute("schema", "");
 	this.tableTitle = this.getVariable("currentTiddler");
-	this.schemaInfo = schemaLib.ensureSchema(this.wiki, this.schemaRef);
+	this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.schemaRef);
 	this.rows = this.schemaInfo.schema ? schemaLib.getRowsForTable(this.wiki, this.schemaInfo.title, this.tableTitle) : [];
 	if (!this.editing) this.editing = null;
 };
