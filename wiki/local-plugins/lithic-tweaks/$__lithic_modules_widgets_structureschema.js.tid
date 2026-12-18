@@ -28,11 +28,19 @@ StructureSchemaWidget.prototype.render = function (parent, nextSibling) {
 	this.computeAttributes();
 	this.execute();
 
+	this._destroyed = false;
 	this.removeOutsideListener();
+	this.removeRowDblClickListener();
 	this._focusNode = null;
 
 	var container = this.document.createElement("div");
 	container.className = "lithic-structureschema";
+	var schemaSelf = this;
+	container.addEventListener("dblclick", function (event) {
+		if (schemaSelf.isEditorActive(container)) {
+			event.stopPropagation();
+		}
+	});
 
 	if (this.schemaInfo && this.schemaInfo.error) {
 		var error = this.document.createElement("div");
@@ -45,6 +53,17 @@ StructureSchemaWidget.prototype.render = function (parent, nextSibling) {
 
 	parent.insertBefore(container, nextSibling);
 	this.domNodes.push(container);
+
+	var rowNode = container.closest ? container.closest(".stream-row") : null;
+	if (rowNode) {
+		this._rowNode = rowNode;
+		this._rowDblClickHandler = function (event) {
+			if (schemaSelf.isEditorActive(container)) {
+				event.stopPropagation();
+			}
+		};
+		rowNode.addEventListener("dblclick", this._rowDblClickHandler);
+	}
 
 	if (this._focusNode) {
 		var focusNode = this._focusNode;
@@ -131,9 +150,31 @@ StructureSchemaWidget.prototype.removeOutsideListener = function () {
 	}
 };
 
+StructureSchemaWidget.prototype.removeRowDblClickListener = function () {
+	if (this._rowNode && this._rowDblClickHandler) {
+		this._rowNode.removeEventListener("dblclick", this._rowDblClickHandler);
+	}
+	this._rowNode = null;
+	this._rowDblClickHandler = null;
+};
+
 StructureSchemaWidget.prototype.destroy = function (options) {
+	this._destroyed = true;
+	if (this._blurTimer) {
+		clearTimeout(this._blurTimer);
+		this._blurTimer = null;
+	}
 	this.removeOutsideListener();
+	this.removeRowDblClickListener();
 	Widget.prototype.destroy.call(this, options);
+};
+
+StructureSchemaWidget.prototype.isEditorActive = function (container) {
+	if (this.editing) return true;
+	var active = this.document.activeElement;
+	if (!active || !container || !container.contains(active)) return false;
+	var tag = active.tagName;
+	return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA";
 };
 
 StructureSchemaWidget.prototype.clearEditing = function () {
@@ -381,7 +422,11 @@ StructureSchemaWidget.prototype.buildCell = function (td, index, attr, field) {
 
 StructureSchemaWidget.prototype.scheduleBlurCommit = function (index, field) {
 	var self = this;
-	setTimeout(function () {
+	if (this._destroyed) return;
+	if (this._blurTimer) clearTimeout(this._blurTimer);
+	this._blurTimer = setTimeout(function () {
+		self._blurTimer = null;
+		if (self._destroyed) return;
 		if (self.editing && self.editing.index === index && self.editing.field === field) {
 			self.commitSchema();
 			self.clearEditing();

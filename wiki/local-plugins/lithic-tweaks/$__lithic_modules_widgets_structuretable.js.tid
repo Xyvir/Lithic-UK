@@ -34,8 +34,18 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 	this.computeAttributes();
 	this.execute();
 
+	this._destroyed = false;
+	this.removeRowDblClickListener();
+	this._focusNode = null;
+
 	var container = this.document.createElement("div");
 	container.className = "lithic-structuretable-widget";
+	var tableSelf = this;
+	container.addEventListener("dblclick", function (event) {
+		if (tableSelf.isEditorActive(container)) {
+			event.stopPropagation();
+		}
+	});
 
 	if (this.schemaInfo.error) {
 		var error = this.document.createElement("div");
@@ -49,6 +59,17 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 	parent.insertBefore(container, nextSibling);
 	this.domNodes.push(container);
 
+	var rowNode = container.closest ? container.closest(".stream-row") : null;
+	if (rowNode) {
+		this._rowNode = rowNode;
+		this._rowDblClickHandler = function (event) {
+			if (tableSelf.isEditorActive(container)) {
+				event.stopPropagation();
+			}
+		};
+		rowNode.addEventListener("dblclick", this._rowDblClickHandler);
+	}
+
 	if (this._focusNode) {
 		var focusNode = this._focusNode;
 		this._focusNode = null;
@@ -61,6 +82,32 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 			if (typeof focusNode._lithicUpdateMaskHint === "function") focusNode._lithicUpdateMaskHint();
 		} catch (e) {}
 	}
+};
+
+StructureTableWidget.prototype.removeRowDblClickListener = function () {
+	if (this._rowNode && this._rowDblClickHandler) {
+		this._rowNode.removeEventListener("dblclick", this._rowDblClickHandler);
+	}
+	this._rowNode = null;
+	this._rowDblClickHandler = null;
+};
+
+StructureTableWidget.prototype.destroy = function (options) {
+	this._destroyed = true;
+	if (this._blurTimer) {
+		clearTimeout(this._blurTimer);
+		this._blurTimer = null;
+	}
+	this.removeRowDblClickListener();
+	Widget.prototype.destroy.call(this, options);
+};
+
+StructureTableWidget.prototype.isEditorActive = function (container) {
+	if (this.editing) return true;
+	var active = this.document.activeElement;
+	if (!active || !container || !container.contains(active)) return false;
+	var tag = active.tagName;
+	return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA";
 };
 
 StructureTableWidget.prototype.execute = function () {
@@ -213,7 +260,11 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 		});
 		select.addEventListener("blur", function () {
 			var capturedValue = select.value;
-			setTimeout(function () {
+			if (self._destroyed) return;
+			if (self._blurTimer) clearTimeout(self._blurTimer);
+			self._blurTimer = setTimeout(function () {
+				self._blurTimer = null;
+				if (self._destroyed) return;
 				if (select._lithicSaved) return;
 				if (self.editing && self.editing.rowTitle === rowTitle && self.editing.attrName === attr.name) {
 					self.saveCell(rowTitle, attr.name, capturedValue);
@@ -359,7 +410,11 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 	});
 	input.addEventListener("blur", function () {
 		var capturedValue = input.value;
-		setTimeout(function () {
+		if (self._destroyed) return;
+		if (self._blurTimer) clearTimeout(self._blurTimer);
+		self._blurTimer = setTimeout(function () {
+			self._blurTimer = null;
+			if (self._destroyed) return;
 			if (input._lithicSaved) return;
 			if (self.editing && self.editing.rowTitle === rowTitle && self.editing.attrName === attr.name) {
 				self.saveCell(rowTitle, attr.name, capturedValue);
