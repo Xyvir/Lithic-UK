@@ -1232,10 +1232,9 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
  * A row is a grid of three columns: the name, then however many controls the row has, each
  * one control wide. The name and the controls share the row's single track, so the row keeps
  * the height it had before the size moved (and the controls keep their full height); the
- * file's size (`.row-size`) is laid over the bottom of that same track, in the empty space
- * below the icon glyphs rather than in a track of its own that would grow the row. It starts
- * at the left edge of the leftmost control (column 2, inset to the icon), so a title is never
- * shortened by a number that is not part of it.
+ * file's size (`.row-size`) is laid over the bottom of that same track, under the title
+ * rather than in a track of its own that would grow the row. Its left edge lines up with the
+ * title's own left edge (column 1, the name's padding), so the two read as one block.
  *
  * `overflow: hidden` on the row and on the name is the belt, not the braces: the name is
  * measured and shortened by `fitRecentNames`, and this only guarantees that a first paint, a
@@ -1295,24 +1294,23 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
 .recent-row .recent-icon-button:last-child { grid-column: 3; }
 .recent-row .recent-icon-button:not(:last-child) { grid-column: 2; }
 /*
- * The size, nested in the empty space below the controls' icons: last line of the same row
- * track, over the bottom of the controls rather than in a second track that would make the row
- * taller. Its left edge starts at the leftmost control's column and takes the icon's own inset
- * (`(36 - 19) / 2` ≈ 8px), so the text lines up under the history/download icon above it. It is
- * drawn over the button's lower area and ignores the pointer, so the button still gets the
- * click.
+ * The size, nested in the empty space below the title: last line of the same row track, over
+ * the bottom of the name button rather than in a second track that would make the row taller.
+ * Its left edge starts at the name's own left padding (15px), so the text sits directly under
+ * the title and the two left edges line up. It is drawn over the button's lower area and
+ * ignores the pointer, so the button still gets the click.
  */
 .row-size {
   position: relative;
   z-index: 1;
-  grid-column: 2 / -1;
+  grid-column: 1;
   grid-row: 1;
   align-self: end;
   justify-self: start;
   width: 0;
   min-width: 0;
   overflow: visible;
-  padding: 0 8px 3px 8px;
+  padding: 0 15px 3px 15px;
   color: var(--lithic-ink-ghost);
   font-size: 0.66rem;
   font-weight: 400;
@@ -1879,7 +1877,7 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
   main.container.panelled .recent-name { display: flex; align-items: center; padding: 5px 8px; font-size: 0.75rem; }
   main.container.panelled .recent-icon-button { flex-basis: 26px; }
   main.container.panelled .recent-row .recent-icon-button { width: 26px; }
-  main.container.panelled .row-size { padding-left: 4px; padding-bottom: 2px; }
+  main.container.panelled .row-size { padding-left: 8px; padding-bottom: 2px; }
   main.container.panelled .recent-icon-button svg { width: 17px; height: 17px; }
   /*
    * Unscoped, because the foot is drawn twice: at the panel's foot, and in the empty
