@@ -355,8 +355,26 @@ function getRowsForSchema(wiki, schemaTitle) {
 	return rows;
 }
 
-function getSuggestions(wiki, schemaTitle, attrName, excludeRowTitle) {
-	var titles = getRowsForSchema(wiki, schemaTitle);
+function rowBelongsToTable(tiddler, tableTitle) {
+	if (!tiddler || !tableTitle) return false;
+	var table = tiddler.fields["structure-table"];
+	if (table) return table === tableTitle;
+	var tags = tiddler.fields.tags || [];
+	return tags.indexOf(tableTitle) !== -1;
+}
+
+function getRowsForTable(wiki, schemaTitle, tableTitle) {
+	var titles = wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]");
+	var rows = [];
+	for (var i = 0; i < titles.length; i++) {
+		var tiddler = wiki.getTiddler(titles[i]);
+		if (tiddler && tiddler.fields["structure-schema"] === schemaTitle && rowBelongsToTable(tiddler, tableTitle)) rows.push(titles[i]);
+	}
+	return rows;
+}
+
+function getSuggestions(wiki, schemaTitle, attrName, excludeRowTitle, tableTitle) {
+	var titles = tableTitle ? getRowsForTable(wiki, schemaTitle, tableTitle) : getRowsForSchema(wiki, schemaTitle);
 	var seen = {};
 	var values = [];
 	for (var i = 0; i < titles.length; i++) {
@@ -424,6 +442,8 @@ exports.resolveSchema = resolveSchema;
 exports.newSchemaTitle = newSchemaTitle;
 exports.saveSchema = saveSchema;
 exports.getRowsForSchema = getRowsForSchema;
+exports.rowBelongsToTable = rowBelongsToTable;
+exports.getRowsForTable = getRowsForTable;
 exports.getSuggestions = getSuggestions;
 exports.renameFieldOnRows = renameFieldOnRows;
 exports.rowIsInvalid = rowIsInvalid;

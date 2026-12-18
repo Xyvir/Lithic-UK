@@ -1,0 +1,4 @@
+title: $:/config/TiddlyTools/Filters/StructureTables by Schema
+tags: $:/tags/Filter
+description: StructureTables by Schema
+filter: [structuretable-schema[XX]]

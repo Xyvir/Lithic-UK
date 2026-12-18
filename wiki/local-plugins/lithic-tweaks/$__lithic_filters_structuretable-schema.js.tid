@@ -1,0 +1,96 @@
+title: $:/lithic/filters/structuretable-schema.js
+type: application/javascript
+module-type: filteroperator
+description: Returns StructureTable tiddlers that use a given schema
+
+/*\
+title: $:/lithic/filters/structuretable-schema.js
+type: application/javascript
+module-type: filteroperator
+description: Returns StructureTable tiddlers that use a given schema
+
+Usage:
+  [structuretable-schema[]]
+  [structuretable-schema[Schema Description]]
+  [structuretable-schema[$:/lithic/schemas/<UID>]]
+\*/
+(function () {
+"use strict";
+
+var schemaLib = require("$:/lithic/modules/structuretable/schema.js");
+
+function addTable(wiki, seen, results, title) {
+	if (!title || seen[title]) return;
+	if (!wiki.getTiddler(title)) return;
+	seen[title] = true;
+	results.push(title);
+}
+
+function schemaMatches(wiki, ref, schemaFilterTitle) {
+	if (!schemaFilterTitle) return true;
+	var resolved = schemaLib.resolveSchema(wiki, ref);
+	return !!(resolved.schema && resolved.title === schemaFilterTitle);
+}
+
+function scanParseTree(wiki, nodes, tiddlerTitle, schemaFilterTitle, seen, results) {
+	if (!nodes) return;
+	for (var i = 0; i < nodes.length; i++) {
+		var node = nodes[i];
+		if (!node) continue;
+		if (node.type === "widget" && String(node.widget).toLowerCase() === "structuretable") {
+			var attr = node.attributes && node.attributes.schema;
+			if (attr && attr.type === "string" && typeof attr.value === "string" && schemaMatches(wiki, attr.value, schemaFilterTitle)) {
+				addTable(wiki, seen, results, tiddlerTitle);
+			}
+		}
+		if (node.children && node.children.length) {
+			scanParseTree(wiki, node.children, tiddlerTitle, schemaFilterTitle, seen, results);
+		}
+	}
+}
+
+exports["structuretable-schema"] = function (source, operator, options) {
+	var wiki = options.wiki;
+	var schemaFilterTitle = null;
+	if (operator.operand) {
+		var resolved = schemaLib.resolveSchema(wiki, operator.operand);
+		if (!resolved.schema) return [];
+		schemaFilterTitle = resolved.title;
+	}
+	var seen = {};
+	var results = [];
+
+	var rowTitles = wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]");
+	for (var i = 0; i < rowTitles.length; i++) {
+		var row = wiki.getTiddler(rowTitles[i]);
+		if (!row) continue;
+		if (schemaFilterTitle && row.fields["structure-schema"] !== schemaFilterTitle) continue;
+		var table = row.fields["structure-table"];
+		if (!table) {
+			var tags = row.fields.tags || [];
+			for (var t = 0; t < tags.length; t++) {
+				if (wiki.getTiddler(tags[t])) {
+					table = tags[t];
+					break;
+				}
+			}
+		}
+		addTable(wiki, seen, results, table);
+	}
+
+	var allTitles = wiki.filterTiddlers("[all[tiddlers]]");
+	for (var j = 0; j < allTitles.length; j++) {
+		var tiddler = wiki.getTiddler(allTitles[j]);
+		if (!tiddler || !tiddler.fields["stream-type"]) continue;
+		var text = tiddler.fields.text;
+		if (typeof text !== "string" || text.indexOf("<$structuretable") === -1) continue;
+		try {
+			var parser = wiki.parseText(tiddler.fields.type || "text/vnd.tiddlywiki", text, {parseAsInline: false});
+			scanParseTree(wiki, parser && parser.tree, tiddler.fields.title, schemaFilterTitle, seen, results);
+		} catch (e) {}
+	}
+
+	return results;
+};
+
+})();

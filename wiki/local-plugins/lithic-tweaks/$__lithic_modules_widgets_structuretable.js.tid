@@ -7,7 +7,9 @@ title: $:/lithic/modules/widgets/structuretable.js
 type: application/javascript
 module-type: widget
 
-Schema-driven table widget. Rows are tiddlers tagged with the table tiddler title.
+Schema-driven table widget. The table is identified by the current tiddler, which is
+the stream-parent node whose body holds the widget. Rows are tiddlers tagged with
+that table title.
 \*/
 (function () {
 "use strict";
@@ -64,7 +66,7 @@ StructureTableWidget.prototype.execute = function () {
 	this.schemaRef = this.getAttribute("schema", "");
 	this.tableTitle = this.getVariable("currentTiddler");
 	this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.schemaRef);
-	this.rows = this.schemaInfo.schema ? schemaLib.getRowsForSchema(this.wiki, this.schemaInfo.title) : [];
+	this.rows = this.schemaInfo.schema ? schemaLib.getRowsForTable(this.wiki, this.schemaInfo.title, this.tableTitle) : [];
 	if (!this.editing) this.editing = null;
 };
 
@@ -270,7 +272,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 	}
 
 	if (CompletionLib && CompletionLib.Completion) {
-		var suggestions = schemaLib.getSuggestions(this.wiki, this.schemaInfo.title, attr.name, rowTitle);
+		var suggestions = schemaLib.getSuggestions(this.wiki, this.schemaInfo.title, attr.name, rowTitle, this.tableTitle);
 		var fakeWidget = {
 			document: this.document,
 			wiki: this.wiki,
@@ -391,7 +393,7 @@ StructureTableWidget.prototype.refresh = function (changedTiddlers) {
 		for (var title in changedTiddlers) {
 			if (!Object.prototype.hasOwnProperty.call(changedTiddlers, title)) continue;
 			var tiddler = this.wiki.getTiddler(title);
-			if (tiddler && tiddler.fields["structure-schema"] === schemaTitle) {
+			if (tiddler && tiddler.fields["structure-schema"] === schemaTitle && schemaLib.rowBelongsToTable(tiddler, this.tableTitle)) {
 				this.refreshSelf();
 				return true;
 			}

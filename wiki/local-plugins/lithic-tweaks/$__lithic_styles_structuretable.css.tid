@@ -6,20 +6,23 @@ tags: $:/tags/Stylesheet
 	margin: 0.5em 0;
 }
 
-.lithic-structuretable {
+.lithic-structuretable,
+.lithic-structureschema-table {
 	width: 100%;
 	table-layout: fixed;
 	border-collapse: collapse;
 }
 
-.lithic-structuretable th {
+.lithic-structuretable th,
+.lithic-structureschema-table th {
 	background: var(--lithic-c-surface);
 	border-bottom: 1px solid var(--lithic-c-node-border);
 	padding: 6px;
 	text-align: center;
 }
 
-.lithic-structuretable td {
+.lithic-structuretable td,
+.lithic-structureschema-table td {
 	border-bottom: 1px solid var(--lithic-c-node-border);
 	padding: 0;
 	vertical-align: middle;
@@ -31,10 +34,17 @@ tags: $:/tags/Stylesheet
 
 .lithic-structure-cell {
 	position: relative;
+	width: 100%;
+	height: 100%;
 	min-height: 1.5em;
-	padding: 6px;
+	padding: 4px;
+	box-sizing: border-box;
 	text-align: center;
 	cursor: pointer;
+}
+
+.lithic-structure-cell p {
+	margin: 0;
 }
 
 .lithic-structure-placeholder {
@@ -51,11 +61,66 @@ tags: $:/tags/Stylesheet
 .lithic-structure-select {
 	width: 100%;
 	box-sizing: border-box;
+	min-height: 1.5em;
+	margin: 0;
+	padding: 4px;
+	text-align: center;
+}
+
+.lithic-structure-select {
+	text-align-last: center;
 }
 
 .lithic-structure-action-col {
-	width: 36px;
+	width: 40px;
+	position: relative;
+	padding: 0;
 	text-align: center;
+}
+
+.lithic-structure-menu-btn {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+	min-height: 1.5em;
+	padding: 0;
+	cursor: pointer;
+}
+
+.lithic-structure-menu-icon {
+	cursor: grab;
+	padding: 5px;
+	transition: all 0.2s ease-in-out;
+	color: var(--lithic-c-accent);
+	fill: var(--lithic-c-accent);
+}
+
+.lithic-structure-row-popup {
+	position: absolute;
+	top: 100%;
+	right: 0;
+	z-index: 100;
+	min-width: auto;
+	padding: 4px;
+	white-space: nowrap;
+}
+
+.lithic-structure-row-delete {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 4px 8px;
+	color: var(--lithic-c-code-warn);
+	font-weight: bold;
+	cursor: pointer;
+}
+
+.lithic-structure-row-delete svg {
+	width: 1em;
+	height: 1em;
+	fill: currentColor;
 }
 
 .lithic-structure-delete {
@@ -69,12 +134,34 @@ tags: $:/tags/Stylesheet
 	padding: 0;
 }
 
-.lithic-structure-add {
+.lithic-structure-footer {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
 	width: 100%;
-	padding: 6px;
+	box-sizing: border-box;
+}
+
+.lithic-structure-add {
+	flex-grow: 1;
+	padding: 5px;
 	text-align: left;
 	font-style: italic;
 	color: var(--lithic-c-accent);
+	cursor: pointer;
+}
+
+.lithic-structure-footer-actions {
+	white-space: nowrap;
+	padding-right: 8px;
+}
+
+.lithic-structure-export,
+.lithic-structure-save {
+	padding: 4px 8px;
+	color: var(--lithic-c-accent);
+	font-weight: bold;
+	font-size: 0.8em;
 	cursor: pointer;
 }
 
@@ -110,36 +197,14 @@ tags: $:/tags/Stylesheet
 	flex: 1;
 }
 
-.lithic-structureschema-table {
-	width: 100%;
-	border-collapse: collapse;
+.lithic-structureschema-table tr.tc-dragover > td {
+	background-color: var(--lithic-c-notify-bg);
+	border-top: 2px dashed var(--lithic-c-accent);
+	border-bottom: 2px dashed var(--lithic-c-accent);
 }
 
-.lithic-structureschema-table th,
-.lithic-structureschema-table td {
-	border-bottom: 1px solid var(--lithic-c-node-border);
-	padding: 4px;
-	text-align: left;
-}
-
-.lithic-structureschema-table input,
-.lithic-structureschema-table select {
-	width: 100%;
-	box-sizing: border-box;
-}
-
-.lithic-structureschema-buttons {
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	margin-top: 8px;
-}
-
-.lithic-structure-save {
-	padding: 4px 10px;
-	color: var(--lithic-c-accent);
-	font-weight: bold;
-	cursor: pointer;
+.lithic-structureschema-table tr.lithic-drag-source > td {
+	opacity: 0.5;
 }
 
 .lithic-structureschema-status {
