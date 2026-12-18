@@ -343,6 +343,7 @@ function saveSchema(wiki, title, description, attributes) {
 		fields.tags = [SCHEMA_TAG];
 		wiki.addTiddler(new $tw.Tiddler(wiki.getCreationFields(), fields, wiki.getModificationFields()));
 	}
+	return fields.text;
 }
 
 function getRowsForSchema(wiki, schemaTitle) {

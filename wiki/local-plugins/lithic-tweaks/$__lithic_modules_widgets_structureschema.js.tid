@@ -7,7 +7,9 @@ title: $:/lithic/modules/widgets/structureschema.js
 type: application/javascript
 module-type: widget
 
-Interactive editor for a StructureTable schema.
+Interactive editor for an existing StructureTable schema. The schema is matched by
+the required "description" attribute. Edits are written straight to the schema
+tiddler, so multiple widgets with the same description stay in sync.
 \*/
 (function () {
 "use strict";
@@ -32,7 +34,7 @@ StructureSchemaWidget.prototype.render = function (parent, nextSibling) {
 	var container = this.document.createElement("div");
 	container.className = "lithic-structureschema";
 
-	if (this.schemaInfo && this.schemaInfo.error && !this.schemaInfo.notFound) {
+	if (this.schemaInfo && this.schemaInfo.error) {
 		var error = this.document.createElement("div");
 		error.className = "lithic-structure-error";
 		error.textContent = this.schemaInfo.error;
@@ -70,46 +72,55 @@ StructureSchemaWidget.prototype.render = function (parent, nextSibling) {
 };
 
 StructureSchemaWidget.prototype.execute = function () {
-	this.schemaRef = this.getAttribute("schema", "");
-	if (!this._initialized || this._loadedSchemaRef !== this.schemaRef) {
+	var description = this.getAttribute("description", "");
+	description = typeof description === "string" ? description.trim() : "";
+	if (!this._initialized || this._loadedDescription !== description) {
 		this._initialized = true;
-		this._loadedSchemaRef = this.schemaRef;
-		this.statusMessage = "";
-		this.statusIsError = false;
-		this.editing = null;
-		this.popupIndex = null;
-		this.dragIndex = null;
-		this._editOriginal = null;
-		if (this.schemaRef) {
-			this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.schemaRef);
-			if (this.schemaInfo.schema) {
-				this.schemaTitle = this.schemaInfo.title;
-				this.description = this.schemaInfo.schema.description;
-				this.attributes = [];
-				for (var i = 0; i < this.schemaInfo.schema.attributes.length; i++) {
-					var attr = this.schemaInfo.schema.attributes[i];
-					this.attributes.push({
-						type: attr.type,
-						name: attr.name,
-						mask: attr.mask,
-						originalName: attr.name
-					});
-				}
-			} else if (this.schemaInfo.notFound) {
-				this.schemaTitle = null;
-				this.description = this.schemaRef;
-				this.attributes = [{type: "Free", name: "", mask: "", originalName: null}];
-			} else {
-				this.schemaTitle = null;
-				this.description = "";
-				this.attributes = [];
-			}
-		} else {
-			this.schemaInfo = {title: null, schema: null, error: null};
-			this.schemaTitle = null;
-			this.description = "";
-			this.attributes = [{type: "Free", name: "", mask: "", originalName: null}];
-		}
+		this._loadedDescription = description;
+		this.description = description;
+		this.resetFromSchema();
+	}
+};
+
+StructureSchemaWidget.prototype.resetFromSchema = function () {
+	this.statusMessage = "";
+	this.statusIsError = false;
+	this.editing = null;
+	this.popupIndex = null;
+	this.dragIndex = null;
+	this._editOriginal = null;
+	this._lastSavedText = null;
+
+	if (!this.description) {
+		this.schemaInfo = {title: null, schema: null, error: "Description is required."};
+		this.schemaTitle = null;
+		this.schemaAttributes = [];
+		return;
+	}
+
+	this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.description);
+	if (this.schemaInfo.schema) {
+		this.schemaTitle = this.schemaInfo.title;
+		this.loadAttributesFromSchema(this.schemaInfo.schema);
+		var tiddler = this.wiki.getTiddler(this.schemaTitle);
+		this._lastSavedText = tiddler && typeof tiddler.fields.text === "string" ? tiddler.fields.text : null;
+	} else {
+		this.schemaTitle = null;
+		this.schemaAttributes = [];
+	}
+};
+
+StructureSchemaWidget.prototype.loadAttributesFromSchema = function (schema) {
+	this.schemaAttributes = [];
+	if (!schema || !schema.attributes) return;
+	for (var i = 0; i < schema.attributes.length; i++) {
+		var attr = schema.attributes[i];
+		this.schemaAttributes.push({
+			type: attr.type,
+			name: attr.name,
+			mask: attr.mask,
+			originalName: attr.name
+		});
 	}
 };
 
@@ -130,16 +141,17 @@ StructureSchemaWidget.prototype.clearEditing = function () {
 };
 
 StructureSchemaWidget.prototype.startEditing = function (index, field) {
-	if (!this.attributes[index]) return;
+	if (!this.schemaAttributes[index]) return;
 	this.editing = {index: index, field: field};
-	this._editOriginal = this.attributes[index][field];
+	this._editOriginal = this.schemaAttributes[index][field];
 	this.popupIndex = null;
+	this.setStatus("", false);
 	this.refreshSelf();
 };
 
 StructureSchemaWidget.prototype.cancelEditing = function () {
-	if (this.editing && this.attributes[this.editing.index]) {
-		this.attributes[this.editing.index][this.editing.field] = this._editOriginal;
+	if (this.editing && this.schemaAttributes[this.editing.index]) {
+		this.schemaAttributes[this.editing.index][this.editing.field] = this._editOriginal;
 	}
 	this.clearEditing();
 	this.popupIndex = null;
@@ -147,24 +159,26 @@ StructureSchemaWidget.prototype.cancelEditing = function () {
 };
 
 StructureSchemaWidget.prototype.moveNextCell = function (index, field) {
+	if (!this.commitSchema()) return false;
 	var order = ["type", "name", "mask"];
 	var pos = order.indexOf(field);
 	var nextIndex = index;
 	var nextField;
 	if (pos < order.length - 1) {
 		nextField = order[pos + 1];
-	} else if (index + 1 < this.attributes.length) {
+	} else if (index + 1 < this.schemaAttributes.length) {
 		nextIndex = index + 1;
 		nextField = order[0];
 	} else {
-		this.attributes.push({type: "Free", name: "", mask: "", originalName: null});
-		nextIndex = this.attributes.length - 1;
+		this.schemaAttributes.push({type: "Free", name: "", mask: "", originalName: null});
+		nextIndex = this.schemaAttributes.length - 1;
 		nextField = order[0];
 	}
 	this.editing = {index: nextIndex, field: nextField};
-	this._editOriginal = this.attributes[nextIndex][nextField];
+	this._editOriginal = this.schemaAttributes[nextIndex][nextField];
 	this.popupIndex = null;
 	this.refreshSelf();
+	return true;
 };
 
 StructureSchemaWidget.prototype.buildEditor = function (container) {
@@ -173,7 +187,7 @@ StructureSchemaWidget.prototype.buildEditor = function (container) {
 	var heading = this.document.createElement("div");
 	heading.className = "lithic-structureschema-heading";
 	var title = this.document.createElement("strong");
-	title.textContent = this.schemaTitle ? (this.description || "Untitled Schema") : "New Schema";
+	title.textContent = this.description || "Untitled Schema";
 	heading.appendChild(title);
 	if (this.schemaTitle) {
 		var uid = this.document.createElement("span");
@@ -182,21 +196,6 @@ StructureSchemaWidget.prototype.buildEditor = function (container) {
 		heading.appendChild(uid);
 	}
 	container.appendChild(heading);
-
-	var descRow = this.document.createElement("label");
-	descRow.className = "lithic-structureschema-description";
-	var descLabel = this.document.createElement("span");
-	descLabel.textContent = "Description";
-	descRow.appendChild(descLabel);
-	var descInput = this.document.createElement("input");
-	descInput.type = "text";
-	descInput.className = "tc-edit-texteditor lithic-structure-input";
-	descInput.value = this.description;
-	descInput.addEventListener("input", function () {
-		self.description = descInput.value;
-	});
-	descRow.appendChild(descInput);
-	container.appendChild(descRow);
 
 	var table = this.document.createElement("table");
 	table.className = "tc-table lithic-structureschema-table";
@@ -213,13 +212,13 @@ StructureSchemaWidget.prototype.buildEditor = function (container) {
 	table.appendChild(thead);
 
 	var tbody = this.document.createElement("tbody");
-	for (var i = 0; i < this.attributes.length; i++) {
+	for (var i = 0; i < this.schemaAttributes.length; i++) {
 		tbody.appendChild(this.buildAttributeRow(i));
 	}
 
 	var footerRow = this.document.createElement("tr");
 	var footerCell = this.document.createElement("td");
-	footerCell.colSpan = 3;
+	footerCell.colSpan = 4;
 	footerCell.className = "lithic-structure-add-cell";
 	var footer = this.document.createElement("div");
 	footer.className = "lithic-structure-footer";
@@ -229,30 +228,15 @@ StructureSchemaWidget.prototype.buildEditor = function (container) {
 	addButton.className = "tc-btn-invisible lithic-structure-add";
 	addButton.textContent = "+ Add Attribute";
 	addButton.addEventListener("click", function () {
-		self.attributes.push({type: "Free", name: "", mask: "", originalName: null});
+		self.schemaAttributes.push({type: "Free", name: "", mask: "", originalName: null});
 		self.clearEditing();
 		self.popupIndex = null;
+		self.setStatus("", false);
 		self.refreshSelf();
 	});
 	footer.appendChild(addButton);
-
-	var footerActions = this.document.createElement("div");
-	footerActions.className = "lithic-structure-footer-actions";
-	var saveButton = this.document.createElement("button");
-	saveButton.type = "button";
-	saveButton.className = "tc-btn-invisible lithic-structure-save";
-	saveButton.textContent = "Save Schema";
-	saveButton.addEventListener("click", function () {
-		self.save();
-	});
-	footerActions.appendChild(saveButton);
-	footer.appendChild(footerActions);
 	footerCell.appendChild(footer);
 	footerRow.appendChild(footerCell);
-
-	var footerActionCell = this.document.createElement("td");
-	footerActionCell.className = "lithic-structure-action-col";
-	footerRow.appendChild(footerActionCell);
 	tbody.appendChild(footerRow);
 	table.appendChild(tbody);
 	container.appendChild(table);
@@ -269,7 +253,7 @@ StructureSchemaWidget.prototype.buildEditor = function (container) {
 
 StructureSchemaWidget.prototype.buildAttributeRow = function (index) {
 	var self = this;
-	var attr = this.attributes[index];
+	var attr = this.schemaAttributes[index];
 	var tr = this.document.createElement("tr");
 	tr.className = "lithic-structureschema-row";
 
@@ -287,12 +271,13 @@ StructureSchemaWidget.prototype.buildAttributeRow = function (index) {
 		if (self.dragIndex === null || self.dragIndex === undefined || self.dragIndex === index) return;
 		event.preventDefault();
 		var from = self.dragIndex;
-		var temp = self.attributes[from];
-		self.attributes[from] = self.attributes[index];
-		self.attributes[index] = temp;
+		var temp = self.schemaAttributes[from];
+		self.schemaAttributes[from] = self.schemaAttributes[index];
+		self.schemaAttributes[index] = temp;
 		self.dragIndex = null;
 		self.clearEditing();
 		self.popupIndex = null;
+		self.commitSchema();
 		self.refreshSelf();
 	});
 	tr.addEventListener("dragend", function () {
@@ -354,9 +339,10 @@ StructureSchemaWidget.prototype.buildAttributeRow = function (index) {
 		deleteButton.appendChild(this.document.createTextNode(" Delete Attribute"));
 		deleteButton.addEventListener("click", function (event) {
 			event.stopPropagation();
-			self.attributes.splice(index, 1);
+			self.schemaAttributes.splice(index, 1);
 			self.popupIndex = null;
 			self.clearEditing();
+			self.commitSchema();
 			self.refreshSelf();
 		});
 		popup.appendChild(deleteButton);
@@ -381,6 +367,19 @@ StructureSchemaWidget.prototype.buildCell = function (td, index, attr, field) {
 		self.startEditing(index, field);
 	});
 	td.appendChild(cell);
+};
+
+StructureSchemaWidget.prototype.scheduleBlurCommit = function (index, field) {
+	var self = this;
+	setTimeout(function () {
+		if (self.editing && self.editing.index === index && self.editing.field === field) {
+			self.commitSchema();
+			self.clearEditing();
+			self.refreshSelf();
+		} else {
+			self.commitSchema();
+		}
+	}, 150);
 };
 
 StructureSchemaWidget.prototype.buildCellEditor = function (td, index, attr, field) {
@@ -409,14 +408,7 @@ StructureSchemaWidget.prototype.buildCellEditor = function (td, index, attr, fie
 			}
 		});
 		select.addEventListener("blur", function () {
-			var capturedIndex = index;
-			var capturedField = field;
-			setTimeout(function () {
-				if (self.editing && self.editing.index === capturedIndex && self.editing.field === capturedField) {
-					self.clearEditing();
-					self.refreshSelf();
-				}
-			}, 150);
+			self.scheduleBlurCommit(index, field);
 		});
 		td.appendChild(select);
 		this._focusNode = select;
@@ -449,14 +441,7 @@ StructureSchemaWidget.prototype.buildCellEditor = function (td, index, attr, fie
 		}
 	});
 	input.addEventListener("blur", function () {
-		var capturedIndex = index;
-		var capturedField = field;
-		setTimeout(function () {
-			if (self.editing && self.editing.index === capturedIndex && self.editing.field === capturedField) {
-				self.clearEditing();
-				self.refreshSelf();
-			}
-		}, 150);
+		self.scheduleBlurCommit(index, field);
 	});
 	td.appendChild(input);
 	this._focusNode = input;
@@ -471,18 +456,23 @@ StructureSchemaWidget.prototype.setStatus = function (message, isError) {
 	}
 };
 
-StructureSchemaWidget.prototype.save = function () {
+StructureSchemaWidget.prototype.commitSchema = function () {
 	var errors = [];
-	var description = (this.description || "").trim();
-	if (!description) errors.push("Description is required.");
-	if (!this.attributes || this.attributes.length === 0) errors.push("Add at least one attribute.");
-
 	var normalized = [];
 	var seen = {};
-	for (var i = 0; i < this.attributes.length; i++) {
-		var attr = this.attributes[i];
+
+	if (!this.schemaTitle) {
+		this.setStatus("Schema was not found.", true);
+		return false;
+	}
+	if (!this.schemaAttributes || this.schemaAttributes.length === 0) {
+		errors.push("Add at least one attribute.");
+	}
+
+	for (var i = 0; i < this.schemaAttributes.length; i++) {
+		var attr = this.schemaAttributes[i];
 		var name = (attr.name || "").trim();
-		var type = attr.type;
+		var type = attr.type === "Choice" || attr.type === "Mask" ? attr.type : "Free";
 		var mask = attr.mask || "";
 		if (!name) {
 			errors.push("Attribute " + (i + 1) + " needs a name.");
@@ -494,10 +484,10 @@ StructureSchemaWidget.prototype.save = function () {
 		if (name) seen[name] = true;
 		if (type === "Choice") {
 			var choices = schemaLib.parseChoices(mask);
-			if (choices.length === 0) errors.push("Choice attribute \"" + name + "\" needs at least one value.");
+			if (choices.length === 0) errors.push("Choice attribute \"" + (name || ("#" + (i + 1))) + "\" needs at least one value.");
 			mask = choices.join("; ");
 		} else if (type === "Mask") {
-			if (!mask.trim()) errors.push("Mask attribute \"" + name + "\" needs a mask.");
+			if (!mask.trim()) errors.push("Mask attribute \"" + (name || ("#" + (i + 1))) + "\" needs a mask.");
 		} else {
 			mask = "";
 		}
@@ -511,24 +501,21 @@ StructureSchemaWidget.prototype.save = function () {
 
 	if (errors.length > 0) {
 		this.setStatus(errors.join(" "), true);
-		return;
+		return false;
 	}
 
 	var renameNotes = [];
-	if (this.schemaTitle) {
-		for (var r = 0; r < normalized.length; r++) {
-			var item = normalized[r];
-			if (item.originalName && item.originalName !== item.name) {
-				var doRename = window.confirm("Rename field \"" + item.originalName + "\" to \"" + item.name + "\" on all rows using this schema?");
-				if (doRename) {
-					var count = schemaLib.renameFieldOnRows(this.wiki, this.schemaTitle, item.originalName, item.name);
-					renameNotes.push("Renamed " + count + " row field(s).");
-				}
+	for (var r = 0; r < normalized.length; r++) {
+		var item = normalized[r];
+		if (item.originalName && item.originalName !== item.name) {
+			var doRename = window.confirm("Rename field \"" + item.originalName + "\" to \"" + item.name + "\" on all rows using this schema?");
+			if (doRename) {
+				var count = schemaLib.renameFieldOnRows(this.wiki, this.schemaTitle, item.originalName, item.name);
+				renameNotes.push("Renamed " + count + " row field(s).");
 			}
 		}
 	}
 
-	var title = this.schemaTitle || schemaLib.newSchemaTitle(this.wiki);
 	var cleanAttributes = [];
 	for (var a = 0; a < normalized.length; a++) {
 		cleanAttributes.push({
@@ -537,28 +524,52 @@ StructureSchemaWidget.prototype.save = function () {
 			mask: normalized[a].mask
 		});
 	}
-	schemaLib.saveSchema(this.wiki, title, description, cleanAttributes);
-	this.schemaTitle = title;
-	this.description = description;
-	this.attributes = [];
+
+	var savedText = schemaLib.saveSchema(this.wiki, this.schemaTitle, this.description, cleanAttributes);
+	this._lastSavedText = typeof savedText === "string" ? savedText : null;
+	if (this.schemaInfo && this.schemaInfo.schema) {
+		this.schemaInfo.schema.attributes = cleanAttributes;
+	}
+	this.schemaAttributes = [];
 	for (var b = 0; b < normalized.length; b++) {
-		this.attributes.push({
+		this.schemaAttributes.push({
 			type: normalized[b].type,
 			name: normalized[b].name,
 			mask: normalized[b].mask,
 			originalName: normalized[b].name
 		});
 	}
-	this.clearEditing();
-	this.popupIndex = null;
-	this.setStatus("Saved. " + renameNotes.join(" "), false);
-	this.refreshSelf();
+	this.setStatus(renameNotes.join(" "), false);
+	return true;
 };
 
 StructureSchemaWidget.prototype.refresh = function (changedTiddlers) {
 	var changedAttributes = this.computeAttributes();
-	if (changedAttributes.schema) {
+	if (changedAttributes.description) {
 		this._initialized = false;
+		this.refreshSelf();
+		return true;
+	}
+	if (this.schemaTitle && changedTiddlers[this.schemaTitle]) {
+		var tiddler = this.wiki.getTiddler(this.schemaTitle);
+		var text = tiddler && typeof tiddler.fields.text === "string" ? tiddler.fields.text : null;
+		if (this._lastSavedText !== null && text === this._lastSavedText) {
+			return false;
+		}
+		this.editing = null;
+		this._editOriginal = null;
+		this.popupIndex = null;
+		this.dragIndex = null;
+		this.statusMessage = "";
+		this.statusIsError = false;
+		this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.description);
+		if (this.schemaInfo.schema) {
+			this.loadAttributesFromSchema(this.schemaInfo.schema);
+			this._lastSavedText = text;
+		} else {
+			this.schemaTitle = null;
+			this.schemaAttributes = [];
+		}
 		this.refreshSelf();
 		return true;
 	}
