@@ -1,4 +1,7 @@
-caret-pos: 25
 title: $:/lithic/slashcommands/structuretable
 
+{{||$:/anchor}}
+StructureTable
+---
+---
 <$structuretable schema=""/>
