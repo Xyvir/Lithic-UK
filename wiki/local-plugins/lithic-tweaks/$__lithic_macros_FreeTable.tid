@@ -1,5 +1,5 @@
 tags: $:/tags/Macro
-title: $:/lithic/macros/AutoTable
+title: $:/lithic/macros/FreeTable
 
 \define GenerateMarkdown(columns, headers)
 |<$list filter="[range[1,$columns$]]" variable="ColNum"> {{{ [enlist[$headers$]nth<ColNum>] ~[[col-]addsuffix<ColNum>] }}} |</$list>
@@ -12,8 +12,8 @@ title: $:/lithic/macros/AutoTable
 <$list filter="[range[1,$columns$]]" variable="ColNum"><$transclude tiddler=<<RowTiddler>> field={{{ [[col-]addsuffix<ColNum>] }}} /><$list filter="[<ColNum>compare:number:lt[$columns$]]" variable="ignore">,</$list></$list></$list>
 \end
 
-\define AutoTableCell(row, field, colNum, maxCols)
-<$set name="CellState" value={{{ [[$:/state/AutoTable/Edit/]addsuffix<currentTiddler>addsuffix[/]addsuffix[$row$]addsuffix[/]addsuffix[$field$]] }}}>
+\define FreeTableCell(row, field, colNum, maxCols)
+<$set name="CellState" value={{{ [[$:/state/FreeTable/Edit/]addsuffix<currentTiddler>addsuffix[/]addsuffix[$row$]addsuffix[/]addsuffix[$field$]] }}}>
 
 <$reveal type="nomatch" state=<<CellState>> text="edit">
   <$vars 
@@ -72,7 +72,7 @@ title: $:/lithic/macros/AutoTable
     </$reveal>
 
     <$button class="tc-btn-invisible" style="position:absolute; top:0; left:0; width:100%; height:100%; cursor:pointer; background:transparent; border:none; z-index:10;" actions="""
-      <$action-deletetiddler $filter="[prefix[$:/state/AutoTable/Edit/]]"/>
+      <$action-deletetiddler $filter="[prefix[$:/state/FreeTable/Edit/]]"/>
       <$action-setfield $tiddler=<<CellState>> text="edit"/>
     """></$button>
   </div>
@@ -81,22 +81,22 @@ title: $:/lithic/macros/AutoTable
 </$reveal>
 
 <$reveal type="match" state=<<CellState>> text="edit">
-  <$keyboard key="escape" actions="""<$action-deletetiddler $filter="[prefix[$:/state/AutoTable/Edit/]]"/>""">
+  <$keyboard key="escape" actions="""<$action-deletetiddler $filter="[prefix[$:/state/FreeTable/Edit/]]"/>""">
   <$keyboard key="enter" actions="""
-      <$action-deletetiddler $filter="[prefix[$:/state/AutoTable/Edit/]]"/>
+      <$action-deletetiddler $filter="[prefix[$:/state/FreeTable/Edit/]]"/>
       
       <$list filter="[[$colNum$]compare:number:lt[$maxCols$]]" variable="ignore">
-         <$action-setfield $tiddler={{{ [[$colNum$]add[1]addprefix[col-]addprefix[/]addprefix[$row$]addprefix[/]addprefix<currentTiddler>addprefix[$:/state/AutoTable/Edit/]] }}} text="edit"/>
+         <$action-setfield $tiddler={{{ [[$colNum$]add[1]addprefix[col-]addprefix[/]addprefix[$row$]addprefix[/]addprefix<currentTiddler>addprefix[$:/state/FreeTable/Edit/]] }}} text="edit"/>
       </$list>
       
       <$list filter="[[$colNum$]compare:number:eq[$maxCols$]]" variable="ignore">
           <$list filter="[tag<currentTiddler>sort[title]after[$row$]]" variable="NextRow" emptyMessage='
               <$vars NextIndex={{{ [tag<currentTiddler>count[]add[1]] }}}>
                  <$action-createtiddler $basetitle={{{ [<currentTiddler>addsuffix[-row]addsuffix<NextIndex>] }}} tags={{{ [<currentTiddler>format:titlelist[]] }}}/>
-                 <$action-setfield $tiddler={{{ [[$:/state/AutoTable/Edit/]addsuffix<currentTiddler>addsuffix[/]addsuffix<currentTiddler>addsuffix[-row]addsuffix<NextIndex>addsuffix[/col-1]] }}} text="edit"/>
+                 <$action-setfield $tiddler={{{ [[$:/state/FreeTable/Edit/]addsuffix<currentTiddler>addsuffix[/]addsuffix<currentTiddler>addsuffix[-row]addsuffix<NextIndex>addsuffix[/col-1]] }}} text="edit"/>
               </$vars>
           '>
-              <$action-setfield $tiddler={{{ [[$:/state/AutoTable/Edit/]addsuffix<currentTiddler>addsuffix[/]addsuffix<NextRow>addsuffix[/col-1]] }}} text="edit"/>
+              <$action-setfield $tiddler={{{ [[$:/state/FreeTable/Edit/]addsuffix<currentTiddler>addsuffix[/]addsuffix<NextRow>addsuffix[/col-1]] }}} text="edit"/>
           </$list>
       </$list>
   """>
@@ -108,7 +108,7 @@ title: $:/lithic/macros/AutoTable
 </$set>
 \end
 
-\define AutoTable(columns:3, headers)
+\define FreeTable(columns:3, headers)
 <style>
 tr.lithic-row-droppable.tc-dragover > td {
   background-color: <<colour notification-background>> !important;
@@ -135,7 +135,7 @@ tr.lithic-drag-source > td {
   <th style="width:40px;"></th> </tr>
 </thead>
 <tbody>
-<$let DragStateTiddler={{{ [[$:/state/AutoTable/Dragging/]addsuffix<currentTiddler>] }}}>
+<$let DragStateTiddler={{{ [[$:/state/FreeTable/Dragging/]addsuffix<currentTiddler>] }}}>
 <$list filter="[tag<currentTiddler>sort[title]]" variable="RowTiddler">
   <$let IsBeingDragged={{{ [<DragStateTiddler>get[text]match<RowTiddler>then[lithic-drag-source]else[]] }}}>
   <$droppable tag="tr" class={{{ [[lithic-row-droppable]addsuffix[ ]addsuffix<IsBeingDragged>] }}} actions="""
@@ -151,12 +151,12 @@ tr.lithic-drag-source > td {
   """>
     <$list filter="[range[1,$columns$]]" variable="ColNum">
        <td style="height:100%; padding:0;">
-         <$macrocall $name="AutoTableCell" row=<<RowTiddler>> field={{{ [[col-]addsuffix<ColNum>] }}} colNum=<<ColNum>> maxCols="$columns$"/>
+         <$macrocall $name="FreeTableCell" row=<<RowTiddler>> field={{{ [[col-]addsuffix<ColNum>] }}} colNum=<<ColNum>> maxCols="$columns$"/>
        </td>
     </$list>
 
     <td style="text-align:center; vertical-align:middle; padding:0; position:relative;">
-      <$set name="DeletePopupState" value={{{ [[$:/state/AutoTable/DeletePopup/]addsuffix<RowTiddler>] }}}>
+      <$set name="DeletePopupState" value={{{ [[$:/state/FreeTable/DeletePopup/]addsuffix<RowTiddler>] }}}>
         <$button popup=<<DeletePopupState>> class="tc-btn-invisible" style="width:100%; height:100%;" tooltip="Drag to swap, click to delete">
           <$draggable tiddler=<<RowTiddler>> 
              startactions="""<$action-setfield $tiddler=<<DragStateTiddler>> text=<<RowTiddler>>/>"""

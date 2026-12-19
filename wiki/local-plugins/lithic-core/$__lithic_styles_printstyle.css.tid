@@ -256,7 +256,7 @@ type: text/css
     }
 
     /* =======================================================
-       10. AUTOTABLE HIDE CONTROLS
+       10. FREETABLE HIDE CONTROLS
        (Hides the drag handle column and the 'Add Row' final row)
        ======================================================= */
 

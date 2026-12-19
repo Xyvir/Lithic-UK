@@ -61,7 +61,7 @@ Type `/` to access formatting and component insertion options quickly without le
 - `/anchor` - Apply a structured template to the node.
 - `/todo` - Insert a markdown checkbox.
 - `/calc` - Insert an inline calculator macro.
-- `/table` - Insert an AutoTable macro.
+- `/structuretable` - Insert a StructureTable widget.
 
 </details>
 ⁂⁂⁂
@@ -192,13 +192,13 @@ parent: Introduction
 stream-list: Introduction/6/explain Introduction/6/demo Introduction/6/code
 type: text/markdown
 
-## 6. AutoTable
+## 6. FreeTable
 ⁂⁂⁂
 title: Introduction/6/explain
 parent: Introduction/6
 type: text/markdown
 
-Create dynamic tables easily using the `<<AutoTable>>` macro (which takes a required number of columns and optional column headers) for quick structured data entry.
+Create dynamic tables easily using the `<<FreeTable>>` macro (which takes a required number of columns and optional column headers) for quick structured data entry.
 ⁂⁂⁂
 title: Introduction/6/demo
 parent: Introduction/6
@@ -207,7 +207,7 @@ type: text/markdown
 #### Demonstration:
 **Double-click this node to edit it** and see how the macro looks under the hood:
 
-<<AutoTable 3 "One Two Three">>
+<<FreeTable 3 "One Two Three">>
 ⁂⁂⁂
 title: Introduction/6/code
 parent: Introduction/6
@@ -217,7 +217,7 @@ type: text/markdown
 #### Demonstration:
 **Double-click this node to edit it** and see how the macro looks under the hood:
 
-<<AutoTable 3 "One Two Three">>
+<<FreeTable 3 "One Two Three">>
 ```
 ⁂⁂⁂
 title: Introduction/7

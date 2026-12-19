@@ -32,8 +32,8 @@
 
 - [x] JsxGraph plugin? (I believe updated mermaidgraph supports x/y plot so this is redundant)
      Deafult or add as 'official' plugin?
-- [ ] Add additional parameter to AutoTable widget that allows for prefilled content per column? 
-    - <<AutoTable "One Two Three" "- - {formula}">>
+- [ ] Add additional parameter to FreeTable widget that allows for prefilled content per column? 
+    - <<FreeTable "One Two Three" "- - {formula}">>
     - dash here is a placeholder for no prefilled content.
 - [x] Create simpleUI TW plugin for Lithic (Lithic Patina)
     - [ ] Include backdoor "edit mode" toggle (secret hotkey / 5-tap on wiki title to unlock editing)
@@ -148,7 +148,7 @@ Tracked per-fragment in `launcher-ui/src/legacy-fragments.ts`; statuses are asse
     (Currently only `- [ ] foobar [[date]]` / `- [x] foobar [[date]]` / `[x] foobar  [[date]]` / `[ ] foobar  [[date]]` highlight the calendar sidebar. This would also recognize `- foobar [[date]]` and `* foobar [[date]]` for non-task journal title references to higlight the associated date on the calendar.)
 - [X] add 'skinny mode' (inline) to weevkiew for portrait orientatino on mobile.
 - [X] Add "reveal" / collapse element to backlink pill clouds; always open by default(but configurable), tracked via state tiddlers that are not saved when the wiki is?
-- [x] Add proper print styling to Autotable Macros in printstyles.css
+- [x] Add proper print styling to FreeTable Macros in printstyles.css
 - [x] For both right-click menus, add guardrails so they 'invert' near screen edges so menu never goes out of view.
 - [X] auto-select/focus Queries searchbox when Queries sidebar is expanded.
 - [X] Add special macro that can define a print percentage for a particular node/tiddler. (only effects print scale)
