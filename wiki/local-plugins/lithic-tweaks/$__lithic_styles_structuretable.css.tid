@@ -6,6 +6,30 @@ tags: $:/tags/Stylesheet
 	margin: 0.5em 0;
 }
 
+.lithic-structure-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin-bottom: 4px;
+}
+
+.lithic-structure-schema-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.lithic-structure-mode-btn {
+	margin-left: auto;
+	padding: 2px 6px;
+	color: var(--lithic-c-accent);
+	font-weight: bold;
+	font-size: 0.85em;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
 .lithic-structuretable,
 .lithic-structureschema-table {
 	width: 100%;
@@ -53,8 +77,15 @@ tags: $:/tags/Stylesheet
 }
 
 .lithic-structure-invalid {
-	background: var(--lithic-c-code-warn-alpha-12);
-	box-shadow: inset 0 0 0 1px var(--lithic-c-code-warn);
+	background: var(--lithic-c-code-warn-alpha-25);
+	box-shadow: inset 0 0 0 2px var(--lithic-c-code-warn);
+	color: var(--lithic-c-foreground);
+	font-weight: bold;
+}
+
+.lithic-structure-invalid.lithic-structure-placeholder {
+	opacity: 0.9;
+	font-weight: normal;
 }
 
 .lithic-structure-input,
@@ -82,6 +113,88 @@ tags: $:/tags/Stylesheet
 .lithic-structure-select option {
 	color: var(--lithic-c-menu-fg);
 	background-color: var(--lithic-c-menu-bg);
+}
+
+.lithic-structuretable tr.lithic-structure-related > td {
+	background-color: var(--lithic-c-notify-bg);
+	color: var(--lithic-c-notify-fg);
+}
+
+.lithic-structure-picker {
+	position: relative;
+	width: 100%;
+}
+
+.lithic-structure-picker-input {
+	text-align: left;
+}
+
+.lithic-structure-picker-list {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	z-index: 1000;
+	min-width: 100%;
+	max-width: 260px;
+	max-height: 180px;
+	overflow-y: auto;
+	margin-top: 2px;
+	padding: 2px 0;
+	box-sizing: border-box;
+	border: 1px solid var(--lithic-c-menu-border);
+	background-color: var(--lithic-c-menu-bg);
+	color: var(--lithic-c-menu-fg);
+	box-shadow: 0 2px 6px var(--lithic-c-foreground-alpha-25);
+}
+
+.lithic-structure-picker:not(.lithic-structure-picker-open) .lithic-structure-picker-list {
+	display: none;
+}
+
+.lithic-structure-picker-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 6px;
+	border-bottom: 1px solid var(--lithic-c-menu-border);
+	color: var(--lithic-c-menu-muted);
+	font-size: 0.85em;
+	white-space: nowrap;
+	text-align: left;
+}
+
+.lithic-structure-picker-back {
+	padding: 0 2px;
+	color: var(--lithic-c-accent);
+	font-weight: bold;
+	cursor: pointer;
+}
+
+.lithic-structure-picker-header-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.lithic-structure-picker-option {
+	padding: 4px 6px;
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+}
+
+.lithic-structure-picker-option.lithic-structure-picker-active,
+.lithic-structure-picker-option:hover {
+	background-color: var(--lithic-c-menu-hover-bg);
+	color: var(--lithic-c-menu-hover-fg);
+}
+
+.lithic-structure-picker-empty {
+	padding: 4px 6px;
+	color: var(--lithic-c-menu-muted);
+	font-style: italic;
+	text-align: left;
 }
 
 .lithic-structure-mask-wrap {
@@ -229,6 +342,11 @@ tags: $:/tags/Stylesheet
 
 .lithic-structure-error {
 	color: var(--lithic-c-code-warn);
+	padding: 4px 0;
+}
+
+.lithic-structure-reminder {
+	color: var(--lithic-c-foreground-muted);
 	padding: 4px 0;
 }
 

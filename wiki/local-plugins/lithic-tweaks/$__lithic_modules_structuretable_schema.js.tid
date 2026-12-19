@@ -7,7 +7,7 @@ title: $:/lithic/modules/structuretable/schema.js
 type: application/javascript
 module-type: library
 
-Shared schema, mask and validation helpers for StructureTable and StructureSchema.
+Shared schema, mask and validation helpers for StructureTable.
 \*/
 (function () {
 "use strict";
@@ -245,8 +245,30 @@ function analyzeMask(mask, value) {
 }
 
 function formatRaw(tokens, raw) {
-	var result = formatCandidate(tokens, raw, -1);
-	return result ? result.value : null;
+	var out = "";
+	var j = 0;
+	for (var i = 0; i < tokens.length; i++) {
+		var token = tokens[i];
+		if (token.type === "literal") {
+			out += token.value;
+			continue;
+		}
+		if (j >= raw.length) break;
+		if (token.type === "digit" || token.type === "any" || token.type === "symbol") {
+			if (!charMatches(token.type, raw.charAt(j))) return null;
+			out += raw.charAt(j);
+			j++;
+			continue;
+		}
+		if (token.type === "repeat") {
+			if (!charMatches(token.kind, raw.charAt(j))) return null;
+			out += raw.charAt(j);
+			j++;
+			continue;
+		}
+	}
+	if (j < raw.length) return null;
+	return out;
 }
 
 function hasRepeatToken(tokens) {
@@ -421,7 +443,119 @@ function maskDisplay(mask, value, cursorPos) {
 	return out;
 }
 
-function validateValue(attr, value) {
+function relationTargetName(attr) {
+	return attr && typeof attr.mask === "string" ? attr.mask.trim() : "";
+}
+
+function findAttributeByName(schema, name) {
+	var attrs = schema && schema.attributes ? schema.attributes : [];
+	for (var i = 0; i < attrs.length; i++) {
+		if (attrs[i].name === name) return attrs[i];
+	}
+	return null;
+}
+
+function relationTargetSchema(attr) {
+	return attr && typeof attr.targetSchema === "string" ? attr.targetSchema.trim() : "";
+}
+
+function resolveRelationTarget(wiki, schema, schemaTitle, attr) {
+	if (!attr || attr.type !== "Relation") {
+		return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Not a Relation attribute"};
+	}
+	var targetSchemaRef = relationTargetSchema(attr);
+	var targetSchema = schema;
+	var targetSchemaTitle = schemaTitle || null;
+	if (targetSchemaRef && (!schemaTitle || targetSchemaRef !== schemaTitle)) {
+		if (!wiki) {
+			return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Target schema is unavailable"};
+		}
+		if (!wiki.getTiddler(targetSchemaRef)) {
+			return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Target schema was not found"};
+		}
+		targetSchema = loadSchema(wiki, targetSchemaRef);
+		if (!targetSchema) {
+			return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Target schema is not valid JSON"};
+		}
+		targetSchemaTitle = targetSchemaRef;
+	}
+	var schemaDescription = targetSchema && targetSchema.description ? targetSchema.description : (targetSchemaTitle || "");
+	if (!targetSchema || !targetSchema.attributes) {
+		return {schema: null, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "Schema is unavailable"};
+	}
+	var targetName = relationTargetName(attr);
+	if (!targetName) {
+		return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "No target attribute"};
+	}
+	var target = findAttributeByName(targetSchema, targetName);
+	if (!target) {
+		var notFound = "Target attribute \"" + targetName + "\" was not found";
+		if (targetSchemaRef && schemaDescription) notFound += " in schema \"" + schemaDescription + "\"";
+		return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: notFound};
+	}
+	if (target.type === "Relation") {
+		if (!targetSchemaRef && target.name === attr.name) {
+			return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "Cannot target itself"};
+		}
+		return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "Target attribute \"" + targetName + "\" is a Relation"};
+	}
+	return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: target, error: null};
+}
+
+function relationTargetError(wiki, schema, schemaTitle, attr) {
+	return resolveRelationTarget(wiki, schema, schemaTitle, attr).error;
+}
+
+function getRelationTarget(wiki, schema, schemaTitle, attr) {
+	var resolved = resolveRelationTarget(wiki, schema, schemaTitle, attr);
+	return resolved.error ? null : resolved.attribute;
+}
+
+function getRelationValues(wiki, schema, schemaTitle, attr, excludeRowTitle) {
+	if (!wiki) return [];
+	var resolved = resolveRelationTarget(wiki, schema, schemaTitle, attr);
+	if (resolved.error || !resolved.schemaTitle || !resolved.attribute) return [];
+	var targetName = resolved.attribute.name;
+	var titles = getRowsForSchema(wiki, resolved.schemaTitle);
+	var seen = Object.create(null);
+	var values = [];
+	for (var i = 0; i < titles.length; i++) {
+		if (titles[i] === excludeRowTitle) continue;
+		var tiddler = wiki.getTiddler(titles[i]);
+		if (!tiddler) continue;
+		var value = tiddler.fields[targetName];
+		if (typeof value !== "string" || !hasVisibleChar(value)) continue;
+		if (seen[value]) continue;
+		seen[value] = true;
+		values.push(value);
+	}
+	values.sort(function (a, b) {
+		var al = a.toLowerCase();
+		var bl = b.toLowerCase();
+		if (al < bl) return -1;
+		if (al > bl) return 1;
+		return 0;
+	});
+	return values;
+}
+
+function getRelationMatches(wiki, schema, schemaTitle, attr, value, excludeRowTitle) {
+	if (!wiki || !hasVisibleChar(value)) return [];
+	var resolved = resolveRelationTarget(wiki, schema, schemaTitle, attr);
+	if (resolved.error || !resolved.schemaTitle || !resolved.attribute) return [];
+	var targetName = resolved.attribute.name;
+	var titles = getRowsForSchema(wiki, resolved.schemaTitle);
+	var matches = [];
+	for (var i = 0; i < titles.length; i++) {
+		if (titles[i] === excludeRowTitle) continue;
+		var tiddler = wiki.getTiddler(titles[i]);
+		if (!tiddler) continue;
+		if (tiddler.fields[targetName] === value) matches.push(titles[i]);
+	}
+	return matches;
+}
+
+function validateValue(attr, value, context) {
 	if (!hasVisibleChar(value)) return {valid: false, reason: "Blank value"};
 	if (attr.type === "Free") return {valid: true};
 	if (attr.type === "Choice") {
@@ -434,10 +568,19 @@ function validateValue(attr, value) {
 		if (!validateMask(attr.mask, value)) return {valid: false, reason: "Does not match mask"};
 		return {valid: true};
 	}
+	if (attr.type === "Relation") {
+		var schema = context && context.schema;
+		if (!context || !context.wiki || !context.schemaTitle) return {valid: false, reason: "Schema is unavailable"};
+		var targetError = relationTargetError(context.wiki, schema, context.schemaTitle, attr);
+		if (targetError) return {valid: false, reason: targetError};
+		var matches = getRelationMatches(context.wiki, schema, context.schemaTitle, attr, value, context.rowTitle);
+		if (matches.length === 0) return {valid: false, reason: "No matching row"};
+		return {valid: true};
+	}
 	return {valid: false, reason: "Unknown attribute type"};
 }
 
-function validateRow(schema, fields) {
+function validateRow(schema, fields, context) {
 	var invalid = [];
 	if (!schema || !schema.attributes) {
 		invalid.push({name: "", reason: "Unknown schema"});
@@ -446,7 +589,12 @@ function validateRow(schema, fields) {
 	for (var i = 0; i < schema.attributes.length; i++) {
 		var attr = schema.attributes[i];
 		var value = fields ? fields[attr.name] : undefined;
-		var result = validateValue(attr, value);
+		var result = validateValue(attr, value, {
+			wiki: context && context.wiki,
+			schema: schema,
+			schemaTitle: context && context.schemaTitle,
+			rowTitle: context && context.rowTitle
+		});
 		if (!result.valid) invalid.push({name: attr.name, reason: result.reason});
 	}
 	return invalid;
@@ -459,11 +607,12 @@ function parseSchemaText(text) {
 		var attributes = [];
 		for (var i = 0; i < data.attributes.length; i++) {
 			var raw = data.attributes[i] || {};
-			var type = raw.type === "Choice" || raw.type === "Mask" ? raw.type : "Free";
+			var type = raw.type === "Choice" || raw.type === "Mask" || raw.type === "Relation" ? raw.type : "Free";
 			attributes.push({
 				type: type,
 				name: typeof raw.name === "string" ? raw.name : "",
-				mask: typeof raw.mask === "string" ? raw.mask : ""
+				mask: typeof raw.mask === "string" ? raw.mask : "",
+				targetSchema: type === "Relation" && typeof raw.targetSchema === "string" ? raw.targetSchema : ""
 			});
 		}
 		return {attributes: attributes};
@@ -482,6 +631,23 @@ function loadSchema(wiki, title) {
 		description: tiddler.fields.description || "",
 		attributes: parsed.attributes
 	};
+}
+
+function getAllSchemas(wiki) {
+	var titles = wiki.filterTiddlers("[prefix[" + SCHEMA_PREFIX + "]]");
+	var schemas = [];
+	for (var i = 0; i < titles.length; i++) {
+		var schema = loadSchema(wiki, titles[i]);
+		if (schema) schemas.push(schema);
+	}
+	schemas.sort(function (a, b) {
+		var al = (a.description || a.title).toLowerCase();
+		var bl = (b.description || b.title).toLowerCase();
+		if (al < bl) return -1;
+		if (al > bl) return 1;
+		return a.title.localeCompare(b.title);
+	});
+	return schemas;
 }
 
 function resolveSchema(wiki, ref) {
@@ -623,12 +789,41 @@ function renameFieldOnRows(wiki, schemaTitle, oldName, newName) {
 	return changed;
 }
 
+function renameRelationTargetMasks(wiki, targetSchemaTitle, oldName, newName, excludeSchemaTitle) {
+	if (!targetSchemaTitle || !oldName || !newName || oldName === newName) return 0;
+	var titles = wiki.filterTiddlers("[prefix[" + SCHEMA_PREFIX + "]]");
+	var changed = 0;
+	for (var i = 0; i < titles.length; i++) {
+		if (titles[i] === excludeSchemaTitle) continue;
+		var schema = loadSchema(wiki, titles[i]);
+		if (!schema) continue;
+		var changedHere = false;
+		var cleanAttributes = [];
+		for (var a = 0; a < schema.attributes.length; a++) {
+			var attr = schema.attributes[a];
+			var mask = typeof attr.mask === "string" ? attr.mask : "";
+			var targetSchema = attr.type === "Relation" ? relationTargetSchema(attr) : "";
+			if (attr.type === "Relation" && targetSchema === targetSchemaTitle && mask === oldName) {
+				mask = newName;
+				changedHere = true;
+			}
+			var clean = {type: attr.type, name: attr.name, mask: mask};
+			if (attr.type === "Relation" && targetSchema) clean.targetSchema = targetSchema;
+			cleanAttributes.push(clean);
+		}
+		if (!changedHere) continue;
+		saveSchema(wiki, titles[i], schema.description, cleanAttributes);
+		changed++;
+	}
+	return changed;
+}
+
 function rowIsInvalid(wiki, rowTiddler) {
 	if (!rowTiddler) return true;
 	var schemaTitle = rowTiddler.fields["structure-schema"];
 	var schema = schemaTitle ? loadSchema(wiki, schemaTitle) : null;
 	if (!schema) return true;
-	return validateRow(schema, rowTiddler.fields).length > 0;
+	return validateRow(schema, rowTiddler.fields, {wiki: wiki, schemaTitle: schemaTitle, rowTitle: rowTiddler.fields.title || rowTiddler.title}).length > 0;
 }
 
 exports.SCHEMA_PREFIX = SCHEMA_PREFIX;
@@ -646,10 +841,18 @@ exports.maskInsert = maskInsert;
 exports.maskBackspace = maskBackspace;
 exports.maskDelete = maskDelete;
 exports.maskPaste = maskPaste;
+exports.relationTargetName = relationTargetName;
+exports.relationTargetSchema = relationTargetSchema;
+exports.resolveRelationTarget = resolveRelationTarget;
+exports.relationTargetError = relationTargetError;
+exports.getRelationTarget = getRelationTarget;
+exports.getRelationValues = getRelationValues;
+exports.getRelationMatches = getRelationMatches;
 exports.validateValue = validateValue;
 exports.validateRow = validateRow;
 exports.parseSchemaText = parseSchemaText;
 exports.loadSchema = loadSchema;
+exports.getAllSchemas = getAllSchemas;
 exports.resolveSchema = resolveSchema;
 exports.newSchemaTitle = newSchemaTitle;
 exports.ensureSchema = ensureSchema;
@@ -659,6 +862,7 @@ exports.rowBelongsToTable = rowBelongsToTable;
 exports.getRowsForTable = getRowsForTable;
 exports.getSuggestions = getSuggestions;
 exports.renameFieldOnRows = renameFieldOnRows;
+exports.renameRelationTargetMasks = renameRelationTargetMasks;
 exports.rowIsInvalid = rowIsInvalid;
 
 })();
