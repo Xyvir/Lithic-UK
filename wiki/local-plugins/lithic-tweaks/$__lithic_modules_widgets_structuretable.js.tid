@@ -207,6 +207,9 @@ StructureTableWidget.prototype.removeRowDblClickListener = function () {
 StructureTableWidget.prototype.destroy = function (options) {
 	this._destroyed = true;
 	this.cancelPendingLinkNav();
+	if (this.mode !== "schema" && this.tableTitle && this.wiki.getTiddlerList("$:/StoryList").indexOf(this.tableTitle) === -1) {
+		this.clearHighlightState();
+	}
 	if (this._blurTimer) {
 		clearTimeout(this._blurTimer);
 		this._blurTimer = null;
@@ -696,6 +699,11 @@ StructureTableWidget.prototype.findRelationTableTitle = function (matchTitles) {
 
 StructureTableWidget.prototype.getHighlightStateTitle = function (tableTitle) {
 	return "$:/state/lithic/structuretable-related/" + encodeURIComponent(tableTitle || this.tableTitle || "");
+};
+
+StructureTableWidget.prototype.clearHighlightState = function () {
+	var stateTitle = this.getHighlightStateTitle(this.tableTitle);
+	if (this.wiki.getTiddler(stateTitle)) this.wiki.deleteTiddler(stateTitle);
 };
 
 StructureTableWidget.prototype.openRelationTable = function (tableTitle, matchTitles) {
