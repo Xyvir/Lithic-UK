@@ -90,22 +90,7 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 		rowNode.addEventListener("dblclick", this._rowDblClickHandler);
 	}
 
-	if (this._focusNode) {
-		var focusNode = this._focusNode;
-		this._focusNode = null;
-		try {
-			focusNode.focus();
-			if (focusNode.tagName === "INPUT" && typeof focusNode.setSelectionRange === "function") {
-				if (focusNode._lithicSelectAll) {
-					focusNode.select();
-				} else {
-					var len = focusNode.value.length;
-					focusNode.setSelectionRange(len, len);
-				}
-			}
-			if (typeof focusNode._lithicUpdateMaskHint === "function") focusNode._lithicUpdateMaskHint();
-		} catch (e) {}
-	}
+	this.applyFocus();
 
 	if (this.mode === "schema" && this.popupIndex !== null && this.popupIndex !== undefined) {
 		var self = this;
@@ -467,6 +452,47 @@ StructureTableWidget.prototype.fillLazyChunk = function (chunkIndex) {
 	}
 };
 
+StructureTableWidget.prototype.applyFocus = function () {
+	if (!this._focusNode) return;
+	var focusNode = this._focusNode;
+	this._focusNode = null;
+	try {
+		focusNode.focus();
+		if (focusNode.tagName === "INPUT" && typeof focusNode.setSelectionRange === "function") {
+			if (focusNode._lithicSelectAll) {
+				focusNode.select();
+			} else {
+				var len = focusNode.value.length;
+				focusNode.setSelectionRange(len, len);
+			}
+		}
+		if (typeof focusNode._lithicUpdateMaskHint === "function") focusNode._lithicUpdateMaskHint();
+	} catch (e) {}
+};
+
+StructureTableWidget.prototype.rerenderRow = function (rowTitle) {
+	if (!this._rowNodes) return;
+	var oldNode = this._rowNodes[rowTitle];
+	if (!oldNode || !oldNode.parentNode) return;
+	this._focusNode = null;
+	var newNode = this.buildRow(rowTitle);
+	this.clearRelationHighlights();
+	oldNode.parentNode.replaceChild(newNode, oldNode);
+	this._rowNodes[rowTitle] = newNode;
+	this.applyFocus();
+};
+
+StructureTableWidget.prototype.redrawRows = function (rowTitles) {
+	this.index = schemaLib.createRowIndex(this.wiki);
+	for (var i = 0; i < rowTitles.length; i++) this.rerenderRow(rowTitles[i]);
+};
+
+StructureTableWidget.prototype.ensureRowRendered = function (rowTitle) {
+	if (!this._rowNodes || this._rowNodes[rowTitle] || !this._chunkPlaceholders) return;
+	var rowIndex = this.rows.indexOf(rowTitle);
+	if (rowIndex >= 0) this.fillLazyChunk(Math.floor(rowIndex / LAZY_CHUNK_SIZE));
+};
+
 StructureTableWidget.prototype.buildRow = function (rowTitle) {
 	var tr = this.document.createElement("tr");
 	tr._lithicRowTitle = rowTitle;
@@ -537,7 +563,7 @@ StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 	var self = this;
 	cell.addEventListener("click", function () {
 		self.editing = {rowTitle: rowTitle, attrName: attr.name};
-		self.refreshSelf();
+		self.rerenderRow(rowTitle);
 	});
 	if (attr.type === "Relation" && validation.valid) {
 		cell.addEventListener("mouseenter", function () {
@@ -919,8 +945,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 			},
 			onCancel: function () {
 				self.editing = null;
-				self._focusNode = null;
-				self.refreshSelf();
+				self.rerenderRow(rowTitle);
 			},
 			onEnterWithoutMatch: function () {
 				self.advanceCell(rowTitle, attr.name, value);
@@ -993,7 +1018,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 				event.preventDefault();
 				select._lithicSaved = true;
 				self.editing = null;
-				self.refreshSelf();
+				self.rerenderRow(rowTitle);
 			} else if (event.keyCode === 13) {
 				event.preventDefault();
 				select._lithicSaved = true;
@@ -1120,7 +1145,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 			event.preventDefault();
 			input._lithicSaved = true;
 			self.editing = null;
-			self.refreshSelf();
+			self.rerenderRow(rowTitle);
 		} else if (event.keyCode === 13) {
 			event.preventDefault();
 			input._lithicSaved = true;
@@ -1144,24 +1169,26 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 	});
 };
 
-StructureTableWidget.prototype.saveCellValue = function (rowTitle, attrName, value) {
+StructureTableWidget.prototype.writeCellValue = function (rowTitle, attrName, value) {
 	var row = this.wiki.getTiddler(rowTitle);
-	if (!row) return;
+	if (!row) return false;
 	var fields = {};
 	fields[attrName] = value;
 	this.wiki.addTiddler(new $tw.Tiddler(row, fields, this.wiki.getModificationFields()));
+	return true;
+};
+
+StructureTableWidget.prototype.saveCellValue = function (rowTitle, attrName, value) {
+	if (this.writeCellValue(rowTitle, attrName, value)) this.redrawRows([rowTitle]);
 };
 
 StructureTableWidget.prototype.saveCell = function (rowTitle, attrName, value) {
-	this.saveCellValue(rowTitle, attrName, value);
 	this.editing = null;
 	this._focusNode = null;
-	this.scheduleRefresh();
+	this.saveCellValue(rowTitle, attrName, value);
 };
 
 StructureTableWidget.prototype.advanceCell = function (rowTitle, attrName, value) {
-	this.saveCellValue(rowTitle, attrName, value);
-	this._focusNode = null;
 	var schema = this.schemaInfo && this.schemaInfo.schema;
 	if (!schema || schema.attributes.length === 0) {
 		this.saveCell(rowTitle, attrName, value);
@@ -1175,18 +1202,32 @@ StructureTableWidget.prototype.advanceCell = function (rowTitle, attrName, value
 			break;
 		}
 	}
+	var nextEditing = null;
 	if (colIndex >= 0 && colIndex < attributes.length - 1) {
-		this.editing = {rowTitle: rowTitle, attrName: attributes[colIndex + 1].name};
+		nextEditing = {rowTitle: rowTitle, attrName: attributes[colIndex + 1].name};
 	} else {
 		var rowIndex = this.rows.indexOf(rowTitle);
 		if (rowIndex >= 0 && rowIndex < this.rows.length - 1) {
-			this.editing = {rowTitle: this.rows[rowIndex + 1], attrName: attributes[0].name};
-		} else {
-			var newTitle = this.createRow();
-			this.editing = {rowTitle: newTitle, attrName: attributes[0].name};
+			nextEditing = {rowTitle: this.rows[rowIndex + 1], attrName: attributes[0].name};
 		}
 	}
-	this.scheduleRefresh();
+	if (!nextEditing) {
+		this.editing = null;
+		this._focusNode = null;
+		this.writeCellValue(rowTitle, attrName, value);
+		var newTitle = this.createRow();
+		this.editing = {rowTitle: newTitle, attrName: attributes[0].name};
+		this.scheduleRefresh();
+		return;
+	}
+	this.editing = nextEditing;
+	this.writeCellValue(rowTitle, attrName, value);
+	if (nextEditing.rowTitle === rowTitle) {
+		this.redrawRows([rowTitle]);
+	} else {
+		this.ensureRowRendered(nextEditing.rowTitle);
+		this.redrawRows([rowTitle, nextEditing.rowTitle]);
+	}
 };
 
 StructureTableWidget.prototype.createRow = function () {
@@ -1726,11 +1767,19 @@ StructureTableWidget.prototype.refresh = function (changedTiddlers) {
 		return true;
 	}
 	if (schemaTitle) {
+		var localRows = null;
 		for (var title in changedTiddlers) {
 			if (!Object.prototype.hasOwnProperty.call(changedTiddlers, title)) continue;
 			var rowTiddler = this.wiki.getTiddler(title);
 			if (rowTiddler) {
 				var rowSchema = rowTiddler.fields["structure-schema"];
+				var rowTable = rowTiddler.fields["structure-table"];
+				var inTable = rowTable ? rowTable === this.tableTitle : (rowTiddler.fields.tags || []).indexOf(this.tableTitle) !== -1;
+				if (rowSchema === schemaTitle && inTable && this.rows.indexOf(title) !== -1 && this._rowNodes && this._rowNodes[title]) {
+					if (!localRows) localRows = [];
+					localRows.push(title);
+					continue;
+				}
 				if (rowSchema === schemaTitle || targetSchemaTitles.indexOf(rowSchema) !== -1) {
 					this.refreshSelf();
 					return true;
@@ -1740,6 +1789,7 @@ StructureTableWidget.prototype.refresh = function (changedTiddlers) {
 				return true;
 			}
 		}
+		if (localRows) this.redrawRows(localRows);
 	}
 	var lazyBase = this._lazyBaseTitle;
 	if (lazyBase) {
