@@ -119,6 +119,10 @@ tags: $:/tags/Stylesheet
 	background-color: var(--lithic-c-menu-bg);
 }
 
+.lithic-structuretable tbody tr:nth-child(even) > td {
+	background-color: rgba(var(--lithic-c-foreground-rgb), 0.04);
+}
+
 .lithic-structuretable tr.lithic-structure-related > td {
 	background-color: var(--lithic-c-notify-bg);
 	color: var(--lithic-c-notify-fg);
