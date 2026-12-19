@@ -12,6 +12,7 @@ import { LINE_PATCH_RUNTIME } from './line-patch.ts';
 import { LITHIC_API_BASE, WEBDAV_BASE, WEBDAV_UTILS_JS } from './webdav.ts';
 import { SHIM_COMMAND_PATH, SHIM_TOKEN_HEADER } from './shim-command.ts';
 import { CLOSE_GUARD_REPORT, CLOSE_PENDING_KEY, CLOSE_PENDING_SETTLE_MS } from './close-guard.ts';
+import { HOT_RELOAD_RUNTIME } from './hot-reload.ts';
 
 /** Scratch save behavior for the mounted engine's injected saver. */
 export type ScratchMode = 'off' | 'text' | 'tid' | 'json' | 'ipynb';
@@ -301,6 +302,7 @@ function injectSaverBootstrap(
     var basePlugins = ${basePluginsJson};
     var defaultPlugins = ${pluginsJson};
     var baseFilter = ${baseFilterStr};
+    var hotReloadSaveListeners = [];
     function activePlugins() {
       var declared = root.__LITHIC_BASE_PLUGINS__;
       if (declared && declared.length) return declared;
@@ -1068,6 +1070,7 @@ ${BASE_DOCUMENT_FILTER_READER}
           return writable.write(lithText).then(function() {
             return writable.close();
           }).then(function() {
+            if (handle && handle.__lithicTauriPath__) hotReloadEmitSaved(handle, lithText);
             return Promise.all([
               addRecent(handle),
               saveSearchCache(handle.name, jsonText)
@@ -1129,6 +1132,13 @@ ${BASE_DOCUMENT_FILTER_READER}
       return true;
     };
 
+    function hotReloadEmitSaved(savedHandle, lithText) {
+      if (!savedHandle || !savedHandle.__lithicTauriPath__) return;
+      for (var hi = 0; hi < hotReloadSaveListeners.length; hi++) {
+        try { hotReloadSaveListeners[hi]({ path: savedHandle.__lithicTauriPath__, text: lithText }); } catch (e) {}
+      }
+    }
+
     root.$tw = root.$tw || {};
     // Read-only remote mounts deliberately install no saver: TiddlyWiki keeps
     // its default one and $:/state/DisableAutoSaver keeps autosave off, so the
@@ -1136,14 +1146,20 @@ ${BASE_DOCUMENT_FILTER_READER}
     if (!${readOnlyLiteral}) {
       root.$tw.customSaver = { save: save };
     }
+    root.__LITHIC_HOT_RELOAD_HOOKS__ = {
+      writable: !(${readOnlyLiteral} || ${browserOnlyLiteral} || ${htmlModeLiteral} || remote || scratchMode !== 'off' || shimToken),
+      filter: userTiddlerFilter,
+      addSaveListener: function(cb) { if (typeof cb === 'function') hotReloadSaveListeners.push(cb); }
+    };
   })();</script>`;
 
+  const hotReloadRuntime = `<script>${HOT_RELOAD_RUNTIME}</script>\n`;
   const bootScript = /<script[^>]+(?:src=["'][^"']*boot[^"']*["']|data-tiddler-title=["']\$:\/boot\/)/i;
   if (bootScript.test(html)) {
     const tag = html.match(bootScript)?.[0] ?? '';
-    return html.replace(tag, `${bootstrap}\n${tag}`);
+    return html.replace(tag, `${bootstrap}\n${hotReloadRuntime}${tag}`);
   }
-  return html.replace(/<\/head>/i, `${bootstrap}\n</head>`);
+  return html.replace(/<\/head>/i, `${bootstrap}\n${hotReloadRuntime}</head>`);
 }
 
 /**

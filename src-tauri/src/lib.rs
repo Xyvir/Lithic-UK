@@ -102,6 +102,21 @@ fn lith_modified_times(paths: Vec<String>) -> std::collections::HashMap<String, 
     stamps
 }
 
+/// A cheap change stamp for a mounted local `.lith`: modification time in
+/// nanoseconds plus byte length. Polled by the mounted document so hot reload
+/// only reads the file again when something wrote it, and works on local disks
+/// and network shares where file-change notifications are unreliable.
+#[tauri::command]
+fn lith_file_stamp(path: String) -> Option<String> {
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let modified = meta.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}:{}", since.as_nanos(), meta.len()))
+}
+
 /// A file's bytes, base64-encoded.
 ///
 /// The launcher's half of opening a PDF: this process is the only one that can name the
@@ -3664,6 +3679,7 @@ pub fn run() {
             get_cli_args,
             read_lith_path,
             lith_modified_times,
+            lith_file_stamp,
             read_file_base64,
             document_name,
             import_lith_target,
@@ -4037,6 +4053,25 @@ mod tests {
         // zero would draw 1970 in a tooltip rather than the moment the file was written.
         assert!(stamp > 1_577_836_800_000, "the file stamp is not a real moment: {stamp}");
         assert!(!stamps.contains_key(&gone), "a file that is not there draws no stamp");
+    }
+
+    /// The hot reload stamp names modification time and length, changes when either changes, and
+    /// has no answer for a path that is not there.
+    #[test]
+    fn a_hot_reload_stamp_tracks_time_and_length_and_missing_is_none() {
+        let dir = scratch("hot-reload-stamp");
+        let file = dir.join("one.lith");
+        fs::write(&file, "title: one").unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let first = lith_file_stamp(path.clone()).expect("an existing file has a stamp");
+        assert!(first.ends_with(":10"), "the stamp carries the byte length: {first}");
+
+        fs::write(&file, "title: one\n").unwrap();
+        let second = lith_file_stamp(path.clone()).expect("the file still has a stamp");
+        assert_ne!(first, second, "a write changes the stamp");
+
+        let gone = dir.join("never-there.lith").to_string_lossy().into_owned();
+        assert!(lith_file_stamp(gone).is_none(), "a missing path has no stamp");
     }
 
     /// A clean scratch directory under the system temp dir.
