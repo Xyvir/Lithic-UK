@@ -23,6 +23,12 @@ try {
 } catch (e) {
 	CompletionLib = null;
 }
+var UncPathLib = null;
+try {
+	UncPathLib = require("$:/lithic/modules/unc-path.js");
+} catch (e) {
+	UncPathLib = null;
+}
 
 var LAZY_CHUNK_SIZE = 25;
 var LAZY_ROW_HEIGHT_PX = 30;
@@ -567,7 +573,7 @@ StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 	if (placeholder) cell.className += " lithic-structure-placeholder";
 	var isExternalRelationLink = false;
 	if (!placeholder && validation.valid) {
-		if ((attr.type === "Free" || attr.type === "Mask") && text.indexOf("[[") !== -1) {
+		if (attr.type === "Free" || attr.type === "Mask") {
 			this.renderCellLinks(cell, text, rowTitle, attr.name);
 		} else if (attr.type === "Relation" && attr.targetSchema && attr.targetSchema !== this.schemaTitle) {
 			isExternalRelationLink = this.renderRelationLink(cell, rowTitle, attr, value);
@@ -624,14 +630,15 @@ StructureTableWidget.prototype.bindCellLink = function (link, rowTitle, attrName
 };
 
 StructureTableWidget.prototype.renderCellLinks = function (cell, text, rowTitle, attrName) {
-	var re = /\[\[([^\[\]\r\n]+)\]\]/g;
+	var re = /\[\[([^\[\]\r\n]+)\]\]|\[([^\[\]\r\n]+)\]\(([^()\r\n]+)\)/g;
 	var last = 0;
 	var match;
 	var found = false;
 	while ((match = re.exec(text)) !== null) {
 		found = true;
 		if (match.index > last) cell.appendChild(this.document.createTextNode(text.slice(last, match.index)));
-		this.appendCellLink(cell, match[1], rowTitle, attrName);
+		if (match[1] !== undefined) this.appendCellLink(cell, match[1], rowTitle, attrName);
+		else this.appendMarkdownCellLink(cell, match[2], match[3], rowTitle, attrName);
 		last = re.lastIndex;
 	}
 	if (!found) {
@@ -658,6 +665,78 @@ StructureTableWidget.prototype.appendCellLink = function (cell, inner, rowTitle,
 	this.bindCellLink(link, rowTitle, attrName, function () {
 		self.dispatchEvent({type: "tm-navigate", navigateTo: target});
 	});
+	cell.appendChild(link);
+};
+
+StructureTableWidget.prototype.bindExternalCellLink = function (link, rowTitle, attrName) {
+	var self = this;
+	link.addEventListener("click", function (event) {
+		event.stopPropagation();
+		if (link._lithicAllowOpen) {
+			link._lithicAllowOpen = false;
+			return;
+		}
+		event.preventDefault();
+		self.cancelPendingLinkNav();
+		if (event.detail > 1) return;
+		self._linkNavTimer = setTimeout(function () {
+			self._linkNavTimer = null;
+			link._lithicAllowOpen = true;
+			link.click();
+			link._lithicAllowOpen = false;
+		}, 250);
+	});
+	link.addEventListener("dblclick", function (event) {
+		event.preventDefault();
+		event.stopPropagation();
+		self.openCellEditor(rowTitle, attrName);
+	});
+};
+
+StructureTableWidget.prototype.appendMarkdownCellLink = function (cell, label, rawTarget, rowTitle, attrName) {
+	var target = rawTarget.trim();
+	if (target.charAt(0) === "<" && target.charAt(target.length - 1) === ">") {
+		target = target.slice(1, -1).trim();
+	} else {
+		var ws = target.search(/\s/);
+		if (ws !== -1) target = target.slice(0, ws);
+	}
+	if (!target) {
+		cell.appendChild(this.document.createTextNode("[" + label + "](" + rawTarget + ")"));
+		return;
+	}
+	var uncPath = UncPathLib ? UncPathLib.uncPathFromHref(target) : null;
+	if (uncPath) {
+		if (UncPathLib && UncPathLib.inDesktopApp()) {
+			var fileLink = this.document.createElement("a");
+			fileLink.className = "tc-tiddlylink-external _codified_ lithic-structure-file-link";
+			fileLink.setAttribute("href", uncPath);
+			fileLink.setAttribute("target", "_blank");
+			fileLink.setAttribute("rel", "noopener noreferrer");
+			fileLink.title = uncPath;
+			fileLink.textContent = label.trim() || uncPath;
+			this.bindExternalCellLink(fileLink, rowTitle, attrName);
+			cell.appendChild(fileLink);
+		} else {
+			var code = this.document.createElement("code");
+			code.className = "lithic-structure-file-link";
+			code.textContent = uncPath;
+			cell.appendChild(code);
+		}
+		return;
+	}
+	if (!/^(https?:|mailto:|tel:)/i.test(target)) {
+		cell.appendChild(this.document.createTextNode("[" + label + "](" + rawTarget + ")"));
+		return;
+	}
+	var link = this.document.createElement("a");
+	link.className = "tc-tiddlylink-external lithic-structure-external-link";
+	link.setAttribute("href", target);
+	link.setAttribute("target", "_blank");
+	link.setAttribute("rel", "noopener noreferrer");
+	link.title = target;
+	link.textContent = label.trim() || target;
+	this.bindExternalCellLink(link, rowTitle, attrName);
 	cell.appendChild(link);
 };
 
