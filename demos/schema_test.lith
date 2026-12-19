@@ -897,6 +897,30 @@ type: text/vnd.tiddlywiki
 
 <$structuretable schema="Bench Wire"/>
 ⁂⁂⁂
+title: Bench Cables
+type: text/vnd.tiddlywiki
+
+<$structuretable schema="Bench Cable"/>
+
+⁂⁂⁂
+title: Bench Devices
+type: text/vnd.tiddlywiki
+
+<$structuretable schema="Bench Device"/>
+
+⁂⁂⁂
+title: Bench Drawings
+type: text/vnd.tiddlywiki
+
+<$structuretable schema="Bench Drawing"/>
+
+⁂⁂⁂
+title: Bench Panels
+type: text/vnd.tiddlywiki
+
+<$structuretable schema="Bench Panel"/>
+
+⁂⁂⁂
 Cable: CAB-12
 Color: Blue
 Drawing: DRA-02
