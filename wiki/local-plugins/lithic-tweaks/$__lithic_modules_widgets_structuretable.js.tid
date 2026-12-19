@@ -24,6 +24,9 @@ try {
 	CompletionLib = null;
 }
 
+var LAZY_CHUNK_SIZE = 25;
+var LAZY_ROW_HEIGHT_PX = 30;
+
 var StructureTableWidget = function (parseTreeNode, options) {
 	this.initialise(parseTreeNode, options);
 };
@@ -224,6 +227,8 @@ StructureTableWidget.prototype.destroy = function (options) {
 	this.removeRowDblClickListener();
 	this.clearRelationHighlights();
 	this._rowNodes = null;
+	this._tbody = null;
+	this._chunkPlaceholders = null;
 	Widget.prototype.destroy.call(this, options);
 };
 
@@ -253,7 +258,8 @@ StructureTableWidget.prototype.execute = function () {
 
 	this.schemaInfo = schemaLib.resolveSchema(this.wiki, this.schemaRef);
 	this.schemaTitle = this.schemaInfo.title;
-	this.rows = this.schemaInfo.schema ? schemaLib.getRowsForTable(this.wiki, this.schemaInfo.title, this.tableTitle) : [];
+	this.index = schemaLib.createRowIndex(this.wiki);
+	this.rows = this.schemaInfo.schema ? this.index.getRowsForTable(this.schemaInfo.title, this.tableTitle) : [];
 	var targetSchemaTitles = [];
 	var watchedRowTitles = [];
 	if (this.schemaInfo.schema && this.schemaInfo.title) {
@@ -270,7 +276,7 @@ StructureTableWidget.prototype.execute = function () {
 		var watchedSchemas = [this.schemaInfo.title].concat(targetSchemaTitles);
 		var seenRows = Object.create(null);
 		for (var ws = 0; ws < watchedSchemas.length; ws++) {
-			var watched = schemaLib.getRowsForSchema(this.wiki, watchedSchemas[ws]);
+			var watched = this.index.getRowsForSchema(watchedSchemas[ws]);
 			for (var wr = 0; wr < watched.length; wr++) {
 				if (seenRows[watched[wr]]) continue;
 				seenRows[watched[wr]] = true;
@@ -354,10 +360,28 @@ StructureTableWidget.prototype.buildTable = function () {
 	table.appendChild(thead);
 
 	var tbody = this.document.createElement("tbody");
-	for (var r = 0; r < this.rows.length; r++) {
-		var rowNode = this.buildRow(this.rows[r]);
-		this._rowNodes[this.rows[r]] = rowNode;
-		tbody.appendChild(rowNode);
+	this._tbody = tbody;
+	this._chunkPlaceholders = {};
+	this._lazyBaseTitle = "$:/state/lithic/structuretable/" + encodeURIComponent(this.tableTitle || "") + "/";
+	this._lazyRowHeightMeasured = false;
+	var colSpan = schema.attributes.length + 1;
+	var editingChunk = -1;
+	if (this.editing && this.editing.rowTitle) {
+		var editingIndex = this.rows.indexOf(this.editing.rowTitle);
+		if (editingIndex >= 0) editingChunk = Math.floor(editingIndex / LAZY_CHUNK_SIZE);
+	}
+	for (var chunkStart = 0; chunkStart < this.rows.length; chunkStart += LAZY_CHUNK_SIZE) {
+		var chunkIndex = chunkStart / LAZY_CHUNK_SIZE;
+		var chunkEnd = Math.min(chunkStart + LAZY_CHUNK_SIZE, this.rows.length);
+		if (chunkIndex === editingChunk || this.isLazyChunkActive(chunkIndex)) {
+			for (var r = chunkStart; r < chunkEnd; r++) {
+				var rowNode = this.buildRow(this.rows[r]);
+				this._rowNodes[this.rows[r]] = rowNode;
+				tbody.appendChild(rowNode);
+			}
+		} else {
+			tbody.appendChild(this.buildLazyPlaceholder(chunkIndex, chunkEnd - chunkStart, colSpan));
+		}
 	}
 
 	var addRow = this.document.createElement("tr");
@@ -378,6 +402,69 @@ StructureTableWidget.prototype.buildTable = function () {
 	table.appendChild(tbody);
 
 	return table;
+};
+
+StructureTableWidget.prototype.getLazyStateTitle = function (chunkIndex) {
+	return (this._lazyBaseTitle || "") + chunkIndex;
+};
+
+StructureTableWidget.prototype.isLazyChunkActive = function (chunkIndex) {
+	var state = this.wiki.getTiddlerText(this.getLazyStateTitle(chunkIndex), "");
+	return state === "1" || state === "2";
+};
+
+StructureTableWidget.prototype.buildLazyPlaceholder = function (chunkIndex, rowCount, colSpan) {
+	var tr = this.document.createElement("tr");
+	tr.className = "lithic-structure-lazy-row";
+	var td = this.document.createElement("td");
+	td.className = "lithic-structure-lazy-cell tc-dynaview-track-tiddler-when-visible";
+	td.colSpan = colSpan;
+	td.style.height = (rowCount * (this._lazyRowHeight || LAZY_ROW_HEIGHT_PX)) + "px";
+	td.setAttribute("data-dynaview-track-tiddler", this.getLazyStateTitle(chunkIndex));
+	tr.appendChild(td);
+	this._chunkPlaceholders[chunkIndex] = tr;
+	return tr;
+};
+
+StructureTableWidget.prototype.updateLazyPlaceholderHeights = function () {
+	if (!this._chunkPlaceholders) return;
+	var height = this._lazyRowHeight || LAZY_ROW_HEIGHT_PX;
+	for (var chunkIndex in this._chunkPlaceholders) {
+		if (!Object.prototype.hasOwnProperty.call(this._chunkPlaceholders, chunkIndex)) continue;
+		var placeholder = this._chunkPlaceholders[chunkIndex];
+		var td = placeholder && placeholder.firstChild;
+		if (!td) continue;
+		var start = parseInt(chunkIndex, 10) * LAZY_CHUNK_SIZE;
+		var rowCount = Math.min(LAZY_CHUNK_SIZE, this.rows.length - start);
+		if (rowCount > 0) td.style.height = (rowCount * height) + "px";
+	}
+};
+
+StructureTableWidget.prototype.fillLazyChunk = function (chunkIndex) {
+	if (!this._tbody || !this._chunkPlaceholders) return;
+	var placeholder = this._chunkPlaceholders[chunkIndex];
+	if (!placeholder) return;
+	delete this._chunkPlaceholders[chunkIndex];
+	var start = chunkIndex * LAZY_CHUNK_SIZE;
+	var end = Math.min(start + LAZY_CHUNK_SIZE, this.rows.length);
+	var fragment = this.document.createDocumentFragment();
+	var firstRow = null;
+	for (var r = start; r < end; r++) {
+		var rowNode = this.buildRow(this.rows[r]);
+		this._rowNodes[this.rows[r]] = rowNode;
+		if (!firstRow) firstRow = rowNode;
+		fragment.appendChild(rowNode);
+	}
+	this._tbody.insertBefore(fragment, placeholder);
+	this._tbody.removeChild(placeholder);
+	if (firstRow && !this._lazyRowHeightMeasured) {
+		var measured = firstRow.offsetHeight;
+		if (measured > 0) {
+			this._lazyRowHeight = measured;
+			this._lazyRowHeightMeasured = true;
+			this.updateLazyPlaceholderHeights();
+		}
+	}
 };
 
 StructureTableWidget.prototype.buildRow = function (rowTitle) {
@@ -412,8 +499,7 @@ StructureTableWidget.prototype.buildRow = function (rowTitle) {
 StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 	var row = this.wiki.getTiddler(rowTitle);
 	var value = row && typeof row.fields[attr.name] === "string" ? row.fields[attr.name] : "";
-	var validation = schemaLib.validateValue(attr, value, {
-		wiki: this.wiki,
+	var validation = this.index.validateValue(attr, value, {
 		schema: this.schemaInfo && this.schemaInfo.schema,
 		schemaTitle: this.schemaTitle,
 		rowTitle: rowTitle
@@ -455,7 +541,7 @@ StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 	});
 	if (attr.type === "Relation" && validation.valid) {
 		cell.addEventListener("mouseenter", function () {
-			var matches = schemaLib.getRelationMatches(self.wiki, self.schemaInfo.schema, self.schemaTitle, attr, value, rowTitle);
+			var matches = self.index.getRelationMatches(self.schemaInfo.schema, self.schemaTitle, attr, value, rowTitle);
 			self.highlightRelationRows(matches);
 		});
 		cell.addEventListener("mouseleave", function () {
@@ -821,7 +907,7 @@ StructureTableWidget.prototype.buildRelationTargetPicker = function (td, index, 
 StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, value) {
 	var self = this;
 	if (attr.type === "Relation") {
-		var relationValues = schemaLib.getRelationValues(this.wiki, this.schemaInfo && this.schemaInfo.schema, this.schemaTitle, attr, rowTitle);
+		var relationValues = this.index.getRelationValues(this.schemaInfo && this.schemaInfo.schema, this.schemaTitle, attr, rowTitle);
 		var relationPicker = this.buildSearchablePicker({
 			options: relationValues,
 			value: value,
@@ -1653,6 +1739,16 @@ StructureTableWidget.prototype.refresh = function (changedTiddlers) {
 				this.refreshSelf();
 				return true;
 			}
+		}
+	}
+	var lazyBase = this._lazyBaseTitle;
+	if (lazyBase) {
+		for (var lazyTitle in changedTiddlers) {
+			if (!Object.prototype.hasOwnProperty.call(changedTiddlers, lazyTitle)) continue;
+			if (lazyTitle.indexOf(lazyBase) !== 0) continue;
+			var lazyChunk = parseInt(lazyTitle.slice(lazyBase.length), 10);
+			if (isNaN(lazyChunk)) continue;
+			if (this.isLazyChunkActive(lazyChunk)) this.fillLazyChunk(lazyChunk);
 		}
 	}
 	return false;

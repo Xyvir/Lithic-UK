@@ -818,6 +818,196 @@ function renameRelationTargetMasks(wiki, targetSchemaTitle, oldName, newName, ex
 	return changed;
 }
 
+/*
+ * RowIndex - an in-memory snapshot of the row tiddlers for one render.
+ * Wiki tiddlers stay the source of truth: the index is rebuilt from them on
+ * every render and is never written back. It scans the store once instead of
+ * once per cell, caches parsed schemas, and keeps a value -> rows map for each
+ * Relation target so a Relation lookup is a map read rather than a row scan.
+ */
+function RowIndex(wiki) {
+	this.wiki = wiki;
+	this._entries = null;
+	this._entriesBySchema = Object.create(null);
+	this._titlesBySchema = Object.create(null);
+	this._schemas = Object.create(null);
+	this._resolved = Object.create(null);
+	this._matchMaps = Object.create(null);
+}
+
+RowIndex.prototype._ensureRows = function () {
+	if (this._entries) return;
+	var titles = this.wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]");
+	var entries = [];
+	var bySchema = Object.create(null);
+	for (var i = 0; i < titles.length; i++) {
+		var tiddler = this.wiki.getTiddler(titles[i]);
+		if (!tiddler) continue;
+		var schemaTitle = tiddler.fields["structure-schema"];
+		if (typeof schemaTitle !== "string" || !schemaTitle) continue;
+		var entry = {title: titles[i], fields: tiddler.fields};
+		entries.push(entry);
+		if (!bySchema[schemaTitle]) bySchema[schemaTitle] = [];
+		bySchema[schemaTitle].push(entry);
+	}
+	this._entries = entries;
+	this._entriesBySchema = bySchema;
+};
+
+RowIndex.prototype.getRowsForSchema = function (schemaTitle) {
+	this._ensureRows();
+	if (Object.prototype.hasOwnProperty.call(this._titlesBySchema, schemaTitle)) {
+		return this._titlesBySchema[schemaTitle].slice();
+	}
+	var entries = this._entriesBySchema[schemaTitle] || [];
+	var titles = [];
+	for (var i = 0; i < entries.length; i++) titles.push(entries[i].title);
+	this._titlesBySchema[schemaTitle] = titles;
+	return titles.slice();
+};
+
+RowIndex.prototype.getRowsForTable = function (schemaTitle, tableTitle) {
+	this._ensureRows();
+	var entries = this._entriesBySchema[schemaTitle] || [];
+	var titles = [];
+	for (var i = 0; i < entries.length; i++) {
+		if (rowBelongsToTable({fields: entries[i].fields}, tableTitle)) titles.push(entries[i].title);
+	}
+	return titles;
+};
+
+RowIndex.prototype.getSchema = function (title) {
+	if (!title) return null;
+	if (Object.prototype.hasOwnProperty.call(this._schemas, title)) return this._schemas[title];
+	this._schemas[title] = loadSchema(this.wiki, title);
+	return this._schemas[title];
+};
+
+RowIndex.prototype.resolveTarget = function (schema, schemaTitle, attr) {
+	if (!attr || attr.type !== "Relation") {
+		return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Not a Relation attribute"};
+	}
+	var ref = relationTargetSchema(attr);
+	var name = relationTargetName(attr);
+	var key = (schemaTitle || "") + "\u0000" + ref + "\u0000" + name + "\u0000" + (attr.name || "");
+	if (Object.prototype.hasOwnProperty.call(this._resolved, key)) return this._resolved[key];
+	var result = null;
+	var targetSchema = schema;
+	var targetSchemaTitle = schemaTitle || null;
+	if (ref && (!schemaTitle || ref !== schemaTitle)) {
+		if (!this.wiki.getTiddler(ref)) {
+			result = {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Target schema was not found"};
+		} else {
+			targetSchema = this.getSchema(ref);
+			if (!targetSchema) {
+				result = {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Target schema is not valid JSON"};
+			} else {
+				targetSchemaTitle = ref;
+			}
+		}
+	}
+	if (!result) {
+		var schemaDescription = targetSchema && targetSchema.description ? targetSchema.description : (targetSchemaTitle || "");
+		if (!targetSchema || !targetSchema.attributes) {
+			result = {schema: null, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "Schema is unavailable"};
+		} else if (!name) {
+			result = {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "No target attribute"};
+		} else {
+			var target = findAttributeByName(targetSchema, name);
+			if (!target) {
+				var notFound = "Target attribute \"" + name + "\" was not found";
+				if (ref && schemaDescription) notFound += " in schema \"" + schemaDescription + "\"";
+				result = {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: notFound};
+			} else if (target.type === "Relation") {
+				var relError = (!ref && target.name === attr.name) ? "Cannot target itself" : "Target attribute \"" + name + "\" is a Relation";
+				result = {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: relError};
+			} else {
+				result = {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: target, error: null};
+			}
+		}
+	}
+	this._resolved[key] = result;
+	return result;
+};
+
+RowIndex.prototype._matchMap = function (resolved) {
+	this._ensureRows();
+	var key = resolved.schemaTitle + "\u0000" + resolved.attribute.name;
+	if (Object.prototype.hasOwnProperty.call(this._matchMaps, key)) return this._matchMaps[key];
+	var map = new Map();
+	var entries = this._entriesBySchema[resolved.schemaTitle] || [];
+	var name = resolved.attribute.name;
+	for (var i = 0; i < entries.length; i++) {
+		var value = entries[i].fields[name];
+		if (typeof value !== "string" || !hasVisibleChar(value)) continue;
+		var list = map.get(value);
+		if (!list) {
+			list = [];
+			map.set(value, list);
+		}
+		list.push(entries[i].title);
+	}
+	this._matchMaps[key] = map;
+	return map;
+};
+
+RowIndex.prototype.getRelationMatches = function (schema, schemaTitle, attr, value, excludeRowTitle) {
+	if (!hasVisibleChar(value)) return [];
+	var resolved = this.resolveTarget(schema, schemaTitle, attr);
+	if (resolved.error || !resolved.schemaTitle || !resolved.attribute) return [];
+	var list = this._matchMap(resolved).get(value) || [];
+	if (excludeRowTitle === undefined || excludeRowTitle === null) return list.slice();
+	var out = [];
+	for (var i = 0; i < list.length; i++) {
+		if (list[i] !== excludeRowTitle) out.push(list[i]);
+	}
+	return out;
+};
+
+RowIndex.prototype.getRelationValues = function (schema, schemaTitle, attr, excludeRowTitle) {
+	var resolved = this.resolveTarget(schema, schemaTitle, attr);
+	if (resolved.error || !resolved.schemaTitle || !resolved.attribute) return [];
+	var map = this._matchMap(resolved);
+	var hasExclude = excludeRowTitle !== undefined && excludeRowTitle !== null;
+	var values = [];
+	map.forEach(function (list, value) {
+		if (hasExclude) {
+			var hasOther = false;
+			for (var i = 0; i < list.length; i++) {
+				if (list[i] !== excludeRowTitle) {
+					hasOther = true;
+					break;
+				}
+			}
+			if (!hasOther) return;
+		}
+		values.push(value);
+	});
+	values.sort(function (a, b) {
+		var al = a.toLowerCase();
+		var bl = b.toLowerCase();
+		if (al < bl) return -1;
+		if (al > bl) return 1;
+		return 0;
+	});
+	return values;
+};
+
+RowIndex.prototype.validateValue = function (attr, value, context) {
+	if (!attr || attr.type !== "Relation") return validateValue(attr, value, context);
+	if (!hasVisibleChar(value)) return {valid: false, reason: "Blank value"};
+	if (!context || !context.schemaTitle) return {valid: false, reason: "Schema is unavailable"};
+	var resolved = this.resolveTarget(context.schema, context.schemaTitle, attr);
+	if (resolved.error) return {valid: false, reason: resolved.error};
+	var matches = this.getRelationMatches(context.schema, context.schemaTitle, attr, value, context.rowTitle);
+	if (matches.length === 0) return {valid: false, reason: "No matching row"};
+	return {valid: true};
+};
+
+function createRowIndex(wiki) {
+	return new RowIndex(wiki);
+}
+
 function rowIsInvalid(wiki, rowTiddler) {
 	if (!rowTiddler) return true;
 	var schemaTitle = rowTiddler.fields["structure-schema"];
@@ -863,6 +1053,8 @@ exports.getRowsForTable = getRowsForTable;
 exports.getSuggestions = getSuggestions;
 exports.renameFieldOnRows = renameFieldOnRows;
 exports.renameRelationTargetMasks = renameRelationTargetMasks;
+exports.RowIndex = RowIndex;
+exports.createRowIndex = createRowIndex;
 exports.rowIsInvalid = rowIsInvalid;
 
 })();
