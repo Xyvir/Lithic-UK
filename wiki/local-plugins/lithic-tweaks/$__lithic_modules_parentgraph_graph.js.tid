@@ -1,0 +1,289 @@
+title: $:/lithic/modules/parentgraph/graph.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/lithic/modules/parentgraph/graph.js
+type: application/javascript
+module-type: library
+
+Builds a Mermaid flowchart from StructureTable Parent (stored type "Relation")
+links. Rows come from the wiki; a Parent column's target schema and target
+attribute are read from the schema, so no row list needs to be supplied.
+\*/
+(function () {
+"use strict";
+
+var schemaLib = require("$:/lithic/modules/structuretable/schema.js");
+
+function splitList(value) {
+	if (typeof value !== "string") return [];
+	var parts = value.split(",");
+	var out = [];
+	for (var i = 0; i < parts.length; i++) {
+		var part = parts[i].trim();
+		if (part) out.push(part);
+	}
+	return out;
+}
+
+function hasText(value) {
+	return typeof value === "string" && /\S/.test(value);
+}
+
+function escapeNodeLabel(text) {
+	return String(text).replace(/\r?\n/g, " ").replace(/"/g, "#quot;").trim();
+}
+
+function escapeEdgeLabel(text) {
+	return String(text).replace(/\r?\n/g, " ").replace(/\|/g, "").trim();
+}
+
+function rowBelongsToTable(fields, tableTitle) {
+	if (!fields || !tableTitle) return false;
+	var table = fields["structure-table"];
+	if (table) return table === tableTitle;
+	var tags = fields.tags;
+	return Array.isArray(tags) && tags.indexOf(tableTitle) !== -1;
+}
+
+function buildGraph(wiki, options) {
+	options = options || {};
+	if (!wiki) return {error: "No wiki is available."};
+	var parentNames = splitList(options.parents);
+	var parentFilter = Object.create(null);
+	for (var pn = 0; pn < parentNames.length; pn++) parentFilter[parentNames[pn]] = true;
+	var labelFields = splitList(options.label);
+	var walk = options.walk || "both";
+	if (walk !== "up" && walk !== "down" && walk !== "both") walk = "both";
+	var depth = parseInt(options.depth, 10);
+	if (isNaN(depth) || depth < 0) depth = 0;
+	var edgeLabelMode = options.edgeLabels || "auto";
+	if (edgeLabelMode !== "always" && edgeLabelMode !== "never" && edgeLabelMode !== "auto") edgeLabelMode = "auto";
+	var direction = String(options.direction || "TD").toUpperCase();
+	if (!/^(TD|TB|BT|LR|RL)$/.test(direction)) direction = "TD";
+
+	var watched = Object.create(null);
+	var rows = Object.create(null);
+	var order = [];
+	var rowsBySchema = Object.create(null);
+	var rowTitles = wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]");
+	for (var r = 0; r < rowTitles.length; r++) {
+		var rowTiddler = wiki.getTiddler(rowTitles[r]);
+		if (!rowTiddler || !rowTiddler.fields) continue;
+		var schemaTitle = rowTiddler.fields["structure-schema"];
+		if (typeof schemaTitle !== "string" || !schemaTitle) continue;
+		var title = rowTiddler.fields.title || rowTitles[r];
+		rows[title] = rowTiddler.fields;
+		order.push(title);
+		if (!rowsBySchema[schemaTitle]) rowsBySchema[schemaTitle] = [];
+		rowsBySchema[schemaTitle].push(title);
+		watched[title] = true;
+	}
+
+	var schemaCache = Object.create(null);
+	function schemaFor(schemaTitle) {
+		if (!schemaTitle) return null;
+		if (Object.prototype.hasOwnProperty.call(schemaCache, schemaTitle)) return schemaCache[schemaTitle];
+		var schema = null;
+		try {
+			schema = schemaLib.loadSchema(wiki, schemaTitle);
+		} catch (e) {
+			schema = null;
+		}
+		schemaCache[schemaTitle] = schema;
+		if (wiki.getTiddler(schemaTitle)) watched[schemaTitle] = true;
+		return schema;
+	}
+
+	var seeds = [];
+	if (options.rootTitle) {
+		if (!rows[options.rootTitle]) {
+			if (wiki.getTiddler(options.rootTitle)) {
+				return {error: "Tiddler \"" + options.rootTitle + "\" is not a StructureTable row."};
+			}
+			return {error: "Row \"" + options.rootTitle + "\" was not found."};
+		}
+		seeds = [options.rootTitle];
+	} else if (options.schemaRef || options.tableTitle) {
+		if (options.schemaRef) {
+			var resolved = schemaLib.resolveSchema(wiki, options.schemaRef);
+			if (resolved.error || !resolved.title) {
+				return {error: resolved.error || ("Schema \"" + options.schemaRef + "\" was not found.")};
+			}
+			var seedSchema = resolved.title;
+			if (wiki.getTiddler(seedSchema)) watched[seedSchema] = true;
+			seeds = (rowsBySchema[seedSchema] || []).slice();
+		} else {
+			seeds = order.slice();
+		}
+		if (options.tableTitle) {
+			var tableSeeds = [];
+			for (var st = 0; st < seeds.length; st++) {
+				if (rowBelongsToTable(rows[seeds[st]], options.tableTitle)) tableSeeds.push(seeds[st]);
+			}
+			seeds = tableSeeds;
+		}
+	} else {
+		return {error: "Choose a root row, schema, or table."};
+	}
+	if (seeds.length === 0) {
+		return {error: "No rows found" + (options.tableTitle ? " for table \"" + options.tableTitle + "\"." : ".")};
+	}
+
+	function parentAttrsForSchema(schemaTitle) {
+		var schema = schemaFor(schemaTitle);
+		if (!schema || !schema.attributes) return [];
+		var attrs = [];
+		for (var i = 0; i < schema.attributes.length; i++) {
+			var attr = schema.attributes[i];
+			if (!attr || attr.type !== "Relation") continue;
+			if (parentNames.length && !parentFilter[attr.name]) continue;
+			attrs.push(attr);
+		}
+		return attrs;
+	}
+
+	var lookupCache = Object.create(null);
+	function lookupRows(targetSchemaTitle, targetAttrName) {
+		var key = targetSchemaTitle + "\u0000" + targetAttrName;
+		if (lookupCache[key]) return lookupCache[key];
+		var map = Object.create(null);
+		var titles = rowsBySchema[targetSchemaTitle] || [];
+		for (var i = 0; i < titles.length; i++) {
+			var fields = rows[titles[i]];
+			var value = fields[targetAttrName];
+			if (!hasText(value)) continue;
+			if (!map[value]) map[value] = [];
+			map[value].push(titles[i]);
+		}
+		lookupCache[key] = map;
+		return map;
+	}
+
+	var edges = [];
+	var edgesByChild = Object.create(null);
+	var childrenByParent = Object.create(null);
+	var followedParentCount = Object.create(null);
+	var targetLabelValue = Object.create(null);
+	for (var oi = 0; oi < order.length; oi++) {
+		var childTitle = order[oi];
+		var childSchemaTitle = rows[childTitle]["structure-schema"];
+		var attrs = parentAttrsForSchema(childSchemaTitle);
+		followedParentCount[childSchemaTitle] = attrs.length;
+		for (var ai = 0; ai < attrs.length; ai++) {
+			var attr = attrs[ai];
+			var cellValue = rows[childTitle][attr.name];
+			if (!hasText(cellValue)) continue;
+			var targetAttrName = schemaLib.relationTargetName(attr);
+			if (!targetAttrName) continue;
+			var targetRef = schemaLib.relationTargetSchema(attr);
+			var targetSchemaTitle = targetRef || childSchemaTitle;
+			if (targetRef) schemaFor(targetRef);
+			var matches = lookupRows(targetSchemaTitle, targetAttrName)[cellValue] || [];
+			for (var m = 0; m < matches.length; m++) {
+				var parentTitle = matches[m];
+				var edge = {parent: parentTitle, child: childTitle, column: attr.name, childSchema: childSchemaTitle};
+				edges.push(edge);
+				if (!edgesByChild[childTitle]) edgesByChild[childTitle] = [];
+				edgesByChild[childTitle].push(edge);
+				if (!childrenByParent[parentTitle]) childrenByParent[parentTitle] = [];
+				childrenByParent[parentTitle].push(edge);
+				if (!targetLabelValue[parentTitle]) targetLabelValue[parentTitle] = cellValue;
+			}
+		}
+	}
+
+	var included = Object.create(null);
+	var queue = [];
+	for (var s = 0; s < seeds.length; s++) {
+		if (included[seeds[s]]) continue;
+		included[seeds[s]] = true;
+		queue.push({title: seeds[s], depth: 0});
+	}
+	var maxDepth = depth > 0 ? depth : Infinity;
+	while (queue.length > 0) {
+		var item = queue.shift();
+		if (item.depth >= maxDepth) continue;
+		var nextTitles = [];
+		var e;
+		if (walk === "up" || walk === "both") {
+			var upEdges = edgesByChild[item.title] || [];
+			for (e = 0; e < upEdges.length; e++) nextTitles.push(upEdges[e].parent);
+		}
+		if (walk === "down" || walk === "both") {
+			var downEdges = childrenByParent[item.title] || [];
+			for (e = 0; e < downEdges.length; e++) nextTitles.push(downEdges[e].child);
+		}
+		for (var n = 0; n < nextTitles.length; n++) {
+			var nextTitle = nextTitles[n];
+			if (included[nextTitle] || !rows[nextTitle]) continue;
+			included[nextTitle] = true;
+			queue.push({title: nextTitle, depth: item.depth + 1});
+		}
+	}
+
+	var includedTitles = [];
+	for (var it = 0; it < order.length; it++) {
+		if (included[order[it]]) includedTitles.push(order[it]);
+	}
+
+	function labelForRow(title) {
+		var fields = rows[title];
+		var i;
+		for (i = 0; i < labelFields.length; i++) {
+			var chosen = fields[labelFields[i]];
+			if (hasText(chosen)) return chosen.trim();
+		}
+		var rowSchema = schemaFor(fields["structure-schema"]);
+		if (rowSchema && rowSchema.attributes) {
+			for (i = 0; i < rowSchema.attributes.length; i++) {
+				var attr = rowSchema.attributes[i];
+				if (!attr || attr.type === "Relation") continue;
+				var value = fields[attr.name];
+				if (hasText(value)) return value.trim();
+			}
+		}
+		if (hasText(targetLabelValue[title])) return targetLabelValue[title].trim();
+		return title;
+	}
+
+	var lines = ["flowchart " + direction];
+	var nodeIds = Object.create(null);
+	for (var nt = 0; nt < includedTitles.length; nt++) {
+		var nodeTitle = includedTitles[nt];
+		var nodeId = "n" + nt;
+		nodeIds[nodeTitle] = nodeId;
+		lines.push("  " + nodeId + "[\"" + escapeNodeLabel(labelForRow(nodeTitle)) + "\"]");
+	}
+	var edgeSeen = Object.create(null);
+	var edgeCount = 0;
+	for (var ei = 0; ei < edges.length; ei++) {
+		var edgeItem = edges[ei];
+		if (!included[edgeItem.parent] || !included[edgeItem.child]) continue;
+		var edgeKey = edgeItem.parent + "\u0000" + edgeItem.child + "\u0000" + edgeItem.column;
+		if (edgeSeen[edgeKey]) continue;
+		edgeSeen[edgeKey] = true;
+		var edgeLabel = "";
+		if (edgeLabelMode === "always" || (edgeLabelMode === "auto" && (followedParentCount[edgeItem.childSchema] || 0) > 1)) {
+			edgeLabel = escapeEdgeLabel(edgeItem.column);
+		}
+		if (edgeLabel) {
+			lines.push("  " + nodeIds[edgeItem.parent] + " -->|" + edgeLabel + "| " + nodeIds[edgeItem.child]);
+		} else {
+			lines.push("  " + nodeIds[edgeItem.parent] + " --> " + nodeIds[edgeItem.child]);
+		}
+		edgeCount++;
+	}
+
+	return {
+		error: null,
+		source: lines.join("\n"),
+		nodeCount: includedTitles.length,
+		edgeCount: edgeCount,
+		watchedTitles: watched
+	};
+}
+
+exports.buildGraph = buildGraph;
+})();

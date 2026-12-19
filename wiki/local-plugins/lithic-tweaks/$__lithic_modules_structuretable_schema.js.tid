@@ -461,7 +461,7 @@ function relationTargetSchema(attr) {
 
 function resolveRelationTarget(wiki, schema, schemaTitle, attr) {
 	if (!attr || attr.type !== "Relation") {
-		return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Not a Relation attribute"};
+		return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Not a Parent attribute"};
 	}
 	var targetSchemaRef = relationTargetSchema(attr);
 	var targetSchema = schema;
@@ -497,7 +497,7 @@ function resolveRelationTarget(wiki, schema, schemaTitle, attr) {
 		if (!targetSchemaRef && target.name === attr.name) {
 			return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "Cannot target itself"};
 		}
-		return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "Target attribute \"" + targetName + "\" is a Relation"};
+		return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: "Target attribute \"" + targetName + "\" is a Parent"};
 	}
 	return {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: target, error: null};
 }
@@ -885,7 +885,7 @@ RowIndex.prototype.getSchema = function (title) {
 
 RowIndex.prototype.resolveTarget = function (schema, schemaTitle, attr) {
 	if (!attr || attr.type !== "Relation") {
-		return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Not a Relation attribute"};
+		return {schema: null, schemaTitle: null, schemaDescription: "", attribute: null, error: "Not a Parent attribute"};
 	}
 	var ref = relationTargetSchema(attr);
 	var name = relationTargetName(attr);
@@ -919,7 +919,7 @@ RowIndex.prototype.resolveTarget = function (schema, schemaTitle, attr) {
 				if (ref && schemaDescription) notFound += " in schema \"" + schemaDescription + "\"";
 				result = {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: notFound};
 			} else if (target.type === "Relation") {
-				var relError = (!ref && target.name === attr.name) ? "Cannot target itself" : "Target attribute \"" + name + "\" is a Relation";
+				var relError = (!ref && target.name === attr.name) ? "Cannot target itself" : "Target attribute \"" + name + "\" is a Parent";
 				result = {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: null, error: relError};
 			} else {
 				result = {schema: targetSchema, schemaTitle: targetSchemaTitle, schemaDescription: schemaDescription, attribute: target, error: null};

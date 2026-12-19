@@ -30523,3 +30523,48 @@ structure-table: Bench Wire Table
 tags: [[Bench Wire Table]]
 title: Wire 0800
 
+⁂⁂⁂
+tags: Demo
+title: Parent Graph Examples
+type: text/vnd.tiddlywiki
+
+These diagrams are drawn from the live StructureTable rows. Parent columns are the columns whose stored type is "Relation" (shown as "Parent" in the schema editor).
+
+!!! 1. Walk up a schema (Panels to Drawings)
+All Bench Panel rows, plus the Bench Drawing rows they point to. The Panel schema has one Parent column, so edges are unlabeled.
+<$parentgraph schema="Bench Panel" walk="up" depth="1" label="Label" />
+
+!!! 2. Walk down from a schema (Drawings to Panels to Devices)
+All Bench Drawing rows and their descendants two hops down.
+<$parentgraph schema="Bench Drawing" walk="down" depth="2" label="Label" />
+
+!!! 3. Start from one row (Device to its ancestors)
+The default walk is both, and depth 0 means no limit. Here one Device walks up to its Panel and Drawing.
+<$parentgraph root="Bench Device 01" walk="up" label="Label" />
+
+!!! 4. Walk down from one row (Panel to child Devices)
+<$parentgraph root="Bench Panel 01" walk="down" depth="1" label="Label" />
+
+!!! 5. Multiple Parent columns on one schema (Cable)
+Bench Cable has two Parent columns, FromDevice and ToDevice, both targeting Bench Device. Edges are labeled with the column names.
+<$parentgraph root="Bench Cable 01" walk="up" depth="1" label="Label" />
+
+!!! 6. Mixed target schemas and label fallback (Termination)
+Termination points to Device and Wire. The label list uses Label when present and falls back to WireNo for Wire rows.
+<$parentgraph root="Termination 0001A" walk="up" depth="1" label="Label,WireNo" />
+
+!!! 7. Follow only one Parent column
+The same Cable row, limited to its FromDevice Parent column.
+<$parentgraph root="Bench Cable 01" walk="up" depth="1" label="Label" parents="FromDevice" />
+
+!!! Options
+''root'' or ''row'': a row tiddler title to start from.
+''schema'': schema description or title to start from all its rows.
+''table'': table title to limit the starting rows.
+''parents'': comma-separated Parent column names to follow. Default is all Parent columns.
+''label'': comma-separated row fields for block text. Default is the first non-Parent field, then the value pointing to the row.
+''walk'': up, down, or both (default both).
+''depth'': maximum hops from the starting rows. Default 0 means no limit.
+''direction'': Mermaid layout TD, BT, LR, or RL (default TD).
+''edgelabels'': auto (labels edges when a schema has more than one followed Parent column), always, or never.
+''width'': Mermaid width (default 100%).

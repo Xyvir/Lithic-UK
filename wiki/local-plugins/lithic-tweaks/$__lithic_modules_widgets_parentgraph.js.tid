@@ -1,0 +1,147 @@
+title: $:/lithic/modules/widgets/parentgraph.js
+type: application/javascript
+module-type: widget
+
+/*\
+title: $:/lithic/modules/widgets/parentgraph.js
+type: application/javascript
+module-type: widget
+
+Parent graph widget. Draws StructureTable rows connected by their Parent
+columns as a Mermaid flowchart. Attributes:
+  root       row tiddler title to start from
+  schema     schema description or title to start from all its rows
+  table      table title to limit the starting rows
+  parents    comma-separated Parent column names to follow (default: all)
+  label      comma-separated row fields to use as block text
+  walk       up, down, or both (default: both)
+  depth      maximum hops from the starting rows (default: 0 = no limit)
+  direction  Mermaid layout TD, BT, LR, or RL (default: TD)
+  edgelabels auto, always, or never (default: auto)
+  width      Mermaid width (default: 100%)
+\*/
+(function () {
+"use strict";
+
+var Widget = require("$:/core/modules/widgets/widget.js").widget;
+var graphLib = require("$:/lithic/modules/parentgraph/graph.js");
+var MermaidWidget = null;
+try {
+	MermaidWidget = require("$:/plugins/orange/mermaid-tw5/wrapper.js").mermaid;
+} catch (e) {
+	MermaidWidget = null;
+}
+
+var ParentGraphWidget = function (parseTreeNode, options) {
+	this.initialise(parseTreeNode, options);
+};
+
+ParentGraphWidget.prototype = new Widget();
+
+ParentGraphWidget.prototype.render = function (parent, nextSibling) {
+	this.parentDomNode = parent;
+	this.computeAttributes();
+	this.execute();
+
+	var container = this.document.createElement("div");
+	container.className = "lithic-parentgraph";
+	this.domNodes.push(container);
+	parent.insertBefore(container, nextSibling);
+
+	if (this._graphError) {
+		container.className += " lithic-parentgraph-message";
+		container.textContent = this._graphError;
+		return;
+	}
+	if (!MermaidWidget) {
+		container.className += " lithic-parentgraph-message";
+		container.textContent = "The Mermaid widget is not available.";
+		return;
+	}
+	var mermaidNode = {
+		type: "widget",
+		tag: "$mermaid",
+		attributes: {
+			text: {name: "text", type: "string", value: this._graphSource},
+			width: {name: "width", type: "string", value: this._graphWidth}
+		},
+		children: []
+	};
+	try {
+		this._mermaidWidget = new MermaidWidget(mermaidNode, {
+			wiki: this.wiki,
+			parentWidget: this,
+			document: this.document
+		});
+		this._mermaidWidget.render(container, null);
+	} catch (e) {
+		container.className += " lithic-parentgraph-message";
+		container.textContent = "Parent graph could not be drawn: " + (e && e.message ? e.message : String(e));
+	}
+};
+
+ParentGraphWidget.prototype.execute = function () {
+	var root = this.getAttribute("root", "");
+	if (!root) root = this.getAttribute("row", "");
+	if (!root) {
+		var current = this.getVariable("currentTiddler", {defaultValue: ""});
+		var currentTiddler = current ? this.wiki.getTiddler(current) : null;
+		if (currentTiddler && currentTiddler.fields && typeof currentTiddler.fields["structure-schema"] === "string") {
+			root = current;
+		}
+	}
+	var edgeLabels = this.getAttribute("edgeLabels", "");
+	if (!edgeLabels) edgeLabels = this.getAttribute("edgelabels", "auto");
+	var result = graphLib.buildGraph(this.wiki, {
+		schemaRef: this.getAttribute("schema", ""),
+		tableTitle: this.getAttribute("table", ""),
+		rootTitle: root,
+		parents: this.getAttribute("parents", ""),
+		label: this.getAttribute("label", ""),
+		walk: this.getAttribute("walk", "both"),
+		depth: this.getAttribute("depth", "0"),
+		edgeLabels: edgeLabels,
+		direction: this.getAttribute("direction", "TD")
+	});
+	this._graphError = result.error || "";
+	this._graphSource = result.source || "";
+	this._graphWidth = this.getAttribute("width", "100%");
+	this._watchedTitles = result.watchedTitles || null;
+};
+
+ParentGraphWidget.prototype.removeChildDomNodes = function () {
+	if (this._mermaidWidget) {
+		try {
+			this._mermaidWidget.removeChildDomNodes();
+		} catch (e) {}
+		this._mermaidWidget = null;
+	}
+	Widget.prototype.removeChildDomNodes.call(this);
+};
+
+ParentGraphWidget.prototype.refresh = function (changedTiddlers) {
+	var changedAttributes = this.computeAttributes();
+	var changed = false;
+	for (var name in changedAttributes) {
+		if (Object.prototype.hasOwnProperty.call(changedAttributes, name)) {
+			changed = true;
+			break;
+		}
+	}
+	if (!changed && this._watchedTitles) {
+		for (var title in changedTiddlers) {
+			if (Object.prototype.hasOwnProperty.call(changedTiddlers, title) && this._watchedTitles[title]) {
+				changed = true;
+				break;
+			}
+		}
+	}
+	if (changed) {
+		this.refreshSelf();
+		return true;
+	}
+	return false;
+};
+
+exports.parentgraph = ParentGraphWidget;
+})();

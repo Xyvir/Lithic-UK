@@ -1772,6 +1772,7 @@ StructureTableWidget.prototype.buildCell = function (td, index, attr, field) {
 	var cell = this.document.createElement("div");
 	cell.className = "lithic-structure-cell";
 	cell.textContent = attr[field] || "";
+	if (field === "type" && attr.type === "Relation") cell.textContent = "Parent";
 	if (field === "mask" && attr.type === "Relation") {
 		var targetSchemaTitle = schemaLib.relationTargetSchema(attr);
 		var currentTarget = (attr.mask || "").trim();
@@ -1821,7 +1822,7 @@ StructureTableWidget.prototype.buildCellEditor = function (td, index, attr, fiel
 		for (var t = 0; t < types.length; t++) {
 			var option = this.document.createElement("option");
 			option.value = types[t];
-			option.textContent = types[t];
+			option.textContent = types[t] === "Relation" ? "Parent" : types[t];
 			select.appendChild(option);
 		}
 		select.value = attr.type;
