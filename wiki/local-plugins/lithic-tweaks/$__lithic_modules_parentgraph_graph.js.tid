@@ -273,8 +273,11 @@ function buildGraph(wiki, options) {
 		} else {
 			lines.push("  " + nodeIds[edgeItem.parent] + " --> " + nodeIds[edgeItem.child]);
 		}
-		edgeCount++;
-	}
+					edgeCount++;
+		}
+		for (var ci = 0; ci < includedTitles.length; ci++) {
+			lines.push("  click " + nodeIds[includedTitles[ci]] + " \"#" + encodeURIComponent(includedTitles[ci]) + "\"");
+		}
 
 	return {
 		error: null,

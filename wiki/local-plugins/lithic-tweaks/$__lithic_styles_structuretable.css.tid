@@ -273,11 +273,20 @@ tags: $:/tags/Stylesheet
 }
 
 .lithic-structure-menu-icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	cursor: grab;
 	padding: 5px;
 	transition: all 0.2s ease-in-out;
 	color: var(--lithic-c-accent);
 	fill: var(--lithic-c-accent);
+}
+
+.lithic-structure-menu-icon svg {
+	width: 1.2em;
+	height: 1.2em;
+	fill: currentColor;
 }
 
 .lithic-structure-row-popup {
@@ -290,16 +299,32 @@ tags: $:/tags/Stylesheet
 	white-space: nowrap;
 }
 
+.lithic-structure-row-open,
 .lithic-structure-row-delete {
 	display: flex;
 	align-items: center;
 	gap: 4px;
+	width: 100%;
 	padding: 4px 8px;
-	color: var(--lithic-c-code-warn);
 	font-weight: bold;
+	text-align: left;
 	cursor: pointer;
 }
 
+.lithic-structure-row-open {
+	color: var(--lithic-c-menu-fg);
+}
+
+.lithic-structure-row-open:hover {
+	background-color: var(--lithic-c-menu-hover-bg);
+	color: var(--lithic-c-menu-hover-fg);
+}
+
+.lithic-structure-row-delete {
+	color: var(--lithic-c-code-warn);
+}
+
+.lithic-structure-row-open svg,
 .lithic-structure-row-delete svg {
 	width: 1em;
 	height: 1em;
@@ -394,14 +419,40 @@ tags: $:/tags/Stylesheet
 	flex: 1;
 }
 
+.lithic-structuretable tr.tc-dragover > td,
 .lithic-structureschema-table tr.tc-dragover > td {
 	background-color: var(--lithic-c-notify-bg);
 	border-top: 2px dashed var(--lithic-c-accent);
 	border-bottom: 2px dashed var(--lithic-c-accent);
 }
 
+.lithic-structuretable tr.lithic-drag-source > td,
 .lithic-structureschema-table tr.lithic-drag-source > td {
 	opacity: 0.5;
+}
+
+.lithic-structureschema-body {
+	margin-bottom: 10px;
+}
+
+.lithic-structureschema-body-label {
+	display: block;
+	font-weight: bold;
+}
+
+.lithic-structureschema-body-hint {
+	color: var(--lithic-c-foreground-muted);
+	font-size: 0.85em;
+	margin-bottom: 4px;
+}
+
+.lithic-structureschema-body-editor {
+	margin-top: 4px;
+}
+
+.lithic-structureschema-body-editor-input {
+	width: 100%;
+	box-sizing: border-box;
 }
 
 .lithic-structureschema-status {

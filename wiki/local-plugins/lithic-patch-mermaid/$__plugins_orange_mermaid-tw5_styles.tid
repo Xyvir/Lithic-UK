@@ -27,6 +27,12 @@ div.mm-themed {
     --pele-radius: 4px;
 }
 
+/* Nodes with a click link are clickable. */
+div.mm-themed .pele-node.clickable,
+div.mm-themed .pele-node a {
+    cursor: pointer;
+}
+
 /* A diagram that declares width="100%" takes a share of its column and is
    centred there; one that keeps its natural width stays where pele put it. */
 div.mm-themed.mm-sized > svg {

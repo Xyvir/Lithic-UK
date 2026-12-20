@@ -615,7 +615,7 @@ function parseSchemaText(text) {
 				targetSchema: type === "Relation" && typeof raw.targetSchema === "string" ? raw.targetSchema : ""
 			});
 		}
-		return {attributes: attributes};
+		return {attributes: attributes, body: typeof data.body === "string" ? data.body : ""};
 	} catch (e) {
 		return null;
 	}
@@ -626,11 +626,12 @@ function loadSchema(wiki, title) {
 	if (!tiddler) return null;
 	var parsed = parseSchemaText(tiddler.fields.text);
 	if (!parsed) return null;
-	return {
-		title: title,
-		description: tiddler.fields.description || "",
-		attributes: parsed.attributes
-	};
+			return {
+			title: title,
+			description: tiddler.fields.description || "",
+			attributes: parsed.attributes,
+			body: parsed.body || ""
+		};
 }
 
 function getAllSchemas(wiki) {
@@ -703,13 +704,15 @@ function ensureSchema(wiki, ref) {
 	return {title: title, schema: loadSchema(wiki, title), error: null};
 }
 
-function saveSchema(wiki, title, description, attributes) {
+function saveSchema(wiki, title, description, attributes, body) {
 	var existing = wiki.getTiddler(title);
+	var data = {attributes: attributes};
+	if (typeof body === "string" && body.length > 0) data.body = body;
 	var fields = {
 		title: title,
 		description: description,
 		type: "application/json",
-		text: JSON.stringify({attributes: attributes}, null, 2)
+		text: JSON.stringify(data, null, 2)
 	};
 	if (existing) {
 		wiki.addTiddler(new $tw.Tiddler(existing, fields, wiki.getModificationFields()));
@@ -738,6 +741,35 @@ function rowBelongsToTable(tiddler, tableTitle) {
 	return tags.indexOf(tableTitle) !== -1;
 }
 
+function applyTableOrder(wiki, tableTitle, rows) {
+	if (!tableTitle || !rows || rows.length === 0) return rows;
+	var tiddler = wiki.getTiddler(tableTitle);
+	var raw = tiddler && tiddler.fields["structure-order"];
+	if (typeof raw !== "string" || !raw) return rows;
+	var order;
+	try {
+		order = JSON.parse(raw);
+	} catch (e) {
+		return rows;
+	}
+	if (!Array.isArray(order)) return rows;
+	var available = Object.create(null);
+	for (var i = 0; i < rows.length; i++) available[rows[i]] = true;
+	var result = [];
+	var seen = Object.create(null);
+	for (var j = 0; j < order.length; j++) {
+		var title = order[j];
+		if (typeof title === "string" && available[title] && !seen[title]) {
+			seen[title] = true;
+			result.push(title);
+		}
+	}
+	for (var k = 0; k < rows.length; k++) {
+		if (!seen[rows[k]]) result.push(rows[k]);
+	}
+	return result;
+}
+
 function getRowsForTable(wiki, schemaTitle, tableTitle) {
 	var titles = wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]");
 	var rows = [];
@@ -745,7 +777,7 @@ function getRowsForTable(wiki, schemaTitle, tableTitle) {
 		var tiddler = wiki.getTiddler(titles[i]);
 		if (tiddler && tiddler.fields["structure-schema"] === schemaTitle && rowBelongsToTable(tiddler, tableTitle)) rows.push(titles[i]);
 	}
-	return rows;
+	return applyTableOrder(wiki, tableTitle, rows);
 }
 
 function getSuggestions(wiki, schemaTitle, attrName, excludeRowTitle, tableTitle) {
@@ -812,7 +844,7 @@ function renameRelationTargetMasks(wiki, targetSchemaTitle, oldName, newName, ex
 			cleanAttributes.push(clean);
 		}
 		if (!changedHere) continue;
-		saveSchema(wiki, titles[i], schema.description, cleanAttributes);
+		saveSchema(wiki, titles[i], schema.description, cleanAttributes, schema.body);
 		changed++;
 	}
 	return changed;
@@ -873,7 +905,7 @@ RowIndex.prototype.getRowsForTable = function (schemaTitle, tableTitle) {
 	for (var i = 0; i < entries.length; i++) {
 		if (rowBelongsToTable({fields: entries[i].fields}, tableTitle)) titles.push(entries[i].title);
 	}
-	return titles;
+	return applyTableOrder(this.wiki, tableTitle, titles);
 };
 
 RowIndex.prototype.getSchema = function (title) {

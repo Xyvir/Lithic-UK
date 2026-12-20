@@ -19,6 +19,8 @@ columns as a Mermaid flowchart. Attributes:
   direction  Mermaid layout TD, BT, LR, or RL (default: TD)
   edgelabels auto, always, or never (default: auto)
   width      Mermaid width (default: 100%)
+
+Each node links to its row tiddler.
 \*/
 (function () {
 "use strict";
