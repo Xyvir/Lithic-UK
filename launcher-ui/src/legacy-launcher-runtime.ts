@@ -1607,7 +1607,8 @@ export function bootLegacyHtml(
   suggestedFileName?: string,
   path?: string,
   browserOnly = false,
-  shimToken: string | null = null
+  shimToken: string | null = null,
+  engineGlobals: Record<string, string> = {}
 ): void {
   // HTML monoliths keep their own tiddler store and are served as-is, but a
   // raw-HTML saver is injected so saves write the engine's serialized page back
@@ -1616,7 +1617,10 @@ export function bootLegacyHtml(
   // bootstrap goes in with it, because this rewrite of the launcher document is
   // exactly where an external link in the mounted page dies the same way.
   const withSaver = injectMountedLinkBootstrap(
-    suggestedFileName ? injectSaverBootstrap(html, suggestedFileName, true, false, 'off', null, browserOnly, shimToken) : html
+    injectEngineGlobals(
+      suggestedFileName ? injectSaverBootstrap(html, suggestedFileName, true, false, 'off', null, browserOnly, shimToken) : html,
+      engineGlobals
+    )
   );
   if (suggestedFileName) {
     // Record which file this is, exactly as the engine mount does. The injected

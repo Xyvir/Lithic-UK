@@ -9,11 +9,21 @@ module-type: startup
 
 Read-only mode for the "HTML App (read only)" export.
 
-The read-only exporter writes a real tiddler called $:/lithic/read-only into
-the exported file's store. The plugin ships that same title, so an ordinary
-wiki holds it only as a shadow and wiki.tiddlerExists() stays false. In the
-exported file it is a real tiddler, and this module switches the wiki to
-reading.
+The read-only exporters write a real tiddler called $:/lithic/read-only/direct
+into the exported file's store. The plugin ships that same title as a shadow,
+so an ordinary wiki holds it only as a shadow and wiki.tiddlerExists() stays
+false. In the exported file it is a real tiddler, and this module decides from
+the launch how the file opens:
+
+  * opened directly, from file:// or from http(s):// (a static host such as
+    GitHub Pages), it opens in read-only mode;
+  * opened through the Lithic launcher, which sets __LITHIC_LAUNCHER_MODE__ on
+    the window and injects it into a mounted monolith, the same file opens in
+    normal edit mode.
+
+A real tiddler called $:/lithic/read-only still forces read-only everywhere,
+including inside the launcher: that is the marker a read-only share link
+carries (?read-only=true), and a reader following it must never get an editor.
 
 Read-only means "no edit", not "no interaction". A reader still opens and
 closes notes, folds them, searches, follows links and arranges the sidebar;
@@ -56,8 +66,14 @@ exports.platforms = ["browser"];
 exports.after = ["story"];
 exports.synchronous = true;
 
-// A real tiddler with this title is what marks the file as read-only.
+// A real tiddler with this title always marks the wiki read-only, including
+// inside the launcher. Shared links carry it.
 var MARKER = "$:/lithic/read-only";
+
+// The launch-aware marker the read-only HTML exporters write. It turns the
+// wiki read-only on a direct launch (file:// or http(s)://) and leaves the same
+// file editable when the Lithic launcher opens it.
+var DIRECT_MARKER = "$:/lithic/read-only/direct";
 
 
 // Controls that create, edit, delete or publish.
@@ -135,9 +151,31 @@ function queryAsksToRead(wiki) {
 	return value === "" || value === "true" || value === "1" || value === "yes";
 }
 
+// A direct launch is a page opened from a file or an http(s) address. The
+// launcher also serves its page over http(s) or file://, so its own global is
+// what separates an edit session from a reader's visit.
+function openedDirectly() {
+	if(typeof window === "undefined" || !window.location) {
+		return false;
+	}
+	var protocol = window.location.protocol;
+	return protocol === "file:" || protocol === "http:" || protocol === "https:";
+}
+
+function openedFromLauncher() {
+	if(typeof window === "undefined") {
+		return false;
+	}
+	var mode = window.__LITHIC_LAUNCHER_MODE__;
+	return typeof mode === "string" && mode !== "";
+}
+
 exports.startup = function() {
-	var wiki = $tw.wiki;
-	if(!wiki.tiddlerExists(MARKER) && !queryAsksToRead(wiki)) {
+	var wiki = $tw.wiki,
+		markerPresent = wiki.tiddlerExists(MARKER),
+		directMarkerPresent = wiki.tiddlerExists(DIRECT_MARKER),
+		directLaunch = openedDirectly() && !openedFromLauncher();
+	if(!markerPresent && !queryAsksToRead(wiki) && !(directMarkerPresent && directLaunch)) {
 		return;
 	}
 	// Nothing can be saved, so nothing is a pending change.

@@ -724,6 +724,23 @@ test('an HTML monolith carries the link bootstrap as well', () => {
   assert.ok(written.includes('__LITHIC_LINK_OPENER__ = true;'), 'a monolith gets the same treatment as an engine');
 });
 
+test('an HTML monolith carries the launcher mode global so it opens for editing', () => {
+  let written = '';
+  const globals = globalThis as unknown as { sessionStorage: unknown; document: unknown };
+  const original = { sessionStorage: globals.sessionStorage, document: globals.document };
+  globals.sessionStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
+  globals.document = { open() {}, write(html: string) { written += html; }, close() {} };
+  try {
+    bootLegacyHtml('<html><head></head><body>page</body></html>', 'page.html', 'C:/docs/page.html', false, null, {
+      __LITHIC_LAUNCHER_MODE__: 'tauri'
+    });
+  } finally {
+    globals.sessionStorage = original.sessionStorage;
+    globals.document = original.document;
+  }
+  assert.match(written, /window\["__LITHIC_LAUNCHER_MODE__"\] = "tauri";/);
+});
+
 test('a read-only remote mount claims no lock and installs no saver', () => {
   const html = buildEngineHtml(ENGINE_STUB, { name: 'my wiki.lith', text: '' }, [], {}, {
     remote: { ...REMOTE_TARGET, readOnly: true }

@@ -3407,7 +3407,9 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
       // In the browser-storage fallback there is no file to write back to, so the
       // serialized page goes into the monolith's own recents row instead.
       stageBeat?.stage('wiki', safeName);
-      await bootLegacyHtml(contents, safeName, path, indexDbOnly, shimToken);
+      await bootLegacyHtml(contents, safeName, path, indexDbOnly, shimToken, {
+        __LITHIC_LAUNCHER_MODE__: mode
+      });
       // The mount replaced this document, and `document.open` took its listeners with it: the
       // handed-content ask is armed again on the document that is now showing.
       armHandedWatch();
