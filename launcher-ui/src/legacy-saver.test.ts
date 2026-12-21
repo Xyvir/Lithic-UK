@@ -55,6 +55,15 @@ test('a save excludes the layout, which belongs to the view and not the file', (
   assert.match(getLithicUserFilter(), /-\[\[\$:\/layout\]\]/);
 });
 
+// Collapsed nodes are per-Lith state the user expects back on reopen. Streams keeps it in
+// `$:/state/sq/streams/visibility/<node title>`, so the general `$:/state` exclusion must
+// name that family as the exception, the way `$:/config/SaverFilter` already does.
+test('a save keeps the Streams collapsed-node state but drops other state', () => {
+  const filter = getLithicUserFilter();
+  assert.match(filter, /\[all\[tiddlers\]prefix\[\$:\/state\/sq\/streams\/visibility\/\]\]/);
+  assert.match(filter, /!prefix\[\$:\/state\]/, 'ordinary state tiddlers still stay out of the file');
+});
+
 // The list is hand-maintained while the engine's plugin set is whatever the wiki
 // build produced, so they drift silently. Lithic-patch-mermaid and lithic-save
 // were both shipped in lithic.html and both absent here, which is how two plugin

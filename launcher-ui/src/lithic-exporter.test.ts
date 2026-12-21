@@ -41,11 +41,17 @@ test('the first block cannot open with a blank line', () => {
 });
 
 test('baseline exclusions are source-qualified so shadows are subtracted too', () => {
-  const sourced = [...body.matchAll(/-\[all\[tiddlers\+shadows\]prefix\[([^\]]+)\]\]/g)].map((m) => m[1]);
+  const sourced = [...body.matchAll(/-\[all\[tiddlers\+shadows\]prefix\[([^\]]+)\]/g)].map((m) => m[1]);
   for (const prefix of ['~', '$:/plugins/lithic/ephemeral/', '$:/boot/', '$:/core', '$:/themes', '$:/temp', '$:/state', '$:/HistoryList']) {
     assert.ok(sourced.includes(prefix), `exclusion for ${prefix} must name a source, else shadows survive it`);
   }
   assert.ok(!/-\s*\[prefix\[/.test(body), 'a bare -[prefix[..]] run is evaluated against tiddlers only and misses every shadow');
+});
+
+// Collapsed nodes belong to the Lith, so the .lith export keeps Streams' visibility state
+// while still dropping the rest of `$:/state`.
+test('the export keeps the Streams collapsed-node state but drops other state', () => {
+  assert.match(body, /-\[all\[tiddlers\+shadows\]prefix\[\$:\/state\]!prefix\[\$:\/state\/sq\/streams\/visibility\/\]\]/);
 });
 
 // The layout is view state: which layout a Lith was last looked at in says nothing about

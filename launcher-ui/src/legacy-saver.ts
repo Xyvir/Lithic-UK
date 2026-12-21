@@ -119,9 +119,15 @@ export const LITHIC_INJECTED_EXCLUSIONS =
  * Lith carries in the engine is what it opens with; the one a user is looking at now is not
  * part of the document. The same name is subtracted in the wiki's own save filters, so both
  * halves of a mount agree (`$:/core/save/all` and the two exporters).
+ *
+ * `$:/state` is view state and stays out, with one carve-out: Streams keeps each node's
+ * collapsed flag in `$:/state/sq/streams/visibility/<node title>`, and the user wants
+ * that state to travel with the Lith so a collapsed node is still collapsed after
+ * close and reopen. It is the one `$:/state` family this filter lets through, matching
+ * `$:/config/SaverFilter` and `$:/lithic/config/PublishFilterPatch`.
  */
 export const LITHIC_BASE_FILTER =
-  `[all[tiddlers]!is[system]] [all[tiddlers]is[system]!prefix[$:/core]!prefix[$:/themes]!prefix[$:/temp]!prefix[$:/state]!prefix[$:/HistoryList]] [is[shadow]] -[prefix[$:/boot/]] -[[$:/isEncrypted]] -[[$:/library/sjcl.js]] -[[$:/status/RequireReloadDueToPluginChange]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/config/PageControlButtons/Visibility/$:/core/ui/Buttons/new-journal]] -[[$:/lithic/startup/webdav-utils.js]] ${LITHIC_INJECTED_EXCLUSIONS}`;
+  `[all[tiddlers]!is[system]] [all[tiddlers]is[system]!prefix[$:/core]!prefix[$:/themes]!prefix[$:/temp]!prefix[$:/state]!prefix[$:/HistoryList]] [all[tiddlers]prefix[$:/state/sq/streams/visibility/]] [is[shadow]] -[prefix[$:/boot/]] -[[$:/isEncrypted]] -[[$:/library/sjcl.js]] -[[$:/status/RequireReloadDueToPluginChange]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/config/PageControlButtons/Visibility/$:/core/ui/Buttons/new-journal]] -[[$:/lithic/startup/webdav-utils.js]] ${LITHIC_INJECTED_EXCLUSIONS}`;
 
 /**
  * The filter a save runs over the wiki: what is the user's document and what is the base's.
