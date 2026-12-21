@@ -1,0 +1,17 @@
+list-before: $:/core/ui/ViewTemplate/body
+tags: $:/tags/ViewTemplate
+title: $:/lithic/ui/ViewTemplate/structuretable-breadcrumb
+type: text/vnd.tiddlywiki
+
+\whitespace trim
+<$list filter="[<currentTiddler>has[structure-schema]has[structure-table]]" variable="_NULL">
+<$set name="tableTitle" value={{{ [<currentTiddler>get[structure-table]] }}}>
+<$set name="schemaName" value={{{ [<currentTiddler>get[structure-schema]get[description]] ~[<currentTiddler>get[structure-schema]] }}}>
+<div class="lithic-structure-row-breadcrumb">
+<span class="lithic-structure-row-breadcrumb-fragment">
+<$link to=<<tableTitle>> class="tc-tiddlylink">←&#32;<$text text=<<schemaName>>/></$link>
+</span>
+</div>
+</$set>
+</$set>
+</$list>

@@ -128,6 +128,22 @@ tags: $:/tags/Stylesheet
 	color: var(--lithic-c-notify-fg);
 }
 
+.lithic-structure-row-breadcrumb {
+	margin-bottom: 0.5em;
+}
+
+.lithic-structure-row-breadcrumb-fragment {
+	display: inline-block;
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.lithic-structure-row-breadcrumb-fragment a.tc-tiddlylink {
+	color: var(--lithic-c-foreground);
+}
+
 .lithic-structure-picker {
 	position: relative;
 	width: 100%;
