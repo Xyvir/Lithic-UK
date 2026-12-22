@@ -1,0 +1,256 @@
+title: $:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/WhiteBoardLayout.css
+type: text/css
+tags: $:/tags/Stylesheet
+
+.tw-whiteboard-layout-top-bar {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+
+  width: 400px;
+  left: calc(50% - 400px / 2);
+  padding: 5px;
+
+  background-color: rgba(var(--lithic-c-surface-rgb), 0.5);
+  backdrop-filter: blur(5px);
+
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.tw-whiteboard-layout-top-bar > select {
+  max-width: 200px;
+}
+
+.tw-whiteboard-layout-main-area {
+}
+
+div.tw-whiteboard-layout-container {
+  margin-top: 0px;
+}
+.tw-whiteboard-layout-container p {
+  margin: 0;
+}
+
+.tw-whiteboard-layout-create-new-tiddler-popup {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  width: 200px;
+}
+.tw-whiteboard-layout-create-new-tiddler-popup button {
+  width: 100%;
+}
+.tw-whiteboard-layout-create-new-tiddler-popup textarea {
+  width: 100%;
+}
+
+/* The whiteboard layout is built for a wide screen: the board is a tldraw
+   canvas and the top bar is a fixed 400px strip of controls. Held in portrait,
+   a phone renders an unusable sliver of both. So the WhiteBoard page layout
+   mounts a gate (see .lithic-wb-rotate-gate there) and this sheet decides when
+   to show it: never in landscape, never on a desktop, and in portrait only on
+   a touch device no wider than a tablet.
+
+   Three conditions, each with a job:
+     pointer: coarse     a phone or tablet, never a resized desktop window
+     orientation         portrait only, so rotating hides the gate instantly
+     max-width: 1024px   leaves portrait monitors out of it
+
+   Pure CSS: no script runs, the check happens before the first paint, and no
+   touch reaches the canvas while the gate is up.
+
+   The gate is a message, not a page, so nothing behind it may move either. A
+   finger dragged on the gate is swallowed by touch-action, and the document
+   behind it is given nothing to scroll. Both are guarded by the gate's own
+   presence, so they exist exactly while the whiteboard layout is mounted:
+   leaving the layout (or rotating, which drops the media query) restores
+   ordinary scrolling in the same frame. */
+
+.lithic-wb-rotate-gate {
+    display: none;
+}
+
+@media (pointer: coarse) and (orientation: portrait) and (max-width: 1024px) {
+    html:has(.lithic-wb-rotate-gate),
+    body:has(.lithic-wb-rotate-gate) {
+        overflow: hidden !important;
+        overscroll-behavior: none;
+    }
+
+    .lithic-wb-rotate-gate {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 9999999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 1rem;
+        padding: 2rem;
+        box-sizing: border-box;
+        text-align: center;
+        background: var(--lithic-c-page);
+        color: var(--lithic-c-foreground);
+        touch-action: none;
+    }
+}
+
+.lithic-wb-rotate-gate-glyph {
+    width: 4.5rem;
+    height: 4.5rem;
+    opacity: 0.85;
+}
+
+.lithic-wb-rotate-gate-title {
+    margin: 0;
+    font-size: 1.2em;
+    font-weight: bold;
+}
+
+.lithic-wb-rotate-gate-hint {
+    margin: 0;
+    max-width: 22em;
+    color: var(--lithic-c-foreground-muted);
+}
+
+.lithic-wb-rotate-gate-exit {
+    margin-top: 0.75rem;
+    padding: 0.4rem 1.1rem;
+    border: 1px solid var(--lithic-c-menu-border);
+    border-radius: 2rem;
+    background: var(--lithic-c-menu-bg);
+    color: var(--lithic-c-menu-fg);
+    font: inherit;
+    cursor: pointer;
+}
+
+.lithic-wb-rotate-gate-exit:hover {
+    background: color-mix(in srgb, var(--lithic-c-menu-fg) 10%, var(--lithic-c-menu-bg));
+}
+
+/* In-layout print preview and print-only page sequence. Opening the preview
+   covers the board without changing layout or story state; closing it returns
+   straight to the board. */
+html:has(.lithic-wb-print-view) .tw-whiteboard-layout-main-area,
+html:has(.lithic-wb-print-view) .tw-whiteboard-layout-top-bar {
+    visibility: hidden;
+}
+
+.lithic-wb-print-view {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    background: var(--lithic-c-page);
+    color: var(--lithic-c-foreground);
+}
+
+.lithic-wb-print-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 1rem;
+    border-bottom: 1px solid var(--lithic-c-menu-border);
+    background: var(--lithic-c-surface);
+}
+
+.lithic-wb-print-title {
+    margin-right: auto;
+    font-weight: bold;
+}
+
+.lithic-wb-print-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.lithic-wb-print-actions button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 0.8rem;
+    border: 1px solid var(--lithic-c-menu-border);
+    border-radius: 3px;
+    background: var(--lithic-c-menu-bg);
+    color: var(--lithic-c-menu-fg);
+    font: inherit;
+    cursor: pointer;
+}
+
+.lithic-wb-print-actions button:hover {
+    background: var(--lithic-c-menu-hover-bg);
+    color: var(--lithic-c-menu-hover-fg);
+}
+
+.lithic-wb-print-pages {
+    flex: 1 1 auto;
+    overflow: auto;
+    padding: 1.5rem;
+    background: var(--lithic-c-page);
+}
+
+.lithic-print-pages {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1.5rem;
+}
+
+.lithic-print-page {
+    width: 100%;
+    max-width: 1200px;
+    break-inside: avoid;
+    page-break-inside: avoid;
+}
+
+@media print {
+    html:has(.lithic-wb-print-view) .tw-whiteboard-layout-main-area,
+    html:has(.lithic-wb-print-view) .tw-whiteboard-layout-top-bar {
+        display: none !important;
+    }
+
+    html:has(.lithic-wb-print-view) .tw-whiteboard-layout-container {
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    .lithic-wb-print-view {
+        position: static;
+        display: block;
+        overflow: visible;
+    }
+
+    .lithic-wb-print-bar {
+        display: none !important;
+    }
+
+    .lithic-wb-print-pages {
+        overflow: visible;
+        padding: 0;
+        background: transparent;
+    }
+
+    .lithic-print-pages {
+        display: block;
+    }
+
+    .lithic-print-page {
+        max-width: none;
+        margin: 0 0 0.5rem;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+
+    .lithic-print-page + .lithic-print-page {
+        break-before: page;
+        page-break-before: always;
+    }
+}

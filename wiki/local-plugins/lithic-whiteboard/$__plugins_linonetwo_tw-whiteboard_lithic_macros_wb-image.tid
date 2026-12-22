@@ -1,0 +1,12 @@
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/macros/wb-image
+tags: $:/tags/Macro
+
+\procedure wb-image(board, width:"80%", page:"")
+<$let
+  left="[["
+  right="]]"
+  clean={{{ [<board>removeprefix<left>removesuffix<right>] ~[<board>] }}}
+>
+<$wb-image board=<<clean>> width=<<width>> page=<<page>> />
+</$let>
+\end

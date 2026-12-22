@@ -304,7 +304,7 @@ function importPdf(request) {
     if (typeof base64 !== "string" || base64 === "" || typeof convert !== "function") {
         return Promise.resolve(null);
     }
-    return Promise.resolve(convert(base64ToArrayBuffer(base64), filename, setProgress)).then(function(tiddlers){
+    return Promise.resolve(convert(base64ToArrayBuffer(base64), filename, setProgress, { sourcePath: request.sourcePath || request.path })).then(function(tiddlers){
         clearProgress();
         return addDocument(tiddlers);
     });
@@ -512,7 +512,7 @@ function openRequestedFiles(queued) {
     var open = queued.openBoard;
     var readers = $tw.lithic || {};
     var merge = readers.mergeDocumentTiddlers;
-    if (typeof readers.readPdfPages !== "function" || typeof readers.readPicturePage !== "function" || typeof merge !== "function") {
+    if (typeof readers.readPdfDocument !== "function" || typeof readers.readPicturePage !== "function" || typeof merge !== "function") {
         return;
     }
 
@@ -537,8 +537,8 @@ function openRequestedFiles(queued) {
             for (var i = 0; i < graphics.length; i++) {
                 var entry = graphics[i];
                 if (entry.kind === "pdf") {
-                    var read = await readers.readPdfPages(base64ToArrayBuffer(entry.file.base64), entry.name, setProgress);
-                    documents.push({ title: containerNameOf(entry.name), fileName: entry.name, pages: read.pages, texts: read.texts });
+                    var read = await readers.readPdfDocument(base64ToArrayBuffer(entry.file.base64), entry.name, setProgress, { sourcePath: entry.file.sourcePath || entry.file.path });
+                    documents.push({ title: containerNameOf(entry.name), fileName: entry.name, pages: read.pages, texts: read.texts, externalPath: read.externalPath });
                 } else {
                     // A picture this browser cannot draw is left out rather than failing the
                     // gesture: the pages that did arrive are still worth having.

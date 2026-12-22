@@ -49,8 +49,8 @@ const PATCH_TID = path.join(
   ROOT,
   "wiki",
   "local-plugins",
-  "lithic-patch-whiteboard",
-  "$__Lithic_Patches_Whiteboard_WriteBehind.js.tid"
+  "lithic-whiteboard",
+  "$__plugins_linonetwo_tw-whiteboard_widget.js.tid"
 );
 const OUT = path.join(ROOT, "scratch", "_test_whiteboard-writebehind.html");
 
@@ -142,7 +142,7 @@ const TEST_JS = `
 
     function run() {
         var wiki = $tw.wiki;
-        var PATCH = "$:/Lithic/Patches/Whiteboard/WriteBehind.js";
+        var PATCH = "$:/plugins/linonetwo/tw-whiteboard/widget.js";
         check("patch-loaded", !!wiki.getTiddler(PATCH), "write-behind patch present in store");
 
         var autoSave = wiki.getTiddlerText("$:/config/AutoSave", "yes");
@@ -309,13 +309,13 @@ function buildTestHtml() {
     modified: ts
   };
   // Patch the copy the artifact actually boots. Every build carries this patch
-  // inside $:/plugins/xyvir/lithic-patch-whiteboard, and a second tiddler with the
+  // inside $:/plugins/linonetwo/tw-whiteboard, and a second tiddler with the
   // same title does NOT replace it: the plugin's shadow module is the one that
   // runs, so injecting would test whatever the artifact was built from instead of
   // this source. Replacing the body inside the plugin is what keeps the run
   // honest; the top-level fallback is for an artifact without the plugin.
   let installed = false;
-  const pluginIndex = store.findIndex(t => t.title === "$:/plugins/xyvir/lithic-patch-whiteboard");
+  const pluginIndex = store.findIndex(t => t.title === "$:/plugins/linonetwo/tw-whiteboard");
   if (pluginIndex !== -1 && typeof store[pluginIndex].text === "string") {
     let plugin = null;
     try {

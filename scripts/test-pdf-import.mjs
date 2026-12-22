@@ -48,7 +48,7 @@ function fakePage(spec, viewports) {
   };
 }
 
-function createPdfContext({ pages = [{}] } = {}) {
+function createPdfContext({ pages = [{}], window: windowStub } = {}) {
   const listeners = {};
   const viewports = [];
   const tiddlers = new Map();
@@ -123,6 +123,14 @@ function createPdfContext({ pages = [{}] } = {}) {
       // The drop handler's module scope asks for the archive reader a book and a Word document
       // are both unpacked with. Nothing here imports either, so the names it destructures only
       // have to exist: a test that reached one would be testing a second module.
+      if (title === '$:/lithic/modules/unc-path.js') {
+        const module = { exports: {} };
+        const uncBody = moduleBody(
+          path.join(repoRoot, 'wiki/local-plugins/lithic-core/$__lithic_modules_unc-path.js.tid')
+        );
+        vm.runInNewContext(uncBody, { exports: module.exports, String, RegExp });
+        return module.exports;
+      }
       if (title === '$:/plugins/lithic/lithic-import-handler/epub.js') {
         const unused = () => {
           throw new Error('the archive reader is not part of this test');
@@ -160,6 +168,7 @@ function createPdfContext({ pages = [{}] } = {}) {
         copyToClipboard: () => {},
       },
     },
+    window: windowStub,
     document: {
       addEventListener: (name, listener) => { listeners[name] = listener; },
       createEvent: () => ({
@@ -458,6 +467,141 @@ test('a document whose text runs sideways is drawn upright', async () => {
 
 // The other half of that rule: a page that leans one way and a page that leans another is a
 // jumbled file, and straightening it would leave pages facing different ways. Nothing is turned.
+test('a Tauri PDF import stores a relative external reference by default', async () => {
+  const invocations = [];
+  const loaded = loadPdfImportPlugin({
+    pages: [{}, {}],
+    window: {
+      __LITHIC_LITH_PATH__: 'C:\\work\\paper_pdf.lith',
+      __TAURI__: {
+        core: {
+          invoke: async (command, args) => {
+            invocations.push({ command, args });
+            if (command === 'lith_relative_path') return 'paper.pdf';
+            throw new Error('unexpected command ' + command);
+          },
+        },
+      },
+    },
+  });
+
+  const imported = await loaded.context.$tw.lithic.convertPdfToTiddlers(
+    new ArrayBuffer(8),
+    'paper.pdf',
+    () => {},
+    { sourcePath: 'C:\\work\\paper.pdf' }
+  );
+
+  assert.equal(invocations[0].command, 'lith_relative_path');
+  assert.equal(invocations[0].args.lithPath, 'C:\\work\\paper_pdf.lith');
+  assert.equal(invocations[0].args.targetPath, 'C:\\work\\paper.pdf');
+  const container = imported.find((tiddler) => tiddler.title === 'paper');
+  const whiteboard = imported.find((tiddler) => tiddler.title === 'paper-whiteboard');
+  assert.equal(container['external-pdf'], 'paper.pdf', 'the container records the relative PDF path');
+  assert.equal(whiteboard['external-pdf'], 'paper.pdf', 'and so does the board');
+  const document = JSON.parse(whiteboard.text).document;
+  const assets = Object.values(document.assets);
+  assert.equal(assets.length, 2, 'both pages have an asset');
+  for (const asset of assets) {
+    assert.equal(asset.src, '', 'no image bytes are stored in the board');
+    assert.equal(asset.lithicExternalPdf.path, 'paper.pdf');
+  }
+  assert.deepEqual(assets.map((asset) => asset.lithicExternalPdf.page), [1, 2]);
+  assert.equal(loaded.canvasRequests.length, 0, 'the import does not rasterize pages for an external reference');
+});
+
+test('a UNC PDF on another filesystem stores and resolves its absolute network path', async () => {
+  const invocations = [];
+  const shared = '\\\\fileserver\\papers\\statement.pdf';
+  const loaded = loadPdfImportPlugin({
+    pages: [{}],
+    window: {
+      __LITHIC_LITH_PATH__: 'C:\\work\\notes.lith',
+      __TAURI__: {
+        core: {
+          invoke: async (command, args) => {
+            invocations.push({ command, args });
+            if (command === 'lith_relative_path') throw new Error('not on the same filesystem');
+            if (command === 'read_file_base64') return 'AAAAAQ==';
+            throw new Error('unexpected command ' + command);
+          },
+        },
+      },
+    },
+  });
+
+  const imported = await loaded.context.$tw.lithic.convertPdfToTiddlers(
+    new ArrayBuffer(8),
+    'statement.pdf',
+    () => {},
+    { sourcePath: shared }
+  );
+  const container = imported.find((tiddler) => tiddler.title === 'statement');
+  const whiteboard = imported.find((tiddler) => tiddler.title === 'statement-whiteboard');
+  assert.equal(container['external-pdf'], shared, 'the container records the absolute UNC PDF path');
+  assert.equal(whiteboard['external-pdf'], shared, 'and so does the board');
+  const asset = Object.values(JSON.parse(whiteboard.text).document.assets)[0];
+  assert.equal(asset.src, '', 'no image bytes are stored in the board');
+  assert.equal(asset.lithicExternalPdf.path, shared, 'the page descriptor carries the UNC path');
+  assert.equal(invocations[0].command, 'lith_relative_path', 'a relative path is tried first when a Lith path exists');
+
+  loaded.context.window.__TAURI__.core.invoke = async (command, args) => {
+    invocations.push({ command, args });
+    if (command === 'read_file_base64') return 'AAAAAQ==';
+    throw new Error('unexpected command ' + command);
+  };
+  const rendered = await loaded.context.$tw.lithic.resolveExternalPdfPage(asset.lithicExternalPdf);
+  const read = invocations.find((call) => call.command === 'read_file_base64');
+  assert.ok(read, 'resolving a UNC page reads the PDF from the network path');
+  assert.equal(read.args.path, shared, 'and passes the absolute UNC path to Rust');
+  assert.match(rendered, /^data:image\/webp;base64,/, 'the page is rendered from the network PDF');
+});
+
+test('a UNC PDF with no saved Lith path still links by its absolute network path', async () => {
+  const shared = '\\\\fileserver\\papers\\statement.pdf';
+  const loaded = loadPdfImportPlugin({
+    pages: [{}],
+    window: {
+      __TAURI__: { core: { invoke: async () => { throw new Error('unexpected command'); } } },
+    },
+  });
+
+  const imported = await loaded.context.$tw.lithic.convertPdfToTiddlers(
+    new ArrayBuffer(8),
+    'statement.pdf',
+    () => {},
+    { sourcePath: shared }
+  );
+  const whiteboard = imported.find((tiddler) => tiddler.title === 'statement-whiteboard');
+  assert.equal(whiteboard['external-pdf'], shared, 'an absolute UNC reference needs no Lith folder');
+  assert.equal(loaded.canvasRequests.length, 0, 'the import does not rasterize pages for an external reference');
+});
+
+test('the embed-PDFs setting forces the embedded WebP path on Tauri', async () => {
+  const loaded = loadPdfImportPlugin({
+    pages: [{}],
+    window: {
+      __LITHIC_LITH_PATH__: 'C:\\work\\paper_pdf.lith',
+      __TAURI__: { core: { invoke: async () => 'paper.pdf' } },
+    },
+  });
+  loaded.tiddlers.set('$:/config/lithic/embed-pdf-pages', {
+    fields: { title: '$:/config/lithic/embed-pdf-pages', text: 'yes' },
+  });
+
+  const imported = await loaded.context.$tw.lithic.convertPdfToTiddlers(
+    new ArrayBuffer(8),
+    'paper.pdf',
+    () => {},
+    { sourcePath: 'C:\\work\\paper.pdf' }
+  );
+  const whiteboard = imported.find((tiddler) => tiddler.title === 'paper-whiteboard');
+  assert.equal(whiteboard['external-pdf'], undefined, 'no external reference is recorded');
+  const asset = Object.values(JSON.parse(whiteboard.text).document.assets)[0];
+  assert.match(asset.src, /^data:image\/webp;base64,/, 'the page is embedded as WebP');
+  assert.equal(asset.lithicExternalPdf, undefined);
+});
+
 test('a document whose pages disagree about direction is left as it is', async () => {
   const upright = { str: 'x'.repeat(100), transform: [1, 0, 0, 1, 0, 0] };
   const sideways = { str: 'x'.repeat(100), transform: [0, 1, -1, 0, 0, 0] };

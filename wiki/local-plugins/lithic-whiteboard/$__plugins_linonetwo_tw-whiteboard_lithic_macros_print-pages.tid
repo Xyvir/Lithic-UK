@@ -1,16 +1,16 @@
-title: $:/Lithic/Macros/draw-sequential
-tags: $:/tags/Global
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/macros/print-pages
+tags: $:/tags/Macro
 
-\procedure draw-sequential(source, height:"540px")
+\procedure print-pages(source, height:"540px")
 <$let
   left="[["
   right="]]"
   clean={{{ [<source>removeprefix<left>removesuffix<right>] ~[<source>] }}}
 >
-<div class="sequential-whiteboard-container">
+<div class="lithic-print-pages">
 <$let pageCount={{{ [<clean>get[text]jsonindexes[document],[pages]count[]] }}}>
 <$list filter="[range[0],<pageCount>!match<pageCount>]" variable="targetIndex">
-<div class="lithic-seq-step" style="margin-bottom: 5px; padding: 0; border: none; page-break-inside: avoid; break-inside: avoid;">
+<div class="lithic-print-page">
 <$let pageTiddler={{{ [<clean>whiteboard-page<targetIndex>] }}}>
 <$whiteboard tiddler=<<pageTiddler>> height=<<height>> readonly="yes" />
 </$let>

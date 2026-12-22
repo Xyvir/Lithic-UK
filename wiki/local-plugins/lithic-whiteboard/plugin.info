@@ -1,0 +1,13 @@
+{
+    "created": "20260110200549392",
+    "title": "$:/plugins/linonetwo/tw-whiteboard",
+    "author": "LinOnetwo",
+    "description": "Whiteboard and freehand drawing in the story river, using a TiddlyWiki port of tldraw. Nativized into Lithic with its patches merged in.",
+    "plugin-type": "plugin",
+    "version": "0.3.5",
+    "core-version": ">=5.1.22",
+    "dependents": [
+        "$:/plugins/linonetwo/tw-react"
+    ],
+    "list": "readme"
+}

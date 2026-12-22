@@ -5,10 +5,6 @@
   url: https://postkevone.github.io/tiddlystudy/index.html
   type: all
 
-- name: whiteboard-legacy
-  url: https://github.com/tiddly-gittly/tiddlywiki-whiteboard/releases/download/v0.3.5/plugins.zip
-  type: plugins
-
 - name: comptext
   url: https://snowgoon88.github.io/TW5-extendedit/
   type: plugins

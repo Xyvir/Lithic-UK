@@ -19,6 +19,7 @@ exports.synchronous = true;
 // what lets one be changed without the other. Its archive reader is what a Word
 // document is unpacked with too, because both are a zip holding XML.
 var bookFormat = require("$:/plugins/lithic/lithic-import-handler/epub.js");
+var uncPath = require("$:/lithic/modules/unc-path.js");
 var convertEpubToTiddlers = bookFormat.convertEpubToTiddlers;
 var readEntries = bookFormat.readEntries;
 var readText = bookFormat.readText;
@@ -36,6 +37,229 @@ function generateUUID() {
         var r = Math.random() * 16 | 0, v = c == 'x' ? r : (r & 0x3 | 0x8);
         return v.toString(16);
     });
+}
+
+function lithicTauriInvoke(command, args) {
+    if (typeof window === "undefined") {
+        return Promise.reject(new Error("Tauri is not available"));
+    }
+    var root = window.__TAURI__;
+    var invoke = root && (root.core && root.core.invoke || root.invoke || root.tauri && root.tauri.invoke);
+    if (typeof invoke !== "function") {
+        return Promise.reject(new Error("Tauri invoke is not available"));
+    }
+    return Promise.resolve(invoke(command, args || {}));
+}
+
+function lithicTauriAvailable() {
+    return typeof window !== "undefined" && !!(window.__TAURI__ || window.__TAURI_INTERNALS__);
+}
+
+function base64ToArrayBuffer(base64) {
+    var binary = atob(base64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+}
+
+async function openPdfWithPdfJs(arrayBuffer, fileName, setProgress) {
+    const pdfjsLib = require("$:/plugins/lithic/lithic-import-handler/pdf.js");
+    if (!globalThis.pdfjsWorker) {
+        var workerText = $tw.wiki.getTiddlerText("$:/plugins/lithic/lithic-import-handler/pdf.worker.js");
+        if (workerText) {
+            (new Function(workerText))();
+        }
+    }
+    if (pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "data:application/javascript,";
+    }
+    var progress = typeof setProgress === "function" ? setProgress : function() {};
+    progress("Converting " + fileName + " — loading PDF...");
+    const loadingTask = pdfjsLib.getDocument({
+        data: arrayBuffer,
+        isEvalSupported: false,
+        disableStream: true,
+        disableAutoFetch: true
+    });
+    return await loadingTask.promise;
+}
+
+async function readDocumentTurn(pdf, fileName, setProgress) {
+    var progress = typeof setProgress === "function" ? setProgress : function() {};
+    progress("Converting " + fileName + " — reading the page direction...");
+    var readings = [];
+    for (var sampled = 1; sampled <= pdf.numPages && readings.length < READING_SAMPLE; sampled++) {
+        var sampledPage = await pdf.getPage(sampled);
+        var reading = pageReading(await sampledPage.getTextContent(), sampledPage.rotate);
+        if (reading.weight) {
+            readings.push(reading);
+        }
+    }
+    return uprightTurn(readings);
+}
+
+// The path of an external PDF, relative to the current Lith when it can be made relative, or the
+// absolute UNC path when the PDF lives on a network share. Returns null when the pages must stay
+// embedded: not Tauri, slider on, no usable source, or a local path on another filesystem root.
+async function resolveExternalPdfPath(arrayBuffer, fileName, sourcePath) {
+    if (!lithicTauriAvailable()) {
+        return null;
+    }
+    if ($tw.wiki.getTiddlerText("$:/config/lithic/embed-pdf-pages", "no") === "yes") {
+        return null;
+    }
+    var lithPath = typeof window !== "undefined" ? window.__LITHIC_LITH_PATH__ : "";
+    var hasLithPath = typeof lithPath === "string" && !!lithPath && lithPath.indexOf("content://") !== 0;
+    var source = typeof sourcePath === "string" ? sourcePath.trim() : "";
+    var sourceUnc = source ? uncPath.uncPathFromHref(source) : null;
+    if (!hasLithPath && !sourceUnc) {
+        return null;
+    }
+    var absolute = sourceUnc || source;
+    if (!absolute && hasLithPath) {
+        try {
+            var found = await lithicTauriInvoke("lith_sibling_path", {
+                lithPath: lithPath,
+                name: fileName,
+                size: arrayBuffer.byteLength
+            });
+            if (typeof found === "string" && found) {
+                absolute = found;
+            }
+        } catch (error) {
+            absolute = "";
+        }
+    }
+    if (!absolute) {
+        return null;
+    }
+    if (hasLithPath) {
+        try {
+            var relative = await lithicTauriInvoke("lith_relative_path", {
+                lithPath: lithPath,
+                targetPath: absolute
+            });
+            if (typeof relative === "string" && relative) {
+                return { path: relative, absolutePath: absolute };
+            }
+        } catch (error) {
+            // Not on the same filesystem root: a UNC target can still be stored as an absolute path.
+        }
+    }
+    var absoluteUnc = uncPath.uncPathFromHref(absolute);
+    if (absoluteUnc) {
+        return { path: absoluteUnc, absolutePath: absoluteUnc };
+    }
+    return null;
+}
+
+var lithicPdfPageCache = {};
+var lithicPdfDocumentCache = {};
+
+function lithicResolveRelativePath(lithPath, relativePath) {
+    if (typeof relativePath !== "string" || !relativePath) {
+        return "";
+    }
+    var absoluteUnc = uncPath.uncPathFromHref(relativePath);
+    if (absoluteUnc) {
+        return absoluteUnc;
+    }
+    if (typeof lithPath !== "string" || !lithPath) {
+        return "";
+    }
+    if (/^(?:[a-zA-Z]:[\\/]|[\\/])/.test(relativePath)) {
+        return "";
+    }
+    var sepIndex = Math.max(lithPath.lastIndexOf("/"), lithPath.lastIndexOf("\\"));
+    if (sepIndex < 0) {
+        return "";
+    }
+    var sep = lithPath.charAt(sepIndex);
+    var dir = lithPath.slice(0, sepIndex);
+    var parts = dir.split(/[\\/]/);
+    var relativeParts = relativePath.split(/[\\/]/);
+    for (var i = 0; i < relativeParts.length; i++) {
+        var part = relativeParts[i];
+        if (!part || part === ".") {
+            continue;
+        }
+        if (part === "..") {
+            if (parts.length <= 1) {
+                return "";
+            }
+            parts.pop();
+            continue;
+        }
+        parts.push(part);
+    }
+    return parts.join(sep);
+}
+
+function externalPdfPlaceholder(descriptor) {
+    try {
+        var canvas = document.createElement("canvas");
+        canvas.width = 800;
+        canvas.height = 600;
+        var context = canvas.getContext("2d");
+        context.fillStyle = "#f2f2f2";
+        context.fillRect(0, 0, 800, 600);
+        context.strokeStyle = "#c0c0c0";
+        context.lineWidth = 4;
+        context.strokeRect(12, 12, 776, 576);
+        context.fillStyle = "#666666";
+        context.textAlign = "center";
+        context.font = "28px sans-serif";
+        context.fillText("PDF page unavailable", 400, 280);
+        context.font = "18px sans-serif";
+        context.fillText((descriptor && descriptor.path ? descriptor.path : "") + " — page " + (descriptor && descriptor.page ? descriptor.page : 1), 400, 320);
+        return canvas.toDataURL("image/png");
+    } catch (error) {
+        return "";
+    }
+}
+
+async function loadExternalPdfDocument(absolutePath) {
+    if (!lithicPdfDocumentCache[absolutePath]) {
+        lithicPdfDocumentCache[absolutePath] = lithicTauriInvoke("read_file_base64", { path: absolutePath }).then(function(base64) {
+            return openPdfWithPdfJs(base64ToArrayBuffer(base64), absolutePath, function() {});
+        });
+    }
+    return lithicPdfDocumentCache[absolutePath];
+}
+
+async function resolveExternalPdfPage(descriptor) {
+    if (!descriptor || !descriptor.path) {
+        return externalPdfPlaceholder(descriptor);
+    }
+    var lithPath = typeof window !== "undefined" ? window.__LITHIC_LITH_PATH__ : "";
+    var absolute = lithicTauriAvailable() ? lithicResolveRelativePath(lithPath, descriptor.path) : "";
+    if (!absolute) {
+        return externalPdfPlaceholder(descriptor);
+    }
+    var pageNumber = descriptor.page || 1;
+    var rotation = descriptor.rotation;
+    var key = absolute + "|" + pageNumber + "|" + (rotation === undefined ? "auto" : rotation);
+    if (!lithicPdfPageCache[key]) {
+        lithicPdfPageCache[key] = (async function() {
+            try {
+                var pdf = await loadExternalPdfDocument(absolute);
+                var page = await pdf.getPage(pageNumber);
+                var appliedRotation = (((rotation === undefined ? (page.rotate || 0) : rotation) % 360) + 360) % 360;
+                var viewport = page.getViewport({ scale: 2.0, rotation: appliedRotation });
+                var canvas = document.createElement("canvas");
+                canvas.width = Math.round(viewport.width);
+                canvas.height = Math.round(viewport.height);
+                var context = canvas.getContext("2d");
+                await page.render({ canvasContext: context, viewport: viewport }).promise;
+                return canvas.toDataURL("image/webp", 0.75);
+            } catch (error) {
+                return externalPdfPlaceholder(descriptor);
+            }
+        })();
+    }
+    return lithicPdfPageCache[key];
 }
 
 function generateWhiteboardData(images) {
@@ -61,14 +285,19 @@ function generateWhiteboardData(images) {
             bindings: {}
         };
 
-        // Add asset
+        // Add asset. An external PDF page keeps a relative reference instead of a data URI;
+        // the whiteboard fills src with rendered pixels in memory when the board opens.
+        var externalPdf = img.lithicExternalPdf || null;
         assets[uuidAsset] = {
             id: uuidAsset,
             type: "image",
-            fileName: img.filename,
-            src: img.dataUri,
+            fileName: img.filename || ("page_" + i + ".webp"),
+            src: externalPdf ? "" : img.dataUri,
             size: [img.width, img.height]
         };
+        if (externalPdf) {
+            assets[uuidAsset].lithicExternalPdf = externalPdf;
+        }
 
         // Add shape to page
         pages[uuidPage].shapes[uuidShape] = {
@@ -329,44 +558,13 @@ function uprightTurn(readings) {
  * serves both and the two cannot drift.
  */
 async function readPdfPages(arrayBuffer, fileName, setProgress) {
-    const pdfjsLib = require("$:/plugins/lithic/lithic-import-handler/pdf.js");
-    
-    // --- Worker Configuration ---
-    if (!globalThis.pdfjsWorker) {
-        var workerText = $tw.wiki.getTiddlerText("$:/plugins/lithic/lithic-import-handler/pdf.worker.js");
-        if (workerText) {
-            (new Function(workerText))();
-        }
-    }
-    if (pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = "data:application/javascript,";
-    }
-
-    setProgress("Converting " + fileName + " — loading PDF...");
-    
-    const loadingTask = pdfjsLib.getDocument({ 
-        data: arrayBuffer,
-        isEvalSupported: false,
-        disableStream: true,
-        disableAutoFetch: true
-    });
-    
-    const pdf = await loadingTask.promise;
+    const pdf = await openPdfWithPdfJs(arrayBuffer, fileName, setProgress);
     const images = [];
     var texts = [];
 
     // Which way the document is written, read before a single page is drawn so that every page is
     // rendered once, at the angle this answers.
-    setProgress("Converting " + fileName + " — reading the page direction...");
-    var readings = [];
-    for (var sampled = 1; sampled <= pdf.numPages && readings.length < READING_SAMPLE; sampled++) {
-        var sampledPage = await pdf.getPage(sampled);
-        var reading = pageReading(await sampledPage.getTextContent(), sampledPage.rotate);
-        if (reading.weight) {
-            readings.push(reading);
-        }
-    }
-    var turn = uprightTurn(readings);
+    var turn = await readDocumentTurn(pdf, fileName, setProgress);
 
     for (let i = 1; i <= pdf.numPages; i++) {
         setProgress("Converting " + fileName + " — rendering page " + i + "/" + pdf.numPages + "...");
@@ -409,12 +607,74 @@ async function readPdfPages(arrayBuffer, fileName, setProgress) {
     return { pages: images, texts: texts };
 }
 
+/** Page sizes and text only: the external-reference import does not rasterize until display. */
+async function readPdfMetadata(arrayBuffer, fileName, setProgress) {
+    var progress = typeof setProgress === "function" ? setProgress : function() {};
+    const pdf = await openPdfWithPdfJs(arrayBuffer, fileName, setProgress);
+    var turn = await readDocumentTurn(pdf, fileName, setProgress);
+    var pages = [];
+    var texts = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+        progress("Reading " + fileName + " — page " + i + "/" + pdf.numPages + "...");
+        const page = await pdf.getPage(i);
+        const appliedRotation = (((page.rotate || 0) + turn) % 360 + 360) % 360;
+        const viewport = page.getViewport({ scale: 2.0, rotation: appliedRotation });
+        pages.push({
+            filename: "page_" + i + ".webp",
+            width: viewport.width,
+            height: viewport.height,
+            page: i,
+            rotation: appliedRotation
+        });
+        var textContent = await page.getTextContent();
+        var pageText = textContent.items
+            .map(function(item) { return item.str; })
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+        if (pageText) {
+            texts.push({ page: i, text: pageText });
+        }
+    }
+    return { pages: pages, texts: texts };
+}
+
+/**
+ * One PDF as pages, choosing the reference form when Tauri and the slider allow it. Falls back to
+ * rendered WebP pages whenever the path cannot be made relative or the reference cannot be used.
+ */
+async function readPdfDocument(arrayBuffer, fileName, setProgress, options) {
+    var sourcePath = options && (options.sourcePath || options.path);
+    var external = await resolveExternalPdfPath(arrayBuffer, fileName, sourcePath);
+    if (external) {
+        try {
+            var meta = await readPdfMetadata(arrayBuffer, fileName, setProgress);
+            meta.pages.forEach(function(page) {
+                page.lithicExternalPdf = {
+                    path: external.path,
+                    page: page.page,
+                    rotation: page.rotation
+                };
+            });
+            return {
+                pages: meta.pages,
+                texts: meta.texts,
+                externalPath: external.path
+            };
+        } catch (error) {
+            // The rendered fallback below still produces a usable board.
+        }
+    }
+    var read = await readPdfPages(arrayBuffer, fileName, setProgress);
+    return { pages: read.pages, texts: read.texts };
+}
+
 /**
  * The tiddlers one PDF becomes on its own: a container, the words extracted under it, and the
  * board its pages were drawn on.
  */
-async function convertPdfDataToTiddlers(arrayBuffer, fileName, setProgress) {
-    var read = await readPdfPages(arrayBuffer, fileName, setProgress);
+async function convertPdfDataToTiddlers(arrayBuffer, fileName, setProgress, options) {
+    var read = await readPdfDocument(arrayBuffer, fileName, setProgress, options);
     var images = read.pages;
     var pageTexts = read.texts.map(function(entry) {
         return "#### Page " + entry.page + "\n\n" + entry.text;
@@ -432,7 +692,8 @@ async function convertPdfDataToTiddlers(arrayBuffer, fileName, setProgress) {
         title: containerTitle,
         "stream-list": $tw.utils.stringifyList([txtTitle, wbTitle]),
         "stream-type": "default",
-        text: ""
+        text: "",
+        ...(read.externalPath ? { "external-pdf": read.externalPath } : {})
     });
 
     // Plaintext markdown tiddler
@@ -460,7 +721,8 @@ async function convertPdfDataToTiddlers(arrayBuffer, fileName, setProgress) {
         text: JSON.stringify(payload),
         type: "application/tldr",
         "stream-type": "default",
-        "whiteboard-height": wbHeight
+        "whiteboard-height": wbHeight,
+        ...(read.externalPath ? { "external-pdf": read.externalPath } : {})
     });
 
     return tiddlers;
@@ -839,13 +1101,21 @@ function mergedTextBody(containerTitle, documents) {
  */
 function mergedDocumentTiddlers(documents) {
     var pages = [];
+    var externalPaths = [];
     documents.forEach(function(doc) {
+        if (doc.externalPath && externalPaths.indexOf(doc.externalPath) === -1) {
+            externalPaths.push(doc.externalPath);
+        }
         doc.pages.forEach(function(page, index) {
+            if (page.lithicExternalPdf && externalPaths.indexOf(page.lithicExternalPdf.path) === -1) {
+                externalPaths.push(page.lithicExternalPdf.path);
+            }
             pages.push({
                 filename: page.filename,
                 dataUri: page.dataUri,
                 width: page.width,
                 height: page.height,
+                lithicExternalPdf: page.lithicExternalPdf,
                 name: doc.pages.length > 1 ? doc.title + " " + (index + 1) : doc.title
             });
         });
@@ -857,6 +1127,7 @@ function mergedDocumentTiddlers(documents) {
     var containerTitle = $tw.wiki.generateNewTitle(documents[0].title);
     var tiddlers = [];
     var children = [];
+    var externalField = externalPaths.length === 1 ? externalPaths[0] : (externalPaths.length > 1 ? $tw.utils.stringifyList(externalPaths) : "");
 
     var body = mergedTextBody(containerTitle, documents);
     if (body) {
@@ -879,7 +1150,8 @@ function mergedDocumentTiddlers(documents) {
         text: JSON.stringify(generateWhiteboardData(pages)),
         type: "application/tldr",
         "stream-type": "default",
-        "whiteboard-height": portrait ? "1056px" : "540px"
+        "whiteboard-height": portrait ? "1056px" : "540px",
+        ...(externalField ? { "external-pdf": externalField } : {})
     });
     children.push(boardTitle);
 
@@ -887,7 +1159,8 @@ function mergedDocumentTiddlers(documents) {
         title: containerTitle,
         "stream-list": $tw.utils.stringifyList(children),
         "stream-type": "default",
-        text: ""
+        text: "",
+        ...(externalField ? { "external-pdf": externalField } : {})
     });
     return tiddlers;
 }
@@ -943,6 +1216,8 @@ $tw.lithic.convertDocxToTiddlers = convertDocxToTiddlers;
 // `pdf-open-request.js`: the same readers the one-file paths use, so a selection dropped on the
 // launcher and a double-click cannot produce two different documents.
 $tw.lithic.readPdfPages = readPdfPages;
+$tw.lithic.readPdfDocument = readPdfDocument;
+$tw.lithic.resolveExternalPdfPage = resolveExternalPdfPage;
 $tw.lithic.readPicturePage = readPicturePage;
 $tw.lithic.mergeDocumentTiddlers = mergedDocumentTiddlers;
 // And the confirmation both routes show, so a queued import into a Lith that is already open
@@ -950,6 +1225,12 @@ $tw.lithic.mergeDocumentTiddlers = mergedDocumentTiddlers;
 $tw.lithic.reportImportedTitles = reportImportedTitles;
 
 exports.startup = function() {
+    // Whether this window is the desktop app, published for Settings to show the PDF reference
+    // toggle only where it has an effect. `$:/temp` keeps this out of saved files.
+    $tw.wiki.addTiddler(new $tw.Tiddler({
+        title: "$:/temp/lithic/is-tauri",
+        text: lithicTauriAvailable() ? "yes" : "no"
+    }));
     var alertTitle = "$:/temp/alerts/lithic-import-progress";
     function setProgress(msg) {
         $tw.wiki.addTiddler(new $tw.Tiddler({
@@ -1124,12 +1405,13 @@ exports.startup = function() {
                     var documents = [];
                     for (const file of together) {
                         if (pdfFiles.includes(file)) {
-                            var pdfRead = await readPdfPages(await file.arrayBuffer(), file.name, setProgress);
+                            var pdfRead = await readPdfDocument(await file.arrayBuffer(), file.name, setProgress, { sourcePath: file.path });
                             documents.push({
                                 title: file.name.replace(/\.pdf$/i, ""),
                                 fileName: file.name,
                                 pages: pdfRead.pages,
-                                texts: pdfRead.texts
+                                texts: pdfRead.texts,
+                                externalPath: pdfRead.externalPath
                             });
                         } else {
                             setProgress("Converting " + file.name + " to whiteboard...");
@@ -1156,7 +1438,7 @@ exports.startup = function() {
 
                 for (const file of (asOne ? [] : pdfFiles)) {
                     const arrayBuffer = await file.arrayBuffer();
-                    const tiddlers = await convertPdfDataToTiddlers(arrayBuffer, file.name, setProgress);
+                    const tiddlers = await convertPdfDataToTiddlers(arrayBuffer, file.name, setProgress, { sourcePath: file.path });
                     
                     // Add tiddlers to the wiki
                     for (const fields of tiddlers) {

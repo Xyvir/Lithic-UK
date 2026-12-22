@@ -1,7 +1,7 @@
+title: $:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/WhiteBoard
+tags: $:/tags/Layout
 description: show `application/tldr` type tiddlers in full screen whiteboard
 name: White Board
-tags: $:/tags/Layout
-title: $:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/WhiteBoard
 
 \whitespace trim
 \define containerClasses()
@@ -29,12 +29,12 @@ body { overflow-x: hidden; }
 
 <main class="tw-whiteboard-layout-main-area">
 	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="nomatch" text="">
-		<$whiteboard tiddler={{$:/state/Whiteboard/PageLayout/tiddler}} height="100vh" />
+		<$whiteboard tiddler={{$:/state/Whiteboard/PageLayout/tiddler}} height="100vh" showSave="yes" />
 	</$reveal>
 	<!-- default value, when first opened, select widget's state tiddler is empty, but default value filter gives a value, we show that tiddler -->
 	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="match" text="">
 		<$list filter='[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]'>
-			<$whiteboard tiddler={{{[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]}}} height="100vh" />
+			<$whiteboard tiddler={{{[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]}}} height="100vh" showSave="yes" />
 		</$list>
 	</$reveal>
 	<!-- Floating Comptext UI -->
@@ -59,6 +59,29 @@ body { overflow-x: hidden; }
 		</div>
 	</$reveal>
 </main>
+
+<$reveal state="$:/temp/Whiteboard/PageLayout/print" type="nomatch" text="">
+	<div class="lithic-wb-print-view">
+		<$let printBoard={{{ [[$:/temp/Whiteboard/PageLayout/print]get[text]] }}} printHeight={{{ [<printBoard>get[whiteboard-height]] ~[[540px]] }}}>
+			<div class="lithic-wb-print-bar">
+				<span class="lithic-wb-print-title"><$text text=<<printBoard>>/></span>
+				<span class="lithic-wb-print-actions">
+					<$button tooltip="Print">
+						{{$:/core/images/print-button}} Print
+						<$action-print-river delay="300" />
+					</$button>
+					<$button tooltip="Back to board">
+						Close
+						<$action-deletetiddler $tiddler="$:/temp/Whiteboard/PageLayout/print" />
+					</$button>
+				</span>
+			</div>
+			<div class="lithic-wb-print-pages">
+				<$macrocall $name="print-pages" source=<<printBoard>> height=<<printHeight>> />
+			</div>
+		</$let>
+	</div>
+</$reveal>
 
 <!-- put this below main, so nav bar is layered on top of the main. In UI, this nav in on the top of the page. -->
 <nav class="tw-whiteboard-layout-top-bar">
@@ -148,21 +171,15 @@ body { overflow-x: hidden; }
 		{{$:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/CreateNewTiddlerPopup}}
 	</$reveal>
 
-	<span class="lithic-wb-save-btn">
-		<$button tooltip="Print Sequential Whiteboard" class="tc-btn-invisible">
+	<span class="lithic-wb-print-btn">
+		<$button tooltip="Print whiteboard" class="tc-btn-invisible">
 			{{$:/core/images/print-button}}
 			<$vars currentBoard={{{ [[$:/state/Whiteboard/PageLayout/tiddler]get[text]] ~[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]] }}}>
-				<$vars wbHeight={{{ [<currentBoard>get[whiteboard-height]] ~[[540px]] }}}>
-					<$action-setfield $tiddler="$:/layout" text="" />
-					<$action-setfield $tiddler="$:/StoryList" list="" />
-					<$action-setfield $tiddler="Print Sequential Whiteboard" text={{{ [[<<draw-sequential "]] [<currentBoard>] [[" "]] [<wbHeight>] [[">><$trigger-print delay="1000" />]] +[join[]] }}} />
-					<$action-navigate $to="Print Sequential Whiteboard" />
-				</$vars>
+				<$action-setfield $tiddler="$:/temp/Whiteboard/PageLayout/print" text=<<currentBoard>>/>
 			</$vars>
 		</$button>
 	</span>
 
-	<span class="lithic-wb-save-btn">{{$:/core/ui/Buttons/save-wiki}}</span>
 </nav>
 
 {{$:/plugins/tobibeer/preview/popups}}
@@ -172,7 +189,7 @@ body { overflow-x: hidden; }
 	it is wide and the 400px top bar has no room for its controls. So instead
 	of letting the board half-render, this gate covers the viewport and asks
 	for a rotation. It is hidden everywhere else, desktops included (see
-	$:/Lithic/Patches/Whiteboard/LandscapeGate), and carries an exit so a
+	the WhiteBoardLayout.css stylesheet), and carries an exit so a
 	portrait visitor is never trapped in the layout. -->
 <div class="lithic-wb-rotate-gate">
 	<svg class="lithic-wb-rotate-gate-glyph" width="72" height="72" viewBox="0 0 64 64" aria-hidden="true" focusable="false">

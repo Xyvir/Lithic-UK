@@ -113,9 +113,13 @@ var ALLOWLIST = [
     reason: 'PDF.js render options: documents render light-on-white as authored, independent of the wiki palette.'
   },
   {
-    file: /lithic-patch-whiteboard\/\$__Lithic_Patches_Whiteboard_ActionDispatchPaste\.js\.tid/,
+    file: /lithic-whiteboard\/\$__plugins_linonetwo_tw-whiteboard_lithic_action-dispatch-paste\.js\.tid/,
     line: /"black"/,
     reason: 'Whiteboard paste dispatch leaves the widget default (document ink) alone rather than re-theming pasted content.'
+  },
+  {
+    file: /lithic-whiteboard\/\$__plugins_linonetwo_tw-whiteboard_widget\.js\.tid/,
+    reason: 'Nativized whiteboard bundle (the LinOnetwo TiddlyWiki port of an older tldraw, MIT). Its colour tables are tldraw document defaults and tool-panel styles, not wiki chrome.'
   },
   {
     file: /ephemeral-runner\/\$__plugins_xyvir_ephemeral-runner_action-ephemeral\.js\.tid/,

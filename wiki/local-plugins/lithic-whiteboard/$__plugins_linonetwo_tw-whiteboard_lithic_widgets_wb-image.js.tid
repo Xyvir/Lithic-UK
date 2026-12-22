@@ -1,0 +1,288 @@
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/widgets/wb-image.js
+type: application/javascript
+module-type: widget
+
+/*\
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/widgets/wb-image.js
+type: application/javascript
+module-type: widget
+
+A widget to extract and display an image from a whiteboard's internal JSON assets.
+The `page` attribute selects a page (1-based number, page id, or page name) and
+shows an image on that page instead of the first image in the whole document.
+\*/
+(function(){
+
+/*jslint node: true, browser: true */
+/*global $tw: false */
+"use strict";
+
+var Widget = require("$:/core/modules/widgets/widget.js").widget;
+
+var WbImageWidget = function(parseTreeNode,options) {
+	this.initialise(parseTreeNode,options);
+};
+
+/*
+Inherit from the base widget class
+*/
+WbImageWidget.prototype = new Widget();
+
+function orderedPages(documentObj) {
+	var pages = documentObj && documentObj.pages;
+	if (!pages || typeof pages !== "object") {
+		return [];
+	}
+	var entries = [];
+	Object.keys(pages).forEach(function(id, index) {
+		var page = pages[id] || {};
+		entries.push({
+			id: id,
+			page: page,
+			index: index,
+			childIndex: typeof page.childIndex === "number" ? page.childIndex : 0
+		});
+	});
+	entries.sort(function(a, b) {
+		if (a.childIndex !== b.childIndex) {
+			return a.childIndex - b.childIndex;
+		}
+		return a.index - b.index;
+	});
+	return entries;
+}
+
+function pageImageAssets(page, assets) {
+	var shapes = page && page.shapes;
+	if (!shapes || typeof shapes !== "object") {
+		return [];
+	}
+	var entries = [];
+	Object.keys(shapes).forEach(function(id, index) {
+		var shape = shapes[id] || {};
+		entries.push({
+			shape: shape,
+			index: index,
+			childIndex: typeof shape.childIndex === "number" ? shape.childIndex : 0
+		});
+	});
+	entries.sort(function(a, b) {
+		if (a.childIndex !== b.childIndex) {
+			return a.childIndex - b.childIndex;
+		}
+		return a.index - b.index;
+	});
+	var result = [];
+	entries.forEach(function(entry) {
+		var shape = entry.shape;
+		var assetId = shape.assetId || (shape.props && shape.props.assetId);
+		if (!assetId) {
+			return;
+		}
+		var asset = assets[assetId];
+		if (asset && (asset.type === "image" || asset.lithicExternalPdf)) {
+			result.push(asset);
+		}
+	});
+	return result;
+}
+
+/*
+Render this widget into the DOM
+*/
+WbImageWidget.prototype.render = function(parent,nextSibling) {
+	this.parentDomNode = parent;
+	this.computeAttributes();
+	this.execute();
+
+	var imgNode = this.document.createElement("img");
+	if(this.width && this.height) {
+		// Width and height together are bounds, not a fixed size: setting both
+		// as attributes stretches the image away from its original aspect
+		// ratio ({{board}} transclusion passes the stored whiteboard-height
+		// alongside the width). Max bounds on auto edges keep the bitmap inside
+		// both while preserving its own proportions.
+		imgNode.style.maxWidth = this.width;
+		imgNode.style.maxHeight = this.height;
+		imgNode.style.width = "auto";
+		imgNode.style.height = "auto";
+	} else {
+		if(this.width) {
+			imgNode.setAttribute("width", this.width);
+		}
+		if(this.height) {
+			imgNode.setAttribute("height", this.height);
+		}
+	}
+	if(this.className) {
+		imgNode.className = this.className;
+	}
+
+	var image = this.extractImage();
+	if(image && image.src) {
+		imgNode.setAttribute("src", image.src);
+	} else if(image && image.external) {
+		imgNode.setAttribute("alt", "Loading whiteboard image...");
+		this.resolveExternalImage(imgNode, image.external);
+	} else {
+		this.markNotFound(imgNode);
+	}
+
+	parent.insertBefore(imgNode,nextSibling);
+	this.domNodes.push(imgNode);
+};
+
+WbImageWidget.prototype.markNotFound = function(imgNode) {
+	imgNode.removeAttribute("src");
+	imgNode.setAttribute("alt", "Whiteboard image not found");
+	imgNode.style.border = "1px dashed var(--lithic-c-code-warn)";
+	imgNode.style.display = "inline-block";
+	if (!this.width) imgNode.style.width = "100px";
+	if (!this.height) imgNode.style.height = "100px";
+};
+
+WbImageWidget.prototype.resolveExternalImage = function(imgNode, external) {
+	var resolver = $tw.lithic && $tw.lithic.resolveExternalPdfPage;
+	var self = this;
+	if (typeof resolver !== "function") {
+		this.markNotFound(imgNode);
+		return;
+	}
+	Promise.resolve(resolver(external)).then(function(src) {
+		if (self.domNodes.indexOf(imgNode) === -1) {
+			return;
+		}
+		if (src) {
+			imgNode.removeAttribute("alt");
+			imgNode.style.border = "";
+			imgNode.setAttribute("src", src);
+		} else {
+			self.markNotFound(imgNode);
+		}
+	}, function() {
+		if (self.domNodes.indexOf(imgNode) !== -1) {
+			self.markNotFound(imgNode);
+		}
+	});
+};
+
+WbImageWidget.prototype.resolvePage = function(pages, selector) {
+	selector = String(selector || "").trim();
+	if (!selector) {
+		return null;
+	}
+	if (/^\d+$/.test(selector)) {
+		var pageNumber = parseInt(selector, 10);
+		return pageNumber >= 1 ? (pages[pageNumber - 1] || null) : null;
+	}
+	var byId = null;
+	var byName = null;
+	for (var i = 0; i < pages.length; i++) {
+		if (!byId && pages[i].id === selector) {
+			byId = pages[i];
+		}
+		if (!byName && pages[i].page && pages[i].page.name === selector) {
+			byName = pages[i];
+		}
+	}
+	return byId || byName;
+};
+
+WbImageWidget.prototype.selectAsset = function(documentObj, assets) {
+	if (this.page) {
+		var pages = orderedPages(documentObj);
+		var selected = this.resolvePage(pages, this.page);
+		if (!selected) {
+			return null;
+		}
+		var candidates = pageImageAssets(selected.page, assets);
+		for (var i = 0; i < candidates.length; i++) {
+			var candidate = candidates[i];
+			if (this.imageName && candidate.fileName !== this.imageName) {
+				continue;
+			}
+			if (this.assetId && candidate.id !== this.assetId) {
+				continue;
+			}
+			return candidate;
+		}
+		return null;
+	}
+	for (var id in assets) {
+		var asset = assets[id];
+		if (asset && asset.type === "image") {
+			if (this.imageName && asset.fileName === this.imageName) {
+				return asset;
+			}
+			if (this.assetId && asset.id === this.assetId) {
+				return asset;
+			}
+		}
+	}
+	// If neither name nor assetId provided, fallback to the FIRST image found
+	if (!this.imageName && !this.assetId) {
+		for (var firstId in assets) {
+			if (assets[firstId] && assets[firstId].type === "image") {
+				return assets[firstId];
+			}
+		}
+	}
+	return null;
+};
+
+WbImageWidget.prototype.extractImage = function() {
+	var tiddler = this.wiki.getTiddler(this.boardTitle);
+	if (!tiddler || !tiddler.fields.text) return null;
+	try {
+		var doc = JSON.parse(tiddler.fields.text);
+		if (doc && doc.document) {
+			var assets = doc.document.assets || {};
+			var asset = this.selectAsset(doc.document, assets);
+			if (!asset) {
+				return null;
+			}
+			if (asset.src) {
+				return {src: asset.src};
+			}
+			if (asset.lithicExternalPdf) {
+				return {external: asset.lithicExternalPdf};
+			}
+		}
+	} catch(e) {
+		console.error("WbImageWidget parse error", e);
+	}
+	return null;
+};
+
+/*
+Compute the internal state of the widget
+*/
+WbImageWidget.prototype.execute = function() {
+	var boardTitle = this.getAttribute("board", this.getVariable("currentTiddler"));
+	if (boardTitle && boardTitle.startsWith("[[") && boardTitle.endsWith("]]")) {
+		boardTitle = boardTitle.substring(2, boardTitle.length - 2);
+	}
+	this.boardTitle = boardTitle;
+	this.imageName = this.getAttribute("name");
+	this.assetId = this.getAttribute("assetId");
+	this.page = this.getAttribute("page");
+	this.width = this.getAttribute("width", "80%");
+	this.height = this.getAttribute("height");
+	this.className = this.getAttribute("class");
+};
+
+/*
+Selectively refreshes the widget if needed. Returns true if the widget or any of its children needed re-rendering
+*/
+WbImageWidget.prototype.refresh = function(changedTiddlers) {
+	var changedAttributes = this.computeAttributes();
+	if(changedAttributes.board || changedAttributes.name || changedAttributes.assetId || changedAttributes.page || changedAttributes.width || changedAttributes.height || changedAttributes["class"] || changedTiddlers[this.boardTitle]) {
+		this.refreshSelf();
+		return true;
+	}
+	return false;
+};
+
+exports["wb-image"] = WbImageWidget;
+
+})();

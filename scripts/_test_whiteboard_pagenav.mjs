@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Headless validation of the whiteboard prev/next page navigation buttons
- * (Lithic/Patches/Whiteboard/PageNav.js + PageNavStyle).
+ * (PageMenu in $:/plugins/linonetwo/tw-whiteboard/widget.js + widget.css).
  *
  * Boots the built monolith (src/lithic.html) with the two page-nav tiddlers
  * injected into the store (written to scratch/), opens the REAL whiteboard
@@ -27,23 +27,10 @@ import path from "node:path";
 import puppeteer from "puppeteer";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SRC = path.join(ROOT, "src", "lithic.html");
-const TIDS = [
-  path.join(
-    ROOT,
-    "wiki",
-    "local-plugins",
-    "lithic-patch-whiteboard",
-    "$__Lithic_Patches_Whiteboard_PageNav.js.tid"
-  ),
-  path.join(
-    ROOT,
-    "wiki",
-    "local-plugins",
-    "lithic-patch-whiteboard",
-    "$__Lithic_Patches_Whiteboard_PageNavStyle.css.tid"
-  )
-];
+const SRC = process.env.ARTIFACT
+  ? path.resolve(ROOT, process.env.ARTIFACT)
+  : path.join(ROOT, "src", "lithic.html");
+const TIDS = [];
 const OUT = path.join(ROOT, "scratch", "_test_whiteboard-pagenav.html");
 
 /** Parse a .tid file into { fields, body }. */
@@ -142,8 +129,8 @@ const TEST_JS = `
 
     var LAYOUT = "$:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/WhiteBoard";
     var STATE = "$:/state/Whiteboard/PageLayout/tiddler";
-    var MODULE = "$:/Lithic/Patches/Whiteboard/PageNav.js";
-    var STYLE = "$:/Lithic/Patches/Whiteboard/PageNavStyle";
+    var MODULE = "$:/plugins/linonetwo/tw-whiteboard/widget.js";
+    var STYLE = "$:/plugins/linonetwo/tw-whiteboard/widget.css";
 
     function canvasEl() {
         return document.querySelector(".tw-whiteboard-tldraw-container .tl-canvas") ||
@@ -181,6 +168,12 @@ const TEST_JS = `
         check("board-mounted", !!canvas, canvas ? "" : "no tldraw container after 60s");
         if (!canvas) { finish(); return; }
 
+        var saveBtn = await waitFor(function() { return document.querySelector(".tw-whiteboard-layout-main-area #TD-Save"); }, 10000, "save button");
+        check("save-button-rendered", !!saveBtn);
+        var mediaBtn = await waitFor(function() { return document.querySelector("#TD-PrimaryTools-Image"); }, 10000, "media button");
+        check("media-icon-rendered", !!mediaBtn && mediaBtn.textContent.trim() === "$:>/" && !mediaBtn.querySelector("svg"),
+            mediaBtn ? "text=" + JSON.stringify(mediaBtn.textContent.trim()) : "missing");
+
         var trigger = await waitFor(triggerEl, 10000, "page dropdown");
         check("page-dropdown-present", !!trigger, trigger ? "label=" + pageLabel() : "");
         if (!trigger) { finish(); return; }
@@ -200,15 +193,12 @@ const TEST_JS = `
             next.classList.contains("lithic-wb-page-next");
         check("buttons-right-of-dropdown", orderOk);
 
-        // Both glyphs are always in the DOM; the visible one is chosen by CSS
-        // (:disabled). Report which is actually shown via computed display.
+        // The button renders a dot when disabled and a chevron when enabled.
         function glyphOf(btn) {
             if (!btn) return null;
+            if (btn.querySelector(".lithic-wb-glyph-dot")) return "dot";
             var chev = btn.querySelector(".lithic-wb-glyph-chevron");
-            var dot = btn.querySelector(".lithic-wb-glyph-dot");
-            var dotShown = dot ? getComputedStyle(dot).display !== "none" : false;
-            if (dotShown) return "dot";
-            var poly = chev ? chev.querySelector("polyline") : null;
+            var poly = chev ? chev.querySelector("polyline") : btn.querySelector("polyline");
             if (poly) return poly.getAttribute("points");
             return "none";
         }

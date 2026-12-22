@@ -129,6 +129,95 @@ fn read_file_base64(app: tauri::AppHandle, path: String) -> Result<String, Strin
     platform::read_document_base64(&app, &path)
 }
 
+/// A target file's path relative to the folder holding a Lith, with forward slashes.
+///
+/// External PDF pages store this relative path instead of an absolute one, so moving a folder
+/// with its `.lith` and PDFs together keeps every board working. Returns an error when the two
+/// paths do not share a root (different Windows drives, or a phone's content:// reference).
+fn relative_between_lith_and_target(lith_path: &Path, target_path: &Path) -> Option<String> {
+    let from_dir = lith_path.parent()?;
+    let from = fs::canonicalize(from_dir).unwrap_or_else(|_| from_dir.to_path_buf());
+    let target = fs::canonicalize(target_path).unwrap_or_else(|_| target_path.to_path_buf());
+    let from_comps: Vec<_> = from.components().collect();
+    let target_comps: Vec<_> = target.components().collect();
+    if from_comps.is_empty() || target_comps.is_empty() {
+        return None;
+    }
+    let mut common = 0;
+    while common < from_comps.len() && common < target_comps.len() {
+        let same = match (from_comps[common], target_comps[common]) {
+            (std::path::Component::Prefix(a), std::path::Component::Prefix(b)) => a
+                .as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&b.as_os_str().to_string_lossy()),
+            (std::path::Component::RootDir, std::path::Component::RootDir) => true,
+            (std::path::Component::CurDir, std::path::Component::CurDir) => true,
+            (std::path::Component::Normal(a), std::path::Component::Normal(b)) => {
+                let left = a.to_string_lossy();
+                let right = b.to_string_lossy();
+                if cfg!(windows) {
+                    left.eq_ignore_ascii_case(&right)
+                } else {
+                    left == right
+                }
+            }
+            _ => false,
+        };
+        if !same {
+            break;
+        }
+        common += 1;
+    }
+    let rooted = |component: &std::path::Component| {
+        matches!(
+            component,
+            std::path::Component::Prefix(_) | std::path::Component::RootDir
+        )
+    };
+    if (rooted(&from_comps[0]) || rooted(&target_comps[0])) && common == 0 {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for _ in common..from_comps.len() {
+        parts.push("..".to_string());
+    }
+    for component in &target_comps[common..] {
+        match component {
+            std::path::Component::Normal(name) => parts.push(name.to_string_lossy().into_owned()),
+            _ => return None,
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts.join("/"))
+}
+
+#[tauri::command]
+fn lith_relative_path(lith_path: String, target_path: String) -> Result<String, String> {
+    relative_between_lith_and_target(Path::new(&lith_path), Path::new(&target_path))
+        .ok_or_else(|| format!("{} is not on the same filesystem as {}", target_path, lith_path))
+}
+
+/// The file of this name sitting beside a Lith, when it has the expected byte length.
+///
+/// A PDF dropped onto the page carries no absolute path in the browser's File object, so the
+/// importer asks whether the dropped file is the Lith's sibling. A name that tries to walk out of
+/// the folder, or a file of another size, is refused and the import stays embedded.
+#[tauri::command]
+fn lith_sibling_path(lith_path: String, name: String, size: u64) -> Option<String> {
+    if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return None;
+    }
+    let dir = Path::new(&lith_path).parent()?;
+    let candidate = dir.join(&name);
+    let meta = fs::metadata(&candidate).ok()?;
+    if !meta.is_file() || meta.len() != size {
+        return None;
+    }
+    Some(candidate.to_string_lossy().into_owned())
+}
+
 /// The name a document goes by, for a row that has to show one.
 ///
 /// The launcher's pending panel is what asks: a file another app handed over is a row named after
@@ -3681,6 +3770,8 @@ pub fn run() {
             lith_modified_times,
             lith_file_stamp,
             read_file_base64,
+            lith_relative_path,
+            lith_sibling_path,
             document_name,
             import_lith_target,
             pdf_lith_target,

@@ -7,8 +7,8 @@
  * anchored below the trigger, so on the full-screen whiteboard layout its
  * bottom ~44px is permanently off-screen - the internal scrollbar can never
  * bring the last item ("Create page") above the fold, making it unclickable.
- * The patch ($:/Lithic/Patches/Whiteboard/PageMenuOverflow) overrides the
- * panel's max-height with radix's own --radix-dropdown-menu-content-
+ * The whiteboard widget stylesheet ($:/plugins/linonetwo/tw-whiteboard/widget.css)
+ * overrides the panel's max-height with radix's own --radix-dropdown-menu-content-
  * available-height, which is exactly the viewport space below the trigger.
  *
  * This test boots the built monolith (src/lithic.html) with the patch
@@ -25,16 +25,10 @@ import path from "node:path";
 import puppeteer from "puppeteer";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SRC = path.join(ROOT, "src", "lithic.html");
-const TIDS = [
-  path.join(
-    ROOT,
-    "wiki",
-    "local-plugins",
-    "lithic-patch-whiteboard",
-    "$__Lithic_Patches_Whiteboard_PageMenuOverflow.css.tid"
-  )
-];
+const SRC = process.env.ARTIFACT
+  ? path.resolve(ROOT, process.env.ARTIFACT)
+  : path.join(ROOT, "src", "lithic.html");
+const TIDS = [];
 const OUT = path.join(ROOT, "scratch", "_test_whiteboard-dropdown-overflow.html");
 
 /** Parse a .tid file into { fields, body }. */
@@ -115,7 +109,7 @@ const TEST_JS = `
 
     var LAYOUT = "$:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/WhiteBoard";
     var STATE = "$:/state/Whiteboard/PageLayout/tiddler";
-    var STYLE = "$:/Lithic/Patches/Whiteboard/PageMenuOverflow";
+    var STYLE = "$:/plugins/linonetwo/tw-whiteboard/widget.css";
 
     async function waitFor(fn, ms, what) {
         var deadline = Date.now() + ms;

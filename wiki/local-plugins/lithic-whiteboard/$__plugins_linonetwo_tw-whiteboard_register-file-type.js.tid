@@ -1,0 +1,5 @@
+title: $:/plugins/linonetwo/tw-whiteboard/register-file-type.js
+type: application/javascript
+module-type: startup
+
+$tw.utils.registerFileType('application/tldr', 'utf8', '.tldr');

@@ -3808,7 +3808,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
    */
   async function importIntoBlankLith(source: string, sourceName: string, kind: ImportKind) {
     const base64 = await tauriInvoke<string>('read_file_base64', { path: source });
-    (window as any)[IMPORT_REQUEST[kind]] = { filename: sourceName, base64 };
+    (window as any)[IMPORT_REQUEST[kind]] = { filename: sourceName, base64, path: source };
     const name = importLithName(sourceName);
     lithText = '';
     fileName = name;
@@ -3967,7 +3967,8 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     const base64 = await tauriInvoke<string>('read_file_base64', { path: sourcePath });
     (window as any)[IMPORT_REQUEST[kind]] = {
       filename: sourceName,
-      base64
+      base64,
+      path: sourcePath
     };
     lithText = '';
     fileName = lithName;
@@ -4120,7 +4121,12 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     if (Object.values(IMPORT_REQUEST).some((key) => Boolean((window as any)[key]))) return;
     const files = [];
     for (const entry of pendingFiles) {
-      files.push({ filename: entry.file.name, base64: await fileBase64(entry.file) });
+      const sourcePath = (entry.file as File & { path?: string }).path;
+      files.push({
+        filename: entry.file.name,
+        base64: await fileBase64(entry.file),
+        ...(typeof sourcePath === 'string' && sourcePath ? { path: sourcePath } : {})
+      });
     }
     (window as any)[IMPORT_FILES_REQUEST] = { files, openBoard: startingEmpty };
   }

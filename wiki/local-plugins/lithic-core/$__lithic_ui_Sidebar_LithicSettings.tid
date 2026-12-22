@@ -20,6 +20,9 @@ type: text/vnd.tiddlywiki
   <<lithicSettingsToggle target:"$:/config/WikiParserRules/Inline/wikilink" label:"Camel case links" default:"disable" reload:"yes" on:"enable" off:"disable" hint:"(takes effect after reload)">>
   <<lithicSettingsToggle target:"$:/themes/nico/notebook/options/stickytitles" label:"Sticky titles" default:"yes">>
   <<lithicSettingsToggle target:"$:/config/lithic/sticky-pill-bar" label:"Sticky backlink bar" default:"yes" hint:"(mobile only)">>
+  <$reveal type="match" state="$:/temp/lithic/is-tauri" text="yes">
+    <<lithicSettingsToggle target:"$:/config/lithic/embed-pdf-pages" label:"Embed PDFs instead of External Reference" default:"no" hint:"(next PDF import)">>
+  </$reveal>
   <$reveal type="match" state="$:/state/lithic/ephemeral-runner/mode" text="self-host">
     <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Private Ephemeral Runner" default:"yes" hint:"(takes effect immediately)">>
   </$reveal>

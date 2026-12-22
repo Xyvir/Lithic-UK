@@ -1,4 +1,4 @@
-title: $:/Lithic/Filters/PruneWhiteboard.js
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/whiteboard-page-filter.js
 type: application/javascript
 module-type: filteroperator
 

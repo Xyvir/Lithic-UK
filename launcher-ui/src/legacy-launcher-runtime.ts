@@ -1556,9 +1556,16 @@ export function buildEngineHtml(
     // root tiddler injected by the scratch mount.
     html = injectEngineGlobals(html, { __LITHIC_SCRATCH_ROOT__: scratchRootTitle(handoff.name) });
   }
+  // The Lith's own path lets the PDF importer store relative external references beside it.
+  // An unsaved new Lith has no path, so its imports stay embedded until a file exists.
+  const pathGlobals: Record<string, string> = handoff.path
+    ? { __LITHIC_LITH_PATH__: handoff.path }
+    : {};
   // Last, so the guard and the link bootstrap sit closest to the boot script the mount also
   // injects ahead of.
-  return injectMountedLinkBootstrap(injectMountedCloseGuard(injectEngineGlobals(html, engineGlobals)));
+  return injectMountedLinkBootstrap(
+    injectMountedCloseGuard(injectEngineGlobals(html, { ...pathGlobals, ...engineGlobals }))
+  );
 }
 
 export async function bootLegacyWiki(

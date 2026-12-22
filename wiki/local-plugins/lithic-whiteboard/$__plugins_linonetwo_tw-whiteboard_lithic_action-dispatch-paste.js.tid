@@ -1,9 +1,9 @@
-title: $:/Lithic/Patches/Whiteboard/ActionDispatchPaste.js
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/action-dispatch-paste.js
 type: application/javascript
 module-type: widget
 
 /*\
-title: $:/Lithic/Patches/Whiteboard/ActionDispatchPaste.js
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/action-dispatch-paste.js
 type: application/javascript
 module-type: widget
 
