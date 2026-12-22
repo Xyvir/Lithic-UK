@@ -43,6 +43,20 @@
         "requires-reload": "yes"
     },
     {
+        "created": "20260110200549392",
+        "title": "$:/plugins/linonetwo/tw-whiteboard",
+        "author": "LinOnetwo",
+        "description": "Whiteboard and freehand drawing in the story river, using a TiddlyWiki port of tldraw. Nativized into Lithic with its patches merged in.",
+        "plugin-type": "plugin",
+        "version": "0.3.5",
+        "core-version": ">=5.1.22",
+        "dependents": "$:/plugins/linonetwo/tw-react",
+        "list": "readme",
+        "type": "application/json",
+        "readme": "Tiny little drawing app in TW, using tldraw. Providing diagram widget and whiteboard view. ",
+        "requires-reload": "yes"
+    },
+    {
         "title": "$:/plugins/xyvir/anchors-for-streams",
         "author": "xyvir",
         "description": "Allows for 'anchoring' top-level streams nodes; so you can clone the whole stream and use the anchors to spawn stream independent sibling nodes. ",
@@ -194,20 +208,6 @@
         "version": "0.0.15",
         "modified": "20260110200412717",
         "parent-plugin": "$:/plugins/sq/streams",
-        "plugin-priority": "2",
-        "dependents": "",
-        "type": "application/json",
-        "requires-reload": "yes"
-    },
-    {
-        "created": "20260110200549392",
-        "title": "$:/plugins/xyvir/lithic-patch-whiteboard",
-        "author": "Xyvir",
-        "description": "Integration logic and UI enhancements for whiteboard and freehand drawing tools within the Story River.",
-        "plugin-type": "plugin",
-        "version": "0.0.1",
-        "modified": "20260110230834139",
-        "parent-plugin": "$:/plugins/linonetwo/tw-whiteboard",
         "plugin-priority": "2",
         "dependents": "",
         "type": "application/json",
