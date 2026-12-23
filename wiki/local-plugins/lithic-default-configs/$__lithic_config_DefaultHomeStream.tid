@@ -1,4 +1,4 @@
 title: $:/lithic/config/DefaultHomeStream
-description: Default home section of $:/DefaultTiddlers, shown after any Dogear tiddlers: today's journal tiddler above the top Favorite (or the top Favorite's saved-filter results).
+description: Default home section of $:/DefaultTiddlers, used only when no tiddler has the Dogear tag so an ebook or reference file opens without the journal stub or top Favorite. Shows today's journal tiddler above the top Favorite (or the top Favorite's saved-filter results).
 
 [<now "DDth MMM YYYY">] [favorite-results[]]

@@ -1,4 +1,4 @@
 title: $:/DefaultTiddlers
-description: Story river shown on load: Dogear tiddlers always first, then the default home stream from $:/lithic/config/DefaultHomeStream (today's journal tiddler, then the top Favorite or its saved-filter results), then journal tiddlers prior to today from $:/lithic/config/PreviousJournalStream (newest first by raw-date, then legacy journals without raw-date sorted by created).
+description: Story river shown on load: Dogear tiddlers always first, then the default home stream from $:/lithic/config/DefaultHomeStream (today's journal tiddler, then the top Favorite or its saved-filter results) only when no Dogear tiddler exists, then today's existing journal tiddler when Dogear hid the home stream, then journal tiddlers prior to today from $:/lithic/config/PreviousJournalStream (newest first by raw-date, then legacy journals without raw-date sorted by created).
 
-[tag[Dogear]] [subfilter{$:/lithic/config/DefaultHomeStream}] [subfilter{$:/lithic/config/PreviousJournalStream}]
+[tag[Dogear]] :else[subfilter{$:/lithic/config/DefaultHomeStream}] [tag[Dogear]limit[1]then<now "DDth MMM YYYY">is[tiddler]] [subfilter{$:/lithic/config/PreviousJournalStream}]
