@@ -34,6 +34,10 @@ function hasVisibleChar(value) {
 	return typeof value === "string" && /\S/.test(value);
 }
 
+function relationValueKey(value) {
+	return typeof value === "string" ? value.toLowerCase() : "";
+}
+
 function isReservedField(name) {
 	return !!RESERVED_FIELDS[name];
 }
@@ -525,8 +529,9 @@ function getRelationValues(wiki, schema, schemaTitle, attr, excludeRowTitle) {
 		if (!tiddler) continue;
 		var value = tiddler.fields[targetName];
 		if (typeof value !== "string" || !hasVisibleChar(value)) continue;
-		if (seen[value]) continue;
-		seen[value] = true;
+		var valueKey = relationValueKey(value);
+		if (seen[valueKey]) continue;
+		seen[valueKey] = true;
 		values.push(value);
 	}
 	values.sort(function (a, b) {
@@ -545,12 +550,13 @@ function getRelationMatches(wiki, schema, schemaTitle, attr, value, excludeRowTi
 	if (resolved.error || !resolved.schemaTitle || !resolved.attribute) return [];
 	var targetName = resolved.attribute.name;
 	var titles = getRowsForSchema(wiki, resolved.schemaTitle);
+	var wantedKey = relationValueKey(value);
 	var matches = [];
 	for (var i = 0; i < titles.length; i++) {
 		if (titles[i] === excludeRowTitle) continue;
 		var tiddler = wiki.getTiddler(titles[i]);
 		if (!tiddler) continue;
-		if (tiddler.fields[targetName] === value) matches.push(titles[i]);
+		if (relationValueKey(tiddler.fields[targetName]) === wantedKey) matches.push(titles[i]);
 	}
 	return matches;
 }
@@ -1073,6 +1079,7 @@ function rowIsInvalid(wiki, rowTiddler) {
 exports.SCHEMA_PREFIX = SCHEMA_PREFIX;
 exports.SCHEMA_TAG = SCHEMA_TAG;
 exports.hasVisibleChar = hasVisibleChar;
+exports.relationValueKey = relationValueKey;
 exports.isReservedField = isReservedField;
 exports.isValidFieldName = isValidFieldName;
 exports.parseChoices = parseChoices;

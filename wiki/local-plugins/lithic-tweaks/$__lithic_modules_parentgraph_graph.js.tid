@@ -154,8 +154,9 @@ function buildGraph(wiki, options) {
 			var fields = rows[titles[i]];
 			var value = fields[targetAttrName];
 			if (!hasText(value)) continue;
-			if (!map[value]) map[value] = [];
-			map[value].push(titles[i]);
+			var valueKey = schemaLib.relationValueKey(value);
+			if (!map[valueKey]) map[valueKey] = [];
+			map[valueKey].push(titles[i]);
 		}
 		lookupCache[key] = map;
 		return map;
@@ -180,7 +181,7 @@ function buildGraph(wiki, options) {
 			var targetRef = schemaLib.relationTargetSchema(attr);
 			var targetSchemaTitle = targetRef || childSchemaTitle;
 			if (targetRef) schemaFor(targetRef);
-			var matches = lookupRows(targetSchemaTitle, targetAttrName)[cellValue] || [];
+			var matches = lookupRows(targetSchemaTitle, targetAttrName)[schemaLib.relationValueKey(cellValue)] || [];
 			for (var m = 0; m < matches.length; m++) {
 				var parentTitle = matches[m];
 				var edge = {parent: parentTitle, child: childTitle, column: attr.name, childSchema: childSchemaTitle};

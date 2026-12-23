@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tweaksDir = path.join(repoRoot, 'wiki/local-plugins/lithic-tweaks');
+const schemaPath = path.join(tweaksDir, '$__lithic_modules_structuretable_schema.js.tid');
+const graphPath = path.join(tweaksDir, '$__lithic_modules_parentgraph_graph.js.tid');
+
+function plain(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function moduleBody(file) {
+  const source = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  return source.slice(source.indexOf('\n\n') + 2);
+}
+
+class FakeTiddler {
+  constructor(fields) {
+    this.fields = { ...fields };
+  }
+}
+
+function createWiki() {
+  const store = new Map();
+  return {
+    store,
+    addTiddler(tiddler) {
+      store.set(tiddler.fields.title, tiddler);
+    },
+    getTiddler(title) {
+      return store.get(title);
+    },
+    filterTiddlers(filter) {
+      if (filter === '[all[tiddlers]has[structure-schema]]') {
+        return [...store.keys()].filter((title) => store.get(title).fields['structure-schema'] !== undefined).sort();
+      }
+      if (filter === '[prefix[$:/lithic/schemas/]]') {
+        return [...store.keys()].filter((title) => title.startsWith('$:/lithic/schemas/')).sort();
+      }
+      throw new Error(`Unexpected filter in test wiki: ${filter}`);
+    },
+  };
+}
+
+function loadSchemaLib() {
+  const sandbox = {
+    exports: {},
+    require: () => ({}),
+    $tw: { Tiddler: FakeTiddler },
+    console,
+  };
+  sandbox.window = {};
+  vm.createContext(sandbox);
+  new vm.Script(moduleBody(schemaPath), { filename: schemaPath }).runInContext(sandbox);
+  return sandbox.exports;
+}
+
+function loadGraphLib(schemaLib) {
+  const sandbox = {
+    exports: {},
+    require(id) {
+      if (id === '$:/lithic/modules/structuretable/schema.js') return schemaLib;
+      throw new Error(`Unexpected require: ${id}`);
+    },
+    console,
+  };
+  vm.createContext(sandbox);
+  new vm.Script(moduleBody(graphPath), { filename: graphPath }).runInContext(sandbox);
+  return sandbox.exports;
+}
+
+const PARENT_SCHEMA = '$:/lithic/schemas/parent-case';
+const CHILD_SCHEMA = '$:/lithic/schemas/child-case';
+
+function addSchema(wiki, title, description, attributes) {
+  wiki.addTiddler(new FakeTiddler({
+    title,
+    description,
+    type: 'application/json',
+    text: JSON.stringify({ attributes }),
+  }));
+}
+
+function addRow(wiki, title, fields) {
+  wiki.addTiddler(new FakeTiddler({ title, ...fields }));
+}
+
+function setupWiki() {
+  const wiki = createWiki();
+  addSchema(wiki, PARENT_SCHEMA, 'Parent Schema', [
+    { type: 'Free', name: 'Code', mask: '' },
+  ]);
+  addSchema(wiki, CHILD_SCHEMA, 'Child Schema', [
+    { type: 'Free', name: 'Label', mask: '' },
+    { type: 'Relation', name: 'Parent', mask: 'Code', targetSchema: PARENT_SCHEMA },
+  ]);
+  addRow(wiki, 'Parent 1', { 'structure-schema': PARENT_SCHEMA, Code: 'Alpha' });
+  addRow(wiki, 'Parent 2', { 'structure-schema': PARENT_SCHEMA, Code: 'Beta' });
+  addRow(wiki, 'Parent 3', { 'structure-schema': PARENT_SCHEMA, Code: 'alpha' });
+  addRow(wiki, 'Child 1', { 'structure-schema': CHILD_SCHEMA, Label: 'One', Parent: 'beta' });
+  addRow(wiki, 'Child 2', { 'structure-schema': CHILD_SCHEMA, Label: 'Two', Parent: 'ALPHA' });
+  return wiki;
+}
+
+function relationAttr(lib, wiki) {
+  const schema = lib.loadSchema(wiki, CHILD_SCHEMA);
+  return {
+    schema,
+    attr: schema.attributes.find((attribute) => attribute.name === 'Parent'),
+  };
+}
+
+test('Parent matching and validation ignore case but keep exact spacing', () => {
+  const wiki = setupWiki();
+  const lib = loadSchemaLib();
+  const { schema, attr } = relationAttr(lib, wiki);
+
+  assert.deepEqual(plain(lib.getRelationMatches(wiki, schema, CHILD_SCHEMA, attr, 'BETA')), ['Parent 2']);
+  assert.deepEqual(plain(lib.getRelationMatches(wiki, schema, CHILD_SCHEMA, attr, 'aLpHa')), ['Parent 1', 'Parent 3']);
+  assert.deepEqual(plain(lib.getRelationMatches(wiki, schema, CHILD_SCHEMA, attr, 'alpha ')), []);
+
+  const context = { wiki, schema, schemaTitle: CHILD_SCHEMA, rowTitle: 'Child 1' };
+  assert.deepEqual(plain(lib.validateValue(attr, 'beta', context)), { valid: true });
+  assert.deepEqual(plain(lib.validateValue(attr, 'Gamma', context)), { valid: false, reason: 'No matching row' });
+});
+
+test('relation options dedupe case variants and keep the first spelling', () => {
+  const wiki = setupWiki();
+  const lib = loadSchemaLib();
+  const { schema, attr } = relationAttr(lib, wiki);
+
+  assert.deepEqual(plain(lib.getRelationValues(wiki, schema, CHILD_SCHEMA, attr, 'Child 1')), ['Alpha', 'Beta']);
+  assert.equal(wiki.getTiddler('Parent 1').fields.Code, 'Alpha');
+  assert.equal(wiki.getTiddler('Parent 2').fields.Code, 'Beta');
+  assert.equal(wiki.getTiddler('Parent 3').fields.Code, 'alpha');
+});
+
+test('Parent graph links rows whose values differ only by case', () => {
+  const wiki = setupWiki();
+  const lib = loadSchemaLib();
+  const graph = loadGraphLib(lib).buildGraph(wiki, { rootTitle: 'Child 1', walk: 'up' });
+
+  assert.equal(graph.error, null);
+  assert.equal(graph.edgeCount, 1);
+  assert.equal(graph.nodeCount, 2);
+  assert.match(graph.source, /\["One"\]/);
+  assert.match(graph.source, /\["Beta"\]/);
+
+  const multi = loadGraphLib(lib).buildGraph(wiki, { rootTitle: 'Child 2', walk: 'up' });
+  assert.equal(multi.error, null);
+  assert.equal(multi.edgeCount, 2);
+  assert.equal(multi.nodeCount, 3);
+});

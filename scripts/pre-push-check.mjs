@@ -47,7 +47,8 @@
  *      its source, and passes without a word on a machine that has never built the firmware.
  *
  *  15. the wiki importer's tests (`scripts/test-pdf-import.mjs`) and StructureTable tests
- *      (`scripts/test-structuretable-paste.mjs`, `scripts/test-structuretable-cloud.mjs`): the
+ *      (`scripts/test-structuretable-paste.mjs`, `scripts/test-structuretable-relations.mjs`,
+ *      `scripts/test-structuretable-cloud.mjs`): the
  *      drop handler, handoff and StructureTable modules boot in a VM over a fake wiki, so what a
  *      queued gesture, pasted rows and hidden row backlinks become is checked with no browser. It
  *      was the one suite nothing ran on a wiki-only change, which is how a `require` stub stayed
@@ -519,6 +520,11 @@ const spawned = [
     name: 'structuretable paste tests',
     cmd: 'node',
     args: ['--test', 'scripts/test-structuretable-paste.mjs'],
+  },
+  {
+    name: 'structuretable relation tests',
+    cmd: 'node',
+    args: ['--test', 'scripts/test-structuretable-relations.mjs'],
   },
   {
     name: 'structuretable cloud tests',
