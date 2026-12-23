@@ -46,10 +46,12 @@
  *      and no way to tell from the phone. The check inflates each one and compares it with
  *      its source, and passes without a word on a machine that has never built the firmware.
  *
- *  15. the wiki importer's tests (`scripts/test-pdf-import.mjs`): the drop handler and the
- *      handoff boot in a VM over a fake wiki, so what a queued gesture becomes is checked with
- *      no browser. It was the one suite nothing ran on a wiki-only change, which is how a
- *      `require` stub stayed broken through a commit that added a module to it.
+ *  15. the wiki importer's tests (`scripts/test-pdf-import.mjs`) and StructureTable paste tests
+ *      (`scripts/test-structuretable-paste.mjs`): the drop handler, handoff and StructureTable
+ *      paste modules boot in a VM over a fake wiki, so what a queued gesture and pasted rows
+ *      become is checked with no browser. It was the one suite nothing ran on a wiki-only
+ *      change, which is how a `require` stub stayed broken through a commit that added a module
+ *      to it.
  *
  * Exit 0 = safe to push; nonzero = fix before pushing.
  *
@@ -512,6 +514,11 @@ const spawned = [
     name: 'wiki importer tests',
     cmd: 'node',
     args: ['--test', 'scripts/test-pdf-import.mjs'],
+  },
+  {
+    name: 'structuretable paste tests',
+    cmd: 'node',
+    args: ['--test', 'scripts/test-structuretable-paste.mjs'],
   },
   {
     name: 'launcher-ui unit tests',

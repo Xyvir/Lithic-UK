@@ -780,6 +780,28 @@ function getRowsForTable(wiki, schemaTitle, tableTitle) {
 	return applyTableOrder(wiki, tableTitle, rows);
 }
 
+function registerRowsInTableOrder(wiki, schemaTitle, tableTitle, newTitles) {
+	if (!wiki || !tableTitle) return [];
+	var order = getRowsForTable(wiki, schemaTitle, tableTitle);
+	var seen = Object.create(null);
+	for (var i = 0; i < order.length; i++) seen[order[i]] = true;
+	if (newTitles) {
+		for (var n = 0; n < newTitles.length; n++) {
+			var title = newTitles[n];
+			if (typeof title !== "string" || !title || seen[title]) continue;
+			seen[title] = true;
+			order.push(title);
+		}
+	}
+	var existing = wiki.getTiddler(tableTitle);
+	var fields = {"structure-order": JSON.stringify(order)};
+	var tiddler = existing ?
+		new $tw.Tiddler(existing, fields, wiki.getModificationFields()) :
+		new $tw.Tiddler({title: tableTitle}, fields, wiki.getModificationFields());
+	wiki.addTiddler(tiddler);
+	return order;
+}
+
 function getSuggestions(wiki, schemaTitle, attrName, excludeRowTitle, tableTitle) {
 	var titles = tableTitle ? getRowsForTable(wiki, schemaTitle, tableTitle) : getRowsForSchema(wiki, schemaTitle);
 	var seen = {};
@@ -1082,15 +1104,54 @@ exports.saveSchema = saveSchema;
 exports.getRowsForSchema = getRowsForSchema;
 exports.rowBelongsToTable = rowBelongsToTable;
 exports.getRowsForTable = getRowsForTable;
+exports.registerRowsInTableOrder = registerRowsInTableOrder;
 exports.getSuggestions = getSuggestions;
 exports.renameFieldOnRows = renameFieldOnRows;
 exports.renameRelationTargetMasks = renameRelationTargetMasks;
 exports.RowIndex = RowIndex;
 exports.createRowIndex = createRowIndex;
-function parseClipboardRows(text) {
+function normalizeClipboardText(text) {
 	var raw = typeof text === "string" ? text : "";
 	if (raw.charCodeAt(0) === 0xFEFF) raw = raw.slice(1);
-	raw = raw.replace(/\r\n?/g, "\n");
+	return raw.replace(/\r\n?/g, "\n");
+}
+
+function isMarkdownSeparatorLine(line) {
+	if (!/^[|\s:-]+$/.test(line) || line.indexOf("-") === -1) return false;
+	var trimmed = line;
+	if (trimmed.charAt(0) === "|") trimmed = trimmed.slice(1);
+	if (trimmed.charAt(trimmed.length - 1) === "|") trimmed = trimmed.slice(0, -1);
+	var cells = trimmed.split("|");
+	if (cells.length === 0) return false;
+	for (var i = 0; i < cells.length; i++) {
+		if (!/^\s*:?-{3,}:?\s*$/.test(cells[i])) return false;
+	}
+	return true;
+}
+
+function markdownTableFromNormalized(raw) {
+	var nonEmpty = [];
+	var lines = raw.split("\n");
+	for (var i = 0; i < lines.length; i++) {
+		var trimmed = lines[i].replace(/^\s+|\s+$/g, "");
+		if (trimmed) nonEmpty.push(trimmed);
+	}
+	if (nonEmpty.length < 2) return false;
+	var hasSeparator = false;
+	for (var j = 0; j < nonEmpty.length; j++) {
+		if (nonEmpty[j].indexOf("\t") !== -1 || nonEmpty[j].indexOf("|") === -1) return false;
+		if (isMarkdownSeparatorLine(nonEmpty[j])) hasSeparator = true;
+	}
+	return hasSeparator;
+}
+
+function isMarkdownTableText(text) {
+	return markdownTableFromNormalized(normalizeClipboardText(text));
+}
+
+function parseClipboardRows(text) {
+	var raw = normalizeClipboardText(text);
+	if (markdownTableFromNormalized(raw)) return [];
 	var delimiter = raw.indexOf("\t") !== -1 ? "\t" : ",";
 	var rows = [];
 	var row = [];
@@ -1173,6 +1234,7 @@ function parseClipboardRows(text) {
 }
 
 exports.rowIsInvalid = rowIsInvalid;
+exports.isMarkdownTableText = isMarkdownTableText;
 exports.parseClipboardRows = parseClipboardRows;
 
 })();

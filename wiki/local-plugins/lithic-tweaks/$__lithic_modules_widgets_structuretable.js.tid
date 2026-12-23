@@ -98,6 +98,7 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 
 	this.applyFocus();
 	this.scrollToHighlight();
+	this.scheduleLazyChunkCheck();
 
 	var hasOpenPopup = (this.mode === "schema" && this.popupIndex !== null && this.popupIndex !== undefined) ||
 		(this.mode !== "schema" && this._rowMenuTitle);
@@ -167,6 +168,7 @@ StructureTableWidget.prototype.bindCellImportPaste = function (input, rowTitle, 
 			var currentValue = input.value || "";
 			var selectingAll = currentValue.length > 0 && input.selectionStart === 0 && input.selectionEnd === currentValue.length;
 			if (currentValue.trim() !== "" && !selectingAll) return;
+			if (text.indexOf('"') === -1 && /,\s/.test(text)) return;
 		}
 		event.preventDefault();
 		event.stopImmediatePropagation();
@@ -204,6 +206,7 @@ StructureTableWidget.prototype.importClipboardRows = function (rows, preferredRo
 	var modificationFields = this.wiki.getModificationFields();
 	var defaultBody = this.schemaInfo && this.schemaInfo.schema && typeof this.schemaInfo.schema.body === "string" ? this.schemaInfo.schema.body : "";
 	var tiddlers = [];
+	var newTitles = [];
 	var startIndex = 0;
 	if (reuseRowTitle) {
 		var reuseTiddler = this.wiki.getTiddler(reuseRowTitle);
@@ -238,12 +241,16 @@ StructureTableWidget.prototype.importClipboardRows = function (rows, preferredRo
 			if (value !== "") fields[attrs[a].name] = value;
 		}
 		tiddlers.push(new $tw.Tiddler(creationFields, fields, modificationFields));
+		newTitles.push(title);
 	}
 	this._importNotice = "Imported " + tiddlers.length + (tiddlers.length === 1 ? " row." : " rows.");
 	this.editing = null;
 	this._focusNode = null;
 	this._rowMenuTitle = null;
 	this.removeOutsideListener();
+	if (newTitles.length > 0) {
+		schemaLib.registerRowsInTableOrder(this.wiki, this.schemaInfo && this.schemaInfo.title, this.tableTitle, newTitles);
+	}
 	this.wiki.addTiddlers(tiddlers);
 	this.scheduleRefresh();
 	return tiddlers.length;
@@ -283,6 +290,7 @@ StructureTableWidget.prototype.buildSchemaError = function (container) {
 };
 
 StructureTableWidget.prototype.enterSchemaMode = function () {
+	this.cancelLazyChunkCheck();
 	this.mode = "schema";
 	this.editing = null;
 	this._focusNode = null;
@@ -301,6 +309,7 @@ StructureTableWidget.prototype.enterSchemaMode = function () {
 };
 
 StructureTableWidget.prototype.exitSchemaMode = function () {
+	this.cancelLazyChunkCheck();
 	if (this._blurTimer) {
 		clearTimeout(this._blurTimer);
 		this._blurTimer = null;
@@ -330,6 +339,7 @@ StructureTableWidget.prototype.removeRowDblClickListener = function () {
 
 StructureTableWidget.prototype.destroy = function (options) {
 	this._destroyed = true;
+	this.cancelLazyChunkCheck();
 	this.cancelPendingLinkNav();
 	this.removeOutsideListener();
 	if (this.mode !== "schema" && this.tableTitle && this.wiki.getTiddlerList("$:/StoryList").indexOf(this.tableTitle) === -1) {
@@ -638,6 +648,66 @@ StructureTableWidget.prototype.fillLazyChunk = function (chunkIndex) {
 			this.updateLazyPlaceholderHeights();
 		}
 	}
+};
+
+StructureTableWidget.prototype.fillVisibleLazyChunks = function () {
+	if (!this._chunkPlaceholders || !this.document || typeof window === "undefined") return 0;
+	var docEl = this.document.documentElement;
+	var viewWidth = window.innerWidth || (docEl && docEl.clientWidth) || 0;
+	var viewHeight = window.innerHeight || (docEl && docEl.clientHeight) || 0;
+	var chunkIndexes = [];
+	for (var key in this._chunkPlaceholders) {
+		if (Object.prototype.hasOwnProperty.call(this._chunkPlaceholders, key)) chunkIndexes.push(key);
+	}
+	var filled = 0;
+	for (var i = 0; i < chunkIndexes.length; i++) {
+		var chunkIndex = chunkIndexes[i];
+		var placeholder = this._chunkPlaceholders[chunkIndex];
+		if (!placeholder || placeholder.isConnected === false || typeof placeholder.getBoundingClientRect !== "function") continue;
+		var rect = placeholder.getBoundingClientRect();
+		if (rect.left > viewWidth * 2 || rect.right < -viewWidth || rect.top > viewHeight * 2 || rect.bottom < -viewHeight) continue;
+		var stateTitle = this.getLazyStateTitle(chunkIndex);
+		var state = this.wiki.getTiddlerText(stateTitle, "");
+		if (state !== "1" && state !== "2") {
+			this.wiki.addTiddler(new $tw.Tiddler({title: stateTitle, text: "2"}));
+		}
+		if (this._chunkPlaceholders[chunkIndex]) {
+			this.fillLazyChunk(parseInt(chunkIndex, 10));
+			filled++;
+		}
+	}
+	return filled;
+};
+
+StructureTableWidget.prototype.cancelLazyChunkCheck = function () {
+	if (!this._lazyChunkFrame) return;
+	if (this._lazyChunkFrameUsesRaf && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+		window.cancelAnimationFrame(this._lazyChunkFrame);
+	} else {
+		clearTimeout(this._lazyChunkFrame);
+	}
+	this._lazyChunkFrame = null;
+	this._lazyChunkFrameUsesRaf = false;
+};
+
+StructureTableWidget.prototype.scheduleLazyChunkCheck = function () {
+	if (this.mode === "schema" || !this._chunkPlaceholders) {
+		this.cancelLazyChunkCheck();
+		return;
+	}
+	var self = this;
+	var usesRaf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function";
+	var requestFrame = usesRaf ?
+		function (callback) { return window.requestAnimationFrame(callback); } :
+		function (callback) { return setTimeout(callback, 0); };
+	this.cancelLazyChunkCheck();
+	this._lazyChunkFrameUsesRaf = usesRaf;
+	this._lazyChunkFrame = requestFrame(function () {
+		self._lazyChunkFrame = null;
+		self._lazyChunkFrameUsesRaf = false;
+		if (self._destroyed || self.mode === "schema" || !self._tbody) return;
+		self.fillVisibleLazyChunks();
+	});
 };
 
 StructureTableWidget.prototype.applyFocus = function () {
@@ -1834,6 +1904,7 @@ StructureTableWidget.prototype.createRow = function () {
 	};
 	var defaultBody = this.schemaInfo && this.schemaInfo.schema && typeof this.schemaInfo.schema.body === "string" ? this.schemaInfo.schema.body : "";
 	if (defaultBody) fields.text = defaultBody;
+	schemaLib.registerRowsInTableOrder(this.wiki, this.schemaInfo && this.schemaInfo.title, this.tableTitle, [title]);
 	this.wiki.addTiddler(new $tw.Tiddler(this.wiki.getCreationFields(), fields, this.wiki.getModificationFields()));
 	return title;
 };
