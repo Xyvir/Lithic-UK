@@ -1,6 +1,3 @@
 title: $:/lithic/slashcommands/structuretable
 
-StructureTable
----
----
 <$structuretable schema=""/>

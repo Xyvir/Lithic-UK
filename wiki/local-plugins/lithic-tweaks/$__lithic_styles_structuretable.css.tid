@@ -15,6 +15,7 @@ tags: $:/tags/Stylesheet
 }
 
 .lithic-structure-schema-label {
+	margin: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
