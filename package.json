@@ -11,7 +11,7 @@
     "vendor:check": "node scripts/vendor-libraries.mjs --check",
     "vendor:store": "node scripts/vendor-store-plugin.mjs",
     "vendor:store:check": "node scripts/vendor-store-plugin.mjs --check",
-    "test": "node --test scripts/test-pdf-import.mjs && node --test scripts/test-vendored-libraries.mjs && node --test scripts/test-structuretable-paste.mjs && npm --prefix launcher-ui ci && npm --prefix launcher-ui test",
+    "test": "node --test scripts/test-pdf-import.mjs && node --test scripts/test-vendored-libraries.mjs && node --test scripts/test-structuretable-paste.mjs && node --test scripts/test-structuretable-cloud.mjs && npm --prefix launcher-ui ci && npm --prefix launcher-ui test",
     "build:launcher": "npm --prefix launcher-ui ci && node scripts/build-launcher.mjs",
     "build:library": "node scripts/build-library.mjs",
     "test:launcher": "node scripts/launcher-smoke.mjs",

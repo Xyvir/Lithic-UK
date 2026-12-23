@@ -1,0 +1,96 @@
+title: $:/lithic/filters/structuretable-child-rows.js
+type: application/javascript
+module-type: filteroperator
+description: Returns StructureTable row tiddlers that the current table actually shows
+
+/*
+title: $:/lithic/filters/structuretable-child-rows.js
+type: application/javascript
+module-type: filteroperator
+description: Returns StructureTable row tiddlers that the current table actually shows
+
+Usage:
+  [structuretable-child-rows[]]
+  [structuretable-child-rows[Table Title]]
+  -[structuretable-child-rows[]]
+
+Returns only source titles that are rows of the table (the current tiddler, or
+the operand title), use a schema the table resolves, and are therefore shown
+inside the table widget. Orphaned rows are not returned, so the backlink cloud
+can hide valid child rows while still showing rows that need attention.
+*/
+(function () {
+"use strict";
+
+var schemaLib = require("$:/lithic/modules/structuretable/schema.js");
+
+function collectSchemaRefs(nodes, refs) {
+	if (!nodes) return;
+	for (var i = 0; i < nodes.length; i++) {
+		var node = nodes[i];
+		if (!node) continue;
+		if (node.type === "widget" && String(node.widget).toLowerCase() === "structuretable") {
+			var attr = node.attributes && node.attributes.schema;
+			if (attr && attr.type === "string" && typeof attr.value === "string" && attr.value.trim()) {
+				refs.push(attr.value.trim());
+			}
+		}
+		if (node.children && node.children.length) collectSchemaRefs(node.children, refs);
+	}
+}
+
+function findSchemaRefs(wiki, tableTitle) {
+	var text = wiki.getTiddlerText(tableTitle, "");
+	var refs = [];
+	if (typeof text !== "string" || !text) return refs;
+	if (typeof wiki.parseText === "function") {
+		try {
+			var parser = wiki.parseText("text/vnd.tiddlywiki", text, {parseAsInline: false});
+			if (parser && parser.tree) collectSchemaRefs(parser.tree, refs);
+		} catch (e) {}
+	}
+	if (refs.length === 0) {
+		var pattern = /<\$?structuretable\b[^>]*\bschema\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+		var match;
+		while ((match = pattern.exec(text)) !== null) {
+			var value = match[1] !== undefined ? match[1] : match[2];
+			if (value && value.trim()) refs.push(value.trim());
+		}
+	}
+	return refs;
+}
+
+function getTableSchemaTitles(wiki, tableTitle) {
+	var refs = findSchemaRefs(wiki, tableTitle);
+	var titles = Object.create(null);
+	for (var i = 0; i < refs.length; i++) {
+		var resolved = schemaLib.resolveSchema(wiki, refs[i]);
+		if (resolved && resolved.schema && resolved.title) titles[resolved.title] = true;
+	}
+	return titles;
+}
+
+function isShownRow(wiki, rowTiddler, tableTitle, schemaTitles) {
+	if (!rowTiddler || !rowTiddler.fields) return false;
+	var rowSchema = rowTiddler.fields["structure-schema"];
+	if (typeof rowSchema !== "string" || !rowSchema || !schemaTitles[rowSchema]) return false;
+	return schemaLib.rowBelongsToTable(rowTiddler, tableTitle);
+}
+
+exports["structuretable-child-rows"] = function (source, operator, options) {
+	var wiki = options.wiki;
+	var tableTitle = operator.operand ? String(operator.operand).trim() : "";
+	if (!tableTitle && options.widget && typeof options.widget.getVariable === "function") {
+		tableTitle = options.widget.getVariable("currentTiddler") || "";
+	}
+	if (!tableTitle || !wiki.getTiddler(tableTitle)) return [];
+	var schemaTitles = getTableSchemaTitles(wiki, tableTitle);
+	var results = [];
+	source(function (tiddler, title) {
+		var row = tiddler || wiki.getTiddler(title);
+		if (isShownRow(wiki, row, tableTitle, schemaTitles)) results.push(title);
+	});
+	return results;
+};
+
+})();
