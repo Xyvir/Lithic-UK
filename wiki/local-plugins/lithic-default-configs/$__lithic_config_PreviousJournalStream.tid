@@ -1,0 +1,4 @@
+title: $:/lithic/config/PreviousJournalStream
+description: Journal section of $:/DefaultTiddlers below the default home stream: journal tiddlers prior to today sorted newest first by raw-date, then legacy journals without raw-date sorted by created. Today, future journals, Dogear tiddlers and top-Favorite results are left out so their earlier positions in the story river stand.
+
+[tag[Journal]has[raw-date]!sort[raw-date]!match<now "DDth MMM YYYY">!tag[Dogear]] :filter[get[raw-date]else[00000000000000000]compare:string:lteq<now [UTC]YYYY0MM0DD0hh0mm0ss0XXX>] [tag[Journal]!has[raw-date]!sort[created]!match<now "DDth MMM YYYY">!tag[Dogear]] -[favorite-results[]]
