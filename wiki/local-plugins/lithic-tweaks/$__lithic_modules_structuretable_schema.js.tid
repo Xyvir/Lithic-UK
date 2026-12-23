@@ -1087,6 +1087,92 @@ exports.renameFieldOnRows = renameFieldOnRows;
 exports.renameRelationTargetMasks = renameRelationTargetMasks;
 exports.RowIndex = RowIndex;
 exports.createRowIndex = createRowIndex;
+function parseClipboardRows(text) {
+	var raw = typeof text === "string" ? text : "";
+	if (raw.charCodeAt(0) === 0xFEFF) raw = raw.slice(1);
+	raw = raw.replace(/\r\n?/g, "\n");
+	var delimiter = raw.indexOf("\t") !== -1 ? "\t" : ",";
+	var rows = [];
+	var row = [];
+	var field = "";
+	var fieldStarted = false;
+	var fieldQuoted = false;
+	var inQuotes = false;
+	var justClosedQuote = false;
+	var i = 0;
+	var len = raw.length;
+	function pushField() {
+		row.push(fieldQuoted ? field : field.replace(/^\s+|\s+$/g, ""));
+		field = "";
+		fieldStarted = false;
+		fieldQuoted = false;
+		justClosedQuote = false;
+	}
+	function pushRow() {
+		pushField();
+		var hasContent = false;
+		for (var c = 0; c < row.length; c++) {
+			if (row[c] !== "") {
+				hasContent = true;
+				break;
+			}
+		}
+		if (hasContent) rows.push(row);
+		row = [];
+	}
+	while (i < len) {
+		var ch = raw.charAt(i);
+		if (inQuotes) {
+			if (ch === '"') {
+				if (raw.charAt(i + 1) === '"') {
+					field += '"';
+					i += 2;
+					continue;
+				}
+				inQuotes = false;
+				justClosedQuote = true;
+				i++;
+				continue;
+			}
+			field += ch;
+			i++;
+			continue;
+		}
+		if (ch === '"' && !fieldStarted) {
+			inQuotes = true;
+			fieldQuoted = true;
+			fieldStarted = true;
+			field = "";
+			i++;
+			continue;
+		}
+		if (justClosedQuote && (ch === " " || (ch === "\t" && delimiter !== "\t") || ch === "\r")) {
+			i++;
+			continue;
+		}
+		if (ch === delimiter) {
+			pushField();
+			i++;
+			continue;
+		}
+		if (ch === "\n") {
+			pushRow();
+			i++;
+			continue;
+		}
+		if (!fieldStarted && (ch === " " || (ch === "\t" && delimiter !== "\t") || ch === "\r")) {
+			i++;
+			continue;
+		}
+		fieldStarted = true;
+		field += ch;
+		i++;
+	}
+	if (field !== "" || fieldStarted || row.length > 0 || fieldQuoted) pushRow();
+	return rows;
+}
+
 exports.rowIsInvalid = rowIsInvalid;
+exports.parseClipboardRows = parseClipboardRows;
 
 })();

@@ -30,6 +30,24 @@ tags: $:/tags/Stylesheet
 	white-space: nowrap;
 }
 
+.lithic-structure-toolbar-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+	margin-right: 6px;
+}
+
+.lithic-structure-toolbar-actions .lithic-structure-mode-btn {
+	margin-left: 0;
+}
+
+.lithic-structure-import-notice {
+	color: var(--lithic-c-foreground-muted);
+	font-size: 0.85em;
+	white-space: nowrap;
+}
+
 .lithic-structuretable,
 .lithic-structureschema-table {
 	width: 100%;

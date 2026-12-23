@@ -116,14 +116,22 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 };
 
 StructureTableWidget.prototype.buildTableToolbar = function (container) {
+	var self = this;
 	var toolbar = this.document.createElement("div");
 	toolbar.className = "lithic-structure-toolbar";
 	var label = this.document.createElement("strong");
 	label.className = "lithic-structure-schema-label";
 	label.textContent = this.schemaRef || "Structure Table";
 	toolbar.appendChild(label);
+	var actions = this.document.createElement("div");
+	actions.className = "lithic-structure-toolbar-actions";
+	if (this._importNotice) {
+		var notice = this.document.createElement("span");
+		notice.className = "lithic-structure-import-notice";
+		notice.textContent = this._importNotice;
+		actions.appendChild(notice);
+	}
 	if (this.schemaRef) {
-		var self = this;
 		var editButton = this.document.createElement("button");
 		editButton.type = "button";
 		editButton.className = "tc-btn-invisible lithic-structure-mode-btn";
@@ -132,9 +140,112 @@ StructureTableWidget.prototype.buildTableToolbar = function (container) {
 		editButton.addEventListener("click", function () {
 			self.enterSchemaMode();
 		});
-		toolbar.appendChild(editButton);
+		actions.appendChild(editButton);
 	}
+	if (actions.firstChild) toolbar.appendChild(actions);
 	container.appendChild(toolbar);
+};
+
+StructureTableWidget.prototype.bindCellImportPaste = function (input, rowTitle, attrName) {
+	var self = this;
+	input.addEventListener("paste", function (event) {
+		var clipboard = event.clipboardData || window.clipboardData;
+		var text = clipboard ? clipboard.getData("text/plain") : "";
+		if (!text) return;
+		var rows = schemaLib.parseClipboardRows(text);
+		if (rows.length === 0) return;
+		var attrs = self.schemaInfo && self.schemaInfo.schema && Array.isArray(self.schemaInfo.schema.attributes) ? self.schemaInfo.schema.attributes : [];
+		if (attrs.length === 0) return;
+		var firstAttrName = attrs[0].name;
+		var hasTab = text.indexOf("\t") !== -1;
+		var isMultiCell = rows.length > 1 || (rows.length === 1 && rows[0].length > 1);
+		if (!isMultiCell) return;
+		var singleRowCsv = rows.length === 1 && !hasTab;
+		if (singleRowCsv) {
+			if (attrName !== firstAttrName) return;
+			var currentValue = input.value || "";
+			var selectingAll = currentValue.length > 0 && input.selectionStart === 0 && input.selectionEnd === currentValue.length;
+			if (currentValue.trim() !== "" && !selectingAll) return;
+		}
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		input._lithicSaved = true;
+		if (self._blurTimer) {
+			clearTimeout(self._blurTimer);
+			self._blurTimer = null;
+		}
+		self.importClipboardRows(rows, rowTitle);
+	});
+};
+
+StructureTableWidget.prototype.importClipboardRows = function (rows, preferredRowTitle) {
+	var attrs = this.schemaInfo && this.schemaInfo.schema && Array.isArray(this.schemaInfo.schema.attributes) ? this.schemaInfo.schema.attributes : [];
+	if (attrs.length === 0 || !rows || rows.length === 0) return 0;
+	var reuseRowTitle = null;
+	if (preferredRowTitle) {
+		var preferred = this.wiki.getTiddler(preferredRowTitle);
+		if (preferred && preferred.fields["structure-table"] === this.tableTitle) {
+			var isBlank = true;
+			for (var b = 0; b < attrs.length; b++) {
+				var existingValue = preferred.fields[attrs[b].name];
+				if (typeof existingValue === "string" && existingValue !== "") {
+					isBlank = false;
+					break;
+				}
+			}
+			if (isBlank) reuseRowTitle = preferredRowTitle;
+		}
+	}
+	var usedTitles = Object.create(null);
+	var base = this.tableTitle + "-row";
+	var n = this.rows.length + 1;
+	var creationFields = this.wiki.getCreationFields();
+	var modificationFields = this.wiki.getModificationFields();
+	var defaultBody = this.schemaInfo && this.schemaInfo.schema && typeof this.schemaInfo.schema.body === "string" ? this.schemaInfo.schema.body : "";
+	var tiddlers = [];
+	var startIndex = 0;
+	if (reuseRowTitle) {
+		var reuseTiddler = this.wiki.getTiddler(reuseRowTitle);
+		var updateFields = {};
+		var firstRow = rows[0];
+		for (var fa = 0; fa < attrs.length; fa++) {
+			var firstValue = fa < firstRow.length ? firstRow[fa] : "";
+			if (firstValue !== "") updateFields[attrs[fa].name] = firstValue;
+		}
+		tiddlers.push(new $tw.Tiddler(reuseTiddler, updateFields, modificationFields));
+		usedTitles[reuseRowTitle] = true;
+		startIndex = 1;
+	}
+	for (var r = startIndex; r < rows.length; r++) {
+		var title = base + n;
+		while (this.wiki.getTiddler(title) || usedTitles[title]) {
+			n++;
+			title = base + n;
+		}
+		usedTitles[title] = true;
+		n++;
+		var fields = {
+			title: title,
+			tags: [this.tableTitle],
+			"structure-schema": this.schemaInfo.title,
+			"structure-table": this.tableTitle
+		};
+		if (defaultBody) fields.text = defaultBody;
+		var row = rows[r];
+		for (var a = 0; a < attrs.length; a++) {
+			var value = a < row.length ? row[a] : "";
+			if (value !== "") fields[attrs[a].name] = value;
+		}
+		tiddlers.push(new $tw.Tiddler(creationFields, fields, modificationFields));
+	}
+	this._importNotice = "Imported " + tiddlers.length + (tiddlers.length === 1 ? " row." : " rows.");
+	this.editing = null;
+	this._focusNode = null;
+	this._rowMenuTitle = null;
+	this.removeOutsideListener();
+	this.wiki.addTiddlers(tiddlers);
+	this.scheduleRefresh();
+	return tiddlers.length;
 };
 
 StructureTableWidget.prototype.buildSchemaHeading = function (container) {
@@ -183,6 +294,7 @@ StructureTableWidget.prototype.enterSchemaMode = function () {
 	this.statusMessage = "";
 	this.statusIsError = false;
 	this._initialized = false;
+	this._importNotice = "";
 	this.removeOutsideListener();
 	this.refreshSelf();
 };
@@ -1424,6 +1536,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 				self.advanceCell(rowTitle, attr.name, value);
 			}
 		});
+		this.bindCellImportPaste(relationPicker.input, rowTitle, attr.name);
 		relationPicker.input.addEventListener("blur", function () {
 			if (relationPicker.input._lithicSaved) return;
 			var capturedValue = relationPicker.getResolvedValue();
@@ -1509,6 +1622,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 	input.value = value;
 	if (attr.type === "Free" && attr.mask && attr.mask.trim()) input.placeholder = attr.mask.trim();
 	this._focusNode = input;
+	this.bindCellImportPaste(input, rowTitle, attr.name);
 
 	if (attr.type === "Mask" && attr.mask) {
 		input.className += " lithic-structure-mask-input";
