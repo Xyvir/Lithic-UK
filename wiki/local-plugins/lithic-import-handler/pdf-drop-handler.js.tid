@@ -157,6 +157,74 @@ async function resolveExternalPdfPath(arrayBuffer, fileName, sourcePath) {
 
 var lithicPdfPageCache = {};
 var lithicPdfDocumentCache = {};
+var lithicExternalPdfProgressTitle = "$:/temp/alerts/lithic-whiteboard-progress";
+var lithicExternalPdfPending = {};
+
+function lithicExternalPdfFileName(descriptor) {
+    var filePath = descriptor && typeof descriptor.path === "string" ? descriptor.path : "";
+    var parts = filePath.split(/[\\/]/);
+    return parts[parts.length - 1] || "PDF";
+}
+
+function lithicEscapeExternalPdfText(value) {
+    return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function lithicUpdateExternalPdfProgress() {
+    if (typeof $tw === "undefined" || !$tw.wiki) {
+        return;
+    }
+    var keys = Object.keys(lithicExternalPdfPending);
+    if (!keys.length) {
+        $tw.wiki.deleteTiddler(lithicExternalPdfProgressTitle);
+        return;
+    }
+    var fileNames = [];
+    keys.forEach(function(key) {
+        var entry = lithicExternalPdfPending[key];
+        if (entry && fileNames.indexOf(entry.fileName) === -1) {
+            fileNames.push(entry.fileName);
+        }
+    });
+    var source = fileNames.length === 1 ? lithicEscapeExternalPdfText(fileNames[0]) : fileNames.length + " PDF files";
+    var message;
+    if (keys.length === 1) {
+        var only = lithicExternalPdfPending[keys[0]];
+        message = "Loading linked PDF page " + lithicEscapeExternalPdfText(only.page) + " from " + source + "...";
+    } else {
+        message = "Loading " + keys.length + " linked PDF pages from " + source + "...";
+    }
+    $tw.wiki.addTiddler(new $tw.Tiddler({
+        title: lithicExternalPdfProgressTitle,
+        text: '<span class="lithic-pdf-loading-spinner" aria-hidden="true"></span>' + message,
+        component: "whiteboard",
+        tags: "$:/tags/Alert",
+        modified: new Date()
+    }));
+}
+
+function lithicWaitForExternalPdfProgressPaint() {
+    if (typeof window === "undefined") {
+        return Promise.resolve();
+    }
+    return new Promise(function(resolve) {
+        var finished = false;
+        function finish() {
+            if (!finished) {
+                finished = true;
+                resolve();
+            }
+        }
+        if (typeof window.requestAnimationFrame === "function") {
+            window.requestAnimationFrame(function() {
+                setTimeout(finish, 0);
+            });
+            setTimeout(finish, 150);
+        } else {
+            setTimeout(finish, 0);
+        }
+    });
+}
 
 function lithicResolveRelativePath(lithPath, relativePath) {
     if (typeof relativePath !== "string" || !relativePath) {
@@ -242,8 +310,15 @@ async function resolveExternalPdfPage(descriptor) {
     var rotation = descriptor.rotation;
     var key = absolute + "|" + pageNumber + "|" + (rotation === undefined ? "auto" : rotation);
     if (!lithicPdfPageCache[key]) {
+        lithicExternalPdfPending[key] = {
+            fileName: lithicExternalPdfFileName(descriptor),
+            page: pageNumber
+        };
+        lithicUpdateExternalPdfProgress();
         lithicPdfPageCache[key] = (async function() {
             try {
+                // Let the browser paint the alert before PDF.js starts blocking the main thread.
+                await lithicWaitForExternalPdfProgressPaint();
                 var pdf = await loadExternalPdfDocument(absolute);
                 var page = await pdf.getPage(pageNumber);
                 var appliedRotation = (((rotation === undefined ? (page.rotate || 0) : rotation) % 360) + 360) % 360;
@@ -256,6 +331,9 @@ async function resolveExternalPdfPage(descriptor) {
                 return canvas.toDataURL("image/webp", 0.75);
             } catch (error) {
                 return externalPdfPlaceholder(descriptor);
+            } finally {
+                delete lithicExternalPdfPending[key];
+                lithicUpdateExternalPdfProgress();
             }
         })();
     }
@@ -1225,6 +1303,9 @@ $tw.lithic.mergeDocumentTiddlers = mergedDocumentTiddlers;
 $tw.lithic.reportImportedTitles = reportImportedTitles;
 
 exports.startup = function() {
+    // Clear any progress alert left behind by a previous session.
+    lithicExternalPdfPending = {};
+    $tw.wiki.deleteTiddler(lithicExternalPdfProgressTitle);
     // Whether this window is the desktop app, published for Settings to show the PDF reference
     // toggle only where it has an effect. `$:/temp` keeps this out of saved files.
     $tw.wiki.addTiddler(new $tw.Tiddler({

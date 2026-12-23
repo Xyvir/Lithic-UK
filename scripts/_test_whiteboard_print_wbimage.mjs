@@ -184,6 +184,41 @@ async function main() {
     await page.waitForSelector(".lithic-wb-print-btn button", { timeout: 60000 });
     await page.waitForSelector(".tw-whiteboard-layout-main-area .tw-whiteboard-tldraw-container", { timeout: 60000 });
 
+    await page.evaluate(() => {
+      $tw.wiki.addTiddler(new $tw.Tiddler({
+        title: "$:/temp/alerts/lithic-whiteboard-progress",
+        text: '<span class="lithic-pdf-loading-spinner" aria-hidden="true"></span>Loading linked PDF page 2 from paper.pdf...',
+        component: "whiteboard",
+        tags: "$:/tags/Alert",
+        modified: new Date()
+      }));
+    });
+    await page.waitForSelector(".tw-whiteboard-layout-container .tc-alerts .tc-alert", { timeout: 5000 });
+    const progress = await page.evaluate(() => {
+      const alert = document.querySelector(".tw-whiteboard-layout-container .tc-alerts .tc-alert");
+      const spinner = alert ? alert.querySelector(".lithic-pdf-loading-spinner") : null;
+      const body = alert ? alert.querySelector(".tc-alert-body") : null;
+      const alertStyle = alert ? getComputedStyle(alert) : null;
+      const regionStyle = alert && alert.parentElement ? getComputedStyle(alert.parentElement) : null;
+      const spinnerStyle = spinner ? getComputedStyle(spinner) : null;
+      return {
+        present: !!alert,
+        text: body ? body.textContent.trim() : "",
+        background: alertStyle ? alertStyle.backgroundColor : "",
+        position: regionStyle ? regionStyle.position : "",
+        spinner: !!spinner,
+        animation: spinnerStyle ? spinnerStyle.animationName : ""
+      };
+    });
+    check("whiteboard layout mirrors import alert for linked PDF loading",
+      progress.present && progress.position === "fixed" && progress.text.includes("Loading linked PDF page 2 from paper.pdf") &&
+      progress.background !== "rgba(0, 0, 0, 0)" && progress.background !== "transparent",
+      `bg=${progress.background} pos=${progress.position} text=${progress.text}`);
+    check("linked PDF progress alert shows a spinner", progress.spinner && progress.animation !== "none", `animation=${progress.animation}`);
+    await page.evaluate(() => $tw.wiki.deleteTiddler("$:/temp/alerts/lithic-whiteboard-progress"));
+    await page.waitForFunction(() => !document.querySelector(".tw-whiteboard-layout-container .tc-alerts .tc-alert"), { timeout: 5000 });
+    check("linked PDF progress alert clears when loading ends", true);
+
     const before = await page.evaluate(() => ({
       layout: $tw.wiki.getTiddlerText("$:/layout"),
       story: JSON.stringify(($tw.wiki.getTiddler("$:/StoryList") || {}).fields.list || []),

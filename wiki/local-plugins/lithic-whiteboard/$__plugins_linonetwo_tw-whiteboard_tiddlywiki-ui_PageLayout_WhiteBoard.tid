@@ -185,6 +185,8 @@ body { overflow-x: hidden; }
 {{$:/plugins/tobibeer/preview/popups}}
 </$navigator>
 
+{{$:/core/ui/PageTemplate/alerts}}
+
 <!-- Phones held in portrait cannot fit this layout: the board is taller than
 	it is wide and the 400px top bar has no room for its controls. So instead
 	of letting the board half-render, this gate covers the viewport and asks

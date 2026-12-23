@@ -126,6 +126,25 @@ tags: $:/tags/Stylesheet
     }
 }
 
+/* Spinner shown inside the TiddlyWiki alert while linked PDF pages are rendered. */
+.lithic-pdf-loading-spinner {
+    display: inline-block;
+    width: 0.85em;
+    height: 0.85em;
+    margin-right: 0.45em;
+    vertical-align: -0.08em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: lithic-pdf-loading-spin 0.8s linear infinite;
+}
+
+@keyframes lithic-pdf-loading-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
 /* Comptext injected stickies are ALWAYS transparent (targeted via the 'c001' UUID suffix) */
 div[id$="c001"][data-shape="sticky"] .c-gLGcPs {
     background-color: transparent !important;

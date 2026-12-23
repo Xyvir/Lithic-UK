@@ -557,6 +557,40 @@ test('a UNC PDF on another filesystem stores and resolves its absolute network p
   assert.match(rendered, /^data:image\/webp;base64,/, 'the page is rendered from the network PDF');
 });
 
+test('resolving a linked PDF page shows an import-style progress alert until it finishes', async () => {
+  let releaseRead;
+  const readGate = new Promise((resolve) => { releaseRead = resolve; });
+  const loaded = loadPdfImportPlugin({
+    pages: [{}],
+    window: {
+      __LITHIC_LITH_PATH__: 'C:\\work\\notes.lith',
+      __TAURI__: {
+        core: {
+          invoke: async (command) => {
+            if (command === 'lith_relative_path') return 'paper.pdf';
+            if (command === 'read_file_base64') return readGate.then(() => 'AAAAAQ==');
+            throw new Error('unexpected command ' + command);
+          },
+        },
+      },
+    },
+  });
+
+  const title = '$:/temp/alerts/lithic-whiteboard-progress';
+  const resolving = loaded.context.$tw.lithic.resolveExternalPdfPage({ path: 'paper.pdf', page: 1 });
+  const alert = loaded.tiddlers.get(title);
+  assert.ok(alert, 'the progress alert is added while the linked page is pending');
+  assert.equal(alert.fields.tags, '$:/tags/Alert', 'the alert uses the TiddlyWiki alert window');
+  assert.equal(alert.fields.component, 'whiteboard');
+  assert.match(alert.fields.text, /lithic-pdf-loading-spinner/);
+  assert.match(alert.fields.text, /Loading linked PDF page 1 from paper\.pdf/);
+
+  releaseRead();
+  const rendered = await resolving;
+  assert.match(rendered, /^data:image\/webp;base64,/, 'the page still renders');
+  assert.equal(loaded.tiddlers.has(title), false, 'the progress alert is removed when resolution finishes');
+});
+
 test('a UNC PDF with no saved Lith path still links by its absolute network path', async () => {
   const shared = '\\\\fileserver\\papers\\statement.pdf';
   const loaded = loadPdfImportPlugin({
