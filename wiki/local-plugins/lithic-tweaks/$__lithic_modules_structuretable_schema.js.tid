@@ -97,6 +97,8 @@ function parseMaskSegment(mask) {
 			tokens.push({type: "symbol"});
 		} else if (ch === "@") {
 			tokens.push({type: "letter"});
+		} else if (ch === "*") {
+			tokens.push({type: "repeat", kind: "nonspace"});
 		} else {
 			tokens.push({type: "literal", value: ch});
 		}
@@ -154,6 +156,7 @@ function charMatches(kind, ch) {
 	if (typeof ch !== "string" || ch.length !== 1) return false;
 	if (kind === "digit") return /[0-9]/.test(ch);
 	if (kind === "any") return true;
+	if (kind === "nonspace") return /\S/.test(ch);
 	if (kind === "symbol") return !/[0-9\s]/.test(ch) && !isLetterChar(ch);
 	if (kind === "letter") return isLetterChar(ch);
 	return false;
@@ -318,6 +321,7 @@ function formatCandidate(tokens, candidate, cursorIndex) {
 function kindHintChar(kind) {
 	if (kind === "digit") return "#";
 	if (kind === "any") return "?";
+	if (kind === "nonspace") return "*";
 	if (kind === "symbol") return "$";
 	if (kind === "letter") return "@";
 	return "";
@@ -704,17 +708,16 @@ function getRelationMatches(wiki, schema, schemaTitle, attr, value, excludeRowTi
 
 function validateValue(attr, value, context) {
 	if (!hasVisibleChar(value)) return {valid: false, reason: "Blank value"};
-	if (attr.type === "Free") return {valid: true};
-	if (attr.type === "Choice") {
-		var choices = parseChoices(attr.mask);
-		if (choices.indexOf(value) === -1) return {valid: false, reason: "Not an allowed choice"};
-		return {valid: true};
-	}
-	if (attr.type === "Mask") {
-		if (!attr.mask || !attr.mask.trim()) return {valid: false, reason: "Mask is empty"};
+	if (attr.type === "Entry") {
+		if (!attr.mask || !attr.mask.trim()) return {valid: true};
 		var maskErr = maskError(attr.mask);
 		if (maskErr) return {valid: false, reason: maskErr};
 		if (!validateMask(attr.mask, value)) return {valid: false, reason: "Does not match mask"};
+		return {valid: true};
+	}
+	if (attr.type === "Choice") {
+		var choices = parseChoices(attr.mask);
+		if (choices.indexOf(value) === -1) return {valid: false, reason: "Not an allowed choice"};
 		return {valid: true};
 	}
 	if (attr.type === "Relation") {
@@ -756,7 +759,7 @@ function parseSchemaText(text) {
 		var attributes = [];
 		for (var i = 0; i < data.attributes.length; i++) {
 			var raw = data.attributes[i] || {};
-			var type = raw.type === "Choice" || raw.type === "Mask" || raw.type === "Relation" ? raw.type : "Free";
+			var type = raw.type === "Choice" || raw.type === "Entry" || raw.type === "Relation" ? raw.type : "Entry";
 			attributes.push({
 				type: type,
 				name: typeof raw.name === "string" ? raw.name : "",

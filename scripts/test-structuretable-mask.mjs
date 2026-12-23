@@ -167,6 +167,30 @@ test('mask syntax uses trailing star repeats, letters with accents, and decimal 
   assert.equal(lib.validateMask('*@', '*a'), true);
 });
 
+test('Entry attributes accept blank masks and bare * accepts non-whitespace text', () => {
+  const { lib } = loadSchema();
+  assert.equal(lib.validateMask('*', 'hello'), true);
+  assert.equal(lib.validateMask('*', 'hello-world'), true);
+  assert.equal(lib.validateMask('*', 'hello world'), false);
+  assert.equal(lib.validateMask('*', ''), false);
+  assert.equal(lib.validateMask('*', '   '), false);
+  assert.equal(lib.validateMask('INV-*', 'INV-123'), true);
+  assert.equal(lib.validateMask('INV-*', 'INV-'), false);
+  assert.equal(lib.maskInsert('*', 'ab', 2, ' '), null);
+  assert.equal(lib.maskInsert('*', 'ab', 2, 'c').value, 'abc');
+  const blank = { type: 'Entry', name: 'Note', mask: '' };
+  assert.equal(lib.validateValue(blank, 'anything with spaces').valid, true);
+  assert.equal(lib.validateValue(blank, 'plain').valid, true);
+  assert.equal(lib.validateValue({ type: 'Entry', name: 'Code', mask: '*~##' }, '[[AB]] [[12]]').valid, true);
+  assert.equal(lib.validateValue({ type: 'Entry', name: 'Code', mask: '*' }, 'hello world').valid, false);
+  const parsed = lib.parseSchemaText(JSON.stringify({ attributes: [
+    { type: 'Entry', name: 'Name', mask: '*' },
+    { type: 'Choice', name: 'Kind', mask: 'A; B' },
+  ] }));
+  assert.equal(parsed.attributes[0].type, 'Entry');
+  assert.equal(parsed.attributes[1].type, 'Choice');
+});
+
 test('tokenized masks validate and store as bracketed TW title lists', () => {
   const { lib } = loadSchema();
   assert.equal(lib.isTokenizedMask('@*~##'), true);
@@ -222,8 +246,8 @@ test('tokenized mask hint marks the tilde separator and input keeps trailing-rep
 
 test('paste import expands tokenized attributes into bracketed title lists and sanitizes tildes on mask cells', () => {
   const tokenAttrs = [
-    { type: 'Mask', name: 'Name', mask: '@*~##' },
-    { type: 'Free', name: 'Role', mask: '' },
+    { type: 'Entry', name: 'Name', mask: '@*~##' },
+    { type: 'Entry', name: 'Role', mask: '' },
   ];
   const { wiki, schemaLib, widget } = setupWidget({ attrs: tokenAttrs });
   const count = widget.importClipboardRows([['Tyler', '37', 'Admin']], null);
@@ -243,8 +267,8 @@ test('paste import expands tokenized attributes into bracketed title lists and s
 
   const free = setupWidget({
     attrs: [
-      { type: 'Free', name: 'Label', mask: '' },
-      { type: 'Free', name: 'Note', mask: '' },
+      { type: 'Entry', name: 'Label', mask: '' },
+      { type: 'Entry', name: 'Note', mask: '' },
     ],
   });
   free.widget.importClipboardRows([['A~B', 'x']], null);
@@ -252,7 +276,7 @@ test('paste import expands tokenized attributes into bracketed title lists and s
 });
 
 test('cell saves encode tokenized mask values as bracketed TW title lists', () => {
-  const attrs = [{ type: 'Mask', name: 'Name', mask: '@*~##' }];
+  const attrs = [{ type: 'Entry', name: 'Name', mask: '@*~##' }];
   const { wiki, widget } = setupWidget({ attrs, rows: [{ title: 'Row1' }] });
   assert.equal(widget.writeCellValue('Row1', 'Name', 'Tyler~37'), true);
   assert.equal(wiki.getTiddler('Row1').fields.Name, '[[Tyler]] [[37]]');

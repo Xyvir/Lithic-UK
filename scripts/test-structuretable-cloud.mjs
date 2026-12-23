@@ -74,7 +74,7 @@ function addSchema(wiki, title, description, text) {
     description,
     tags: ['$:/tags/StructureSchema'],
     type: 'application/json',
-    text: text !== undefined ? text : JSON.stringify({ attributes: [{ type: 'Free', name: 'Label', mask: '' }] }),
+    text: text !== undefined ? text : JSON.stringify({ attributes: [{ type: 'Entry', name: 'Label', mask: '' }] }),
   }));
 }
 

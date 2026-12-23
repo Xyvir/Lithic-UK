@@ -33,6 +33,10 @@ try {
 var LAZY_CHUNK_SIZE = 25;
 var LAZY_ROW_HEIGHT_PX = 30;
 
+function isMaskedEntry(attr) {
+	return !!attr && attr.type === "Entry" && typeof attr.mask === "string" && attr.mask.trim() !== "";
+}
+
 function sanitizeMaskCell(value) {
 	return typeof value === "string" ? value.replace(/~/g, " ") : value;
 }
@@ -43,7 +47,7 @@ function clipboardRowFields(attrs, row) {
 	var expandedWidth = 0;
 	var hasTokenized = false;
 	for (var i = 0; i < attrs.length; i++) {
-		var count = attrs[i] && attrs[i].type === "Mask" && schemaLib.isTokenizedMask(attrs[i].mask) ? schemaLib.maskTokenCount(attrs[i].mask) : 1;
+		var count = isMaskedEntry(attrs[i]) && schemaLib.isTokenizedMask(attrs[i].mask) ? schemaLib.maskTokenCount(attrs[i].mask) : 1;
 		tokenCounts.push(count);
 		expandedWidth += count;
 		if (count > 1) hasTokenized = true;
@@ -59,7 +63,7 @@ function clipboardRowFields(attrs, row) {
 			for (var t = 0; t < tokenCount; t++) {
 				var raw = cellIndex < row.length ? row[cellIndex] : "";
 				cellIndex++;
-				tokens.push(attr && attr.type === "Mask" ? sanitizeMaskCell(raw) : raw);
+				tokens.push(isMaskedEntry(attr) ? sanitizeMaskCell(raw) : raw);
 			}
 			if (tokenCount > 1) {
 				var anyToken = false;
@@ -72,7 +76,7 @@ function clipboardRowFields(attrs, row) {
 			}
 		} else {
 			var cell = a < row.length ? row[a] : "";
-			if (attr && attr.type === "Mask") {
+			if (isMaskedEntry(attr)) {
 				cell = sanitizeMaskCell(cell);
 				if (schemaLib.isTokenizedMask(attr.mask) && cell !== "") {
 					var items = schemaLib.parseTitleListItems(cell);
@@ -986,11 +990,11 @@ StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 	}
 	var displayValue = value;
 	if (value) {
-		if (attr.type === "Mask") {
+		if (attr.type === "Entry") {
 			displayValue = schemaLib.maskDisplayValue(attr.mask, value);
 		} else if (attr.type === "Relation") {
 			var targetAttr = schemaLib.getRelationTarget(this.wiki, this.schemaInfo && this.schemaInfo.schema, this.schemaTitle, attr);
-			if (targetAttr && targetAttr.type === "Mask") displayValue = schemaLib.maskDisplayValue(targetAttr.mask, value);
+			if (targetAttr && targetAttr.type === "Entry") displayValue = schemaLib.maskDisplayValue(targetAttr.mask, value);
 		}
 	}
 	var text = displayValue;
@@ -1000,8 +1004,6 @@ StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 			text = "Nothing / Non-selected";
 		} else if (attr.type === "Relation") {
 			text = "Nothing selected";
-		} else if (attr.type === "Free" && attr.mask && attr.mask.trim()) {
-			text = attr.mask.trim();
 		} else {
 			text = "Blank";
 		}
@@ -1010,7 +1012,7 @@ StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 	if (placeholder) cell.className += " lithic-structure-placeholder";
 	var isExternalRelationLink = false;
 	if (!placeholder && validation.valid) {
-		if (attr.type === "Free" || attr.type === "Mask") {
+		if (attr.type === "Entry") {
 			this.renderCellLinks(cell, text, rowTitle, attr.name);
 		} else if (attr.type === "Relation" && attr.targetSchema && attr.targetSchema !== this.schemaTitle) {
 			isExternalRelationLink = this.renderRelationLink(cell, rowTitle, attr, value, text);
@@ -1662,7 +1664,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 		var relationValues = this.index.getRelationValues(this.schemaInfo && this.schemaInfo.schema, this.schemaTitle, attr, rowTitle);
 		var relationOptions = relationValues;
 		var relationLabel = value;
-		if (relationTargetAttr && relationTargetAttr.type === "Mask" && schemaLib.isTokenizedMask(relationTargetAttr.mask)) {
+		if (relationTargetAttr && relationTargetAttr.type === "Entry" && schemaLib.isTokenizedMask(relationTargetAttr.mask)) {
 			relationOptions = [];
 			for (var rv = 0; rv < relationValues.length; rv++) {
 				relationOptions.push({value: relationValues[rv], label: schemaLib.maskDisplayValue(relationTargetAttr.mask, relationValues[rv])});
@@ -1771,11 +1773,10 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 	input.type = "text";
 	input.className = "tc-edit-texteditor lithic-structure-input";
 	input.value = value;
-	if (attr.type === "Free" && attr.mask && attr.mask.trim()) input.placeholder = attr.mask.trim();
 	this._focusNode = input;
 	this.bindCellImportPaste(input, rowTitle, attr.name);
 
-	if (attr.type === "Mask" && attr.mask) {
+	if (isMaskedEntry(attr)) {
 		input.className += " lithic-structure-mask-input";
 		input.value = schemaLib.maskPrepareValue(attr.mask, value);
 		var maskWrap = this.document.createElement("div");
@@ -1850,7 +1851,7 @@ StructureTableWidget.prototype.renderEditor = function (td, rowTitle, attr, valu
 
 	if (CompletionLib && CompletionLib.Completion) {
 		var suggestions = schemaLib.getSuggestions(this.wiki, this.schemaInfo.title, attr.name, rowTitle, this.tableTitle);
-		if (attr.type === "Mask" && schemaLib.isTokenizedMask(attr.mask)) {
+		if (attr.type === "Entry" && schemaLib.isTokenizedMask(attr.mask)) {
 			for (var sg = 0; sg < suggestions.length; sg++) suggestions[sg] = schemaLib.maskDecodeValue(attr.mask, suggestions[sg]);
 		}
 		var fakeWidget = {
@@ -1917,7 +1918,7 @@ StructureTableWidget.prototype.writeCellValue = function (rowTitle, attrName, va
 	var schema = this.schemaInfo && this.schemaInfo.schema;
 	var attrs = schema && Array.isArray(schema.attributes) ? schema.attributes : [];
 	for (var i = 0; i < attrs.length; i++) {
-		if (attrs[i].name === attrName && attrs[i].type === "Mask") {
+		if (attrs[i].name === attrName && attrs[i].type === "Entry") {
 			value = schemaLib.maskEncodeValue(attrs[i].mask, value);
 			break;
 		}
@@ -2046,7 +2047,7 @@ StructureTableWidget.prototype.moveNextCell = function (index, field) {
 		nextIndex = index + 1;
 		nextField = order[0];
 	} else {
-		this.schemaAttributes.push({type: "Free", name: "", mask: "", targetSchema: "", originalName: null});
+		this.schemaAttributes.push({type: "Entry", name: "", mask: "", targetSchema: "", originalName: null});
 		nextIndex = this.schemaAttributes.length - 1;
 		nextField = order[0];
 	}
@@ -2131,7 +2132,7 @@ StructureTableWidget.prototype.buildEditor = function (container) {
 			var help = this.document.createElement("span");
 			help.className = "lithic-structureschema-help";
 			help.textContent = "?";
-			help.title = "Mask symbols: # = digit, ? = any character, $ = symbol. Add * to repeat: *#, *?, *$. Use \\ to escape a special character.";
+			help.title = "Entry mask symbols:\n* = any non-whitespace text (one or more characters)\n# = digit (0-9)\n#* = digits or decimals (periods allowed)\n? = any character\n?* = any characters (one or more)\n$ = symbol\n$* = symbols (one or more)\n@ = letter (accents allowed)\n@* = letters (one or more)\n~ = token separator (cannot be escaped)\nUse \\ to escape a special character.\nLeave the mask blank to accept any input.";
 			help.setAttribute("aria-label", help.title);
 			th.appendChild(this.document.createTextNode(" "));
 			th.appendChild(help);
@@ -2159,7 +2160,7 @@ StructureTableWidget.prototype.buildEditor = function (container) {
 	addButton.className = "tc-btn-invisible lithic-structure-add";
 	addButton.textContent = "+ Add Attribute";
 	addButton.addEventListener("click", function () {
-		self.schemaAttributes.push({type: "Free", name: "", mask: "", targetSchema: "", originalName: null});
+		self.schemaAttributes.push({type: "Entry", name: "", mask: "", targetSchema: "", originalName: null});
 		self.clearEditing();
 		self.popupIndex = null;
 		self.setStatus("", false);
@@ -2340,7 +2341,7 @@ StructureTableWidget.prototype.buildCellEditor = function (td, index, attr, fiel
 	if (field === "type") {
 		var select = this.document.createElement("select");
 		select.className = "tc-edit-texteditor lithic-structure-select";
-		var types = ["Free", "Choice", "Mask", "Relation"];
+		var types = ["Entry", "Choice", "Relation"];
 		for (var t = 0; t < types.length; t++) {
 			var option = this.document.createElement("option");
 			option.value = types[t];
@@ -2380,10 +2381,10 @@ StructureTableWidget.prototype.buildCellEditor = function (td, index, attr, fiel
 	input.value = attr[field] || "";
 	if (field === "name") {
 		input.placeholder = "Attribute name";
-	} else if (attr.type === "Free") {
-		input.placeholder = "Optional entry hint";
 	} else if (attr.type === "Choice") {
 		input.placeholder = "Value1; Value2";
+	} else if (attr.type === "Entry") {
+		input.placeholder = "Optional mask (blank = any text)";
 	} else {
 		input.placeholder = "(###) ###-####";
 	}
@@ -2431,7 +2432,7 @@ StructureTableWidget.prototype.commitSchema = function () {
 	for (var i = 0; i < this.schemaAttributes.length; i++) {
 		var attr = this.schemaAttributes[i];
 		var name = (attr.name || "").trim();
-		var type = attr.type === "Choice" || attr.type === "Mask" || attr.type === "Relation" ? attr.type : "Free";
+		var type = attr.type === "Choice" || attr.type === "Entry" || attr.type === "Relation" ? attr.type : "Entry";
 		var mask = attr.mask || "";
 		var targetSchema = type === "Relation" ? schemaLib.relationTargetSchema(attr) : "";
 		if (!name) {
@@ -2446,12 +2447,12 @@ StructureTableWidget.prototype.commitSchema = function () {
 			var choices = schemaLib.parseChoices(mask);
 			if (choices.length === 0) errors.push("Choice attribute \"" + (name || ("#" + (i + 1))) + "\" needs at least one value.");
 			mask = choices.join("; ");
-		} else if (type === "Mask") {
+		} else if (type === "Entry") {
 			if (!mask.trim()) {
-				errors.push("Mask attribute \"" + (name || ("#" + (i + 1))) + "\" needs a mask.");
+				mask = "";
 			} else {
 				var maskErr = schemaLib.maskError(mask);
-				if (maskErr) errors.push("Mask attribute \"" + (name || ("#" + (i + 1))) + "\": " + maskErr);
+				if (maskErr) errors.push("Entry attribute \"" + (name || ("#" + (i + 1))) + "\": " + maskErr);
 			}
 		} else if (type === "Relation") {
 			mask = mask.trim();

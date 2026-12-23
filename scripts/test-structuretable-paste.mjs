@@ -108,9 +108,9 @@ function loadWidget(wiki, schemaLib) {
 }
 
 const ATTRS = [
-  { type: 'Free', name: 'Label', mask: '' },
-  { type: 'Free', name: 'Note', mask: '' },
-  { type: 'Free', name: 'Extra', mask: '' },
+  { type: 'Entry', name: 'Label', mask: '' },
+  { type: 'Entry', name: 'Note', mask: '' },
+  { type: 'Entry', name: 'Extra', mask: '' },
 ];
 const SCHEMA_TITLE = '$:/lithic/schemas/table-test';
 const TABLE_TITLE = 'Table';

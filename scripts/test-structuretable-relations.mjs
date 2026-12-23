@@ -93,10 +93,10 @@ function addRow(wiki, title, fields) {
 function setupWiki() {
   const wiki = createWiki();
   addSchema(wiki, PARENT_SCHEMA, 'Parent Schema', [
-    { type: 'Free', name: 'Code', mask: '' },
+    { type: 'Entry', name: 'Code', mask: '' },
   ]);
   addSchema(wiki, CHILD_SCHEMA, 'Child Schema', [
-    { type: 'Free', name: 'Label', mask: '' },
+    { type: 'Entry', name: 'Label', mask: '' },
     { type: 'Relation', name: 'Parent', mask: 'Code', targetSchema: PARENT_SCHEMA },
   ]);
   addRow(wiki, 'Parent 1', { 'structure-schema': PARENT_SCHEMA, Code: 'Alpha' });
