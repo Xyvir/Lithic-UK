@@ -54,6 +54,23 @@ test('the export keeps the Streams collapsed-node state but drops other state', 
   assert.match(body, /-\[all\[tiddlers\+shadows\]prefix\[\$:\/state\]!prefix\[\$:\/state\/sq\/streams\/visibility\/\]\]/);
 });
 
+// Story-river fold state travels only for tiddlers on the default home stream and
+// the top Favorite, through the shared filter the save and export paths all name.
+test('the export keeps home and top-favorite story-river fold state through the shared filter', () => {
+  assert.match(body, /\[subfilter\{\$:\/lithic\/config\/FoldedStateFilter\}\]/);
+});
+
+test('the shared fold-state filter covers the default home stream and the top Favorite only', () => {
+  const helper = fs
+    .readFileSync(new URL('../../wiki/local-plugins/lithic-core/$__lithic_config_FoldedStateFilter.tid', import.meta.url), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const helperBody = helper.slice(helper.indexOf('\n\n') + 2);
+  assert.match(helperBody, /\[subfilter\{\$:\/DefaultTiddlers\}\]/);
+  assert.match(helperBody, /\[tag\[Favorite\]first\[\]\]/);
+  assert.match(helperBody, /\+\[addprefix\[\$:\/state\/folded\/\]\]/);
+  assert.match(helperBody, /\+\[is\[tiddler\]\]/);
+});
+
 // The layout is view state: which layout a Lith was last looked at in says nothing about
 // what the document holds, and the whiteboard writes `$:/layout` on every press. A separate
 // filter (the engine's `$:/config/SaverFilter`, `$:/core/save/all`, and the launcher's own

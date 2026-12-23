@@ -64,6 +64,14 @@ test('a save keeps the Streams collapsed-node state but drops other state', () =
   assert.match(filter, /!prefix\[\$:\/state\]/, 'ordinary state tiddlers still stay out of the file');
 });
 
+// Story-river fold state belongs to the Lith for the tiddlers on the default home stream
+// and the top Favorite, and not for every tiddler that ever passed through the river.
+test('a save keeps story-river fold state only for home/default tiddlers and the top Favorite', () => {
+  const filter = getLithicUserFilter();
+  assert.match(filter, /\[subfilter\{\$:\/lithic\/config\/FoldedStateFilter\}\]/);
+  assert.match(filter, /!prefix\[\$:\/state\]/, 'the general state exclusion stays in place');
+});
+
 // The list is hand-maintained while the engine's plugin set is whatever the wiki
 // build produced, so they drift silently. Lithic-patch-mermaid and lithic-save
 // were both shipped in lithic.html and both absent here, which is how two plugin

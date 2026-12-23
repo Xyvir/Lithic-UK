@@ -33,7 +33,7 @@ exports.startup = function() {
 
             // Check if wiki is dirty based on TW's own SaverFilter
             var checkDirty = function() {
-                var filter = $tw.wiki.getTiddlerText("$:/config/SaverFilter", "[is[tiddler]] -[prefix[$:/info/]] -[prefix[$:/temp/]] -[prefix[$:/state/]] -[prefix[$:/status/]] -[prefix[$:/HistoryList]] -[prefix[$:/StoryList]] -[[favicon.ico]]");
+                var filter = $tw.wiki.getTiddlerText("$:/config/SaverFilter", "[is[tiddler]] -[prefix[$:/info/]] -[prefix[$:/temp/]] -[prefix[$:/state/]] -[prefix[$:/status/]] -[prefix[$:/HistoryList]] -[prefix[$:/StoryList]] -[[favicon.ico]] [subfilter{$:/lithic/config/FoldedStateFilter}]");
                 var dirtyTiddlers = $tw.wiki.filterTiddlers(filter);
                 return dirtyTiddlers.length > 0;
             };

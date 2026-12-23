@@ -1,0 +1,4 @@
+title: $:/lithic/config/FoldedStateFilter
+description: Story-river fold states that travel in a saved or exported Lith: only tiddlers on the default home stream and the top Favorite.
+
+[subfilter{$:/DefaultTiddlers}] [tag[Favorite]first[]] +[addprefix[$:/state/folded/]] +[is[tiddler]]

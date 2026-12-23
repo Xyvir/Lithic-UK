@@ -6,7 +6,7 @@ filename: lith_readonly_<<now "0MM-0DD-YY_0hh꞉0mm_0ss">>s
 code-body: yes
 
 \define saveTiddlerFilter()
-[[$:/core]] [all[shadows+tiddlers]has[plugin-type]] [all[tiddlers]prefix[$:/]] -[prefix[$:/temp/]] -[prefix[$:/state/]!prefix[$:/state/sq/streams/visibility/]] -[prefix[$:/status/]] -[prefix[$:/HistoryList]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/boot/boot.css]] -[type[application/javascript]library[yes]] -[[$:/boot/boot.js]] -[[$:/boot/bootprefix.js]] -[has[plugin-type]field:platform[server]] [subfilter<exportFilter>] [[$:/lithic/read-only/direct]] +[sort[title]]
+[[$:/core]] [all[shadows+tiddlers]has[plugin-type]] [all[tiddlers]prefix[$:/]] -[prefix[$:/temp/]] -[prefix[$:/state/]!prefix[$:/state/sq/streams/visibility/]] -[prefix[$:/status/]] -[prefix[$:/HistoryList]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/boot/boot.css]] -[type[application/javascript]library[yes]] -[[$:/boot/boot.js]] -[[$:/boot/bootprefix.js]] -[has[plugin-type]field:platform[server]] [subfilter<exportFilter>] [[$:/lithic/read-only/direct]] [subfilter{$:/lithic/config/FoldedStateFilter}] +[sort[title]]
 \end
 
 {{$:/core/templates/tiddlywiki5.html}}

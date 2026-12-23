@@ -5,5 +5,5 @@ title: $:/lithic/config/PublishFilterPatch
 -[prefix[$:/state/]!prefix[$:/state/sq/streams/visibility/]]
 -[prefix[$:/temp/]]
 -[prefix[$:/info/]]
--[[$:/StoryList]]
+-[[$:/StoryList]] [subfilter{$:/lithic/config/FoldedStateFilter}]
 \end

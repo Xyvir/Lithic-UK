@@ -44,7 +44,7 @@ exports.startup = function(){
     var replayingRecovery = false;
     var filterText = $tw.wiki.getTiddlerText(
         "$:/config/SaverFilter",
-        "[all[]] -[prefix[$:/state/]!prefix[$:/state/sq/streams/visibility/]] -[prefix[$:/temp/]] -[prefix[$:/info/]] -[prefix[$:/HistoryList]] -[prefix[$:/StoryList]]"
+        "[all[]] -[prefix[$:/state/]!prefix[$:/state/sq/streams/visibility/]] -[prefix[$:/temp/]] -[prefix[$:/info/]] -[prefix[$:/HistoryList]] -[prefix[$:/StoryList]] [subfilter{$:/lithic/config/FoldedStateFilter}]"
     );
     var filterFn = null;
     try {
