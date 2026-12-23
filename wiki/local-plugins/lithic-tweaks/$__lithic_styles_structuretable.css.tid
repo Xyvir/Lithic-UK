@@ -303,6 +303,11 @@ tags: $:/tags/Stylesheet
 	border-radius: 2px;
 }
 
+.lithic-structure-mask-token-sep {
+	color: var(--lithic-c-accent);
+	font-weight: bold;
+}
+
 .lithic-structure-action-col {
 	width: 40px;
 	position: relative;

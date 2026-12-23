@@ -62,7 +62,18 @@ function parseChoices(mask) {
 	return choices;
 }
 
-function parseMask(mask) {
+var LETTER_RE = null;
+try {
+	LETTER_RE = new RegExp("^\\p{L}$", "u");
+} catch (e) {
+	LETTER_RE = /^[A-Za-z]$/;
+}
+
+function isLetterChar(ch) {
+	return typeof ch === "string" && ch.length === 1 && LETTER_RE.test(ch);
+}
+
+function parseMaskSegment(mask) {
 	var tokens = [];
 	if (typeof mask !== "string") return tokens;
 	for (var i = 0; i < mask.length; i++) {
@@ -74,16 +85,18 @@ function parseMask(mask) {
 			} else {
 				tokens.push({type: "literal", value: "\\"});
 			}
-		} else if (ch === "*" && i + 1 < mask.length && (mask.charAt(i + 1) === "#" || mask.charAt(i + 1) === "?" || mask.charAt(i + 1) === "$")) {
+		} else if ((ch === "#" || ch === "?" || ch === "$" || ch === "@") && i + 1 < mask.length && mask.charAt(i + 1) === "*") {
 			i++;
-			var kind = mask.charAt(i);
-			tokens.push({type: "repeat", kind: kind === "#" ? "digit" : (kind === "?" ? "any" : "symbol")});
+			var kind = ch === "#" ? "digit" : (ch === "?" ? "any" : (ch === "$" ? "symbol" : "letter"));
+			tokens.push({type: "repeat", kind: kind});
 		} else if (ch === "#") {
 			tokens.push({type: "digit"});
 		} else if (ch === "?") {
 			tokens.push({type: "any"});
 		} else if (ch === "$") {
 			tokens.push({type: "symbol"});
+		} else if (ch === "@") {
+			tokens.push({type: "letter"});
 		} else {
 			tokens.push({type: "literal", value: ch});
 		}
@@ -91,12 +104,70 @@ function parseMask(mask) {
 	return tokens;
 }
 
+function parseMask(mask) {
+	if (typeof mask !== "string") return [];
+	if (mask.indexOf("~") === -1) return parseMaskSegment(mask);
+	var segments = mask.split("~");
+	var tokens = [];
+	for (var i = 0; i < segments.length; i++) {
+		if (i > 0) tokens.push({type: "literal", value: "~", separator: true});
+		var part = parseMaskSegment(segments[i]);
+		for (var j = 0; j < part.length; j++) tokens.push(part[j]);
+	}
+	return tokens;
+}
+
+function parseMaskSegments(mask) {
+	var segments = typeof mask === "string" ? mask.split("~") : [];
+	var out = [];
+	for (var i = 0; i < segments.length; i++) out.push(parseMaskSegment(segments[i]));
+	return out;
+}
+
+function isTokenizedMask(mask) {
+	return typeof mask === "string" && mask.indexOf("~") !== -1;
+}
+
+function maskTokenCount(mask) {
+	return isTokenizedMask(mask) ? mask.split("~").length : 1;
+}
+
+function maskError(mask) {
+	if (typeof mask !== "string" || !mask.trim()) return "Mask is empty.";
+	var i;
+	if (isTokenizedMask(mask)) {
+		var segments = mask.split("~");
+		for (i = 0; i < segments.length; i++) {
+			if (segments[i] === "") return "Each token needs a mask.";
+		}
+	}
+	for (i = 0; i < mask.length; i++) {
+		if (mask.charAt(i) === "\\") {
+			if (i + 1 < mask.length && mask.charAt(i + 1) === "~") return "Tilde is always a token separator and cannot be escaped.";
+			if (i + 1 < mask.length) i++;
+		}
+	}
+	return null;
+}
+
 function charMatches(kind, ch) {
 	if (typeof ch !== "string" || ch.length !== 1) return false;
 	if (kind === "digit") return /[0-9]/.test(ch);
 	if (kind === "any") return true;
-	if (kind === "symbol") return !/[A-Za-z0-9\s]/.test(ch);
+	if (kind === "symbol") return !/[0-9\s]/.test(ch) && !isLetterChar(ch);
+	if (kind === "letter") return isLetterChar(ch);
 	return false;
+}
+
+function repeatCharMatches(kind, ch) {
+	if (typeof ch !== "string" || ch.length !== 1) return false;
+	if (kind === "digit") return /[0-9.]/.test(ch);
+	return charMatches(kind, ch);
+}
+
+function repeatRunHasRequired(kind, run) {
+	if (kind === "digit") return /[0-9]/.test(run);
+	return run.length > 0;
 }
 
 function matchTokens(tokens, ti, str, si) {
@@ -106,23 +177,89 @@ function matchTokens(tokens, ti, str, si) {
 		if (str.charAt(si) !== token.value) return false;
 		return matchTokens(tokens, ti + 1, str, si + 1);
 	}
-	if (token.type === "digit" || token.type === "any" || token.type === "symbol") {
+	if (token.type === "digit" || token.type === "any" || token.type === "symbol" || token.type === "letter") {
 		if (si >= str.length || !charMatches(token.type, str.charAt(si))) return false;
 		return matchTokens(tokens, ti + 1, str, si + 1);
 	}
 	if (token.type === "repeat") {
 		var count = 0;
-		while (si + count < str.length && charMatches(token.kind, str.charAt(si + count))) {
+		while (si + count < str.length && repeatCharMatches(token.kind, str.charAt(si + count))) {
 			count++;
-			if (matchTokens(tokens, ti + 1, str, si + count)) return true;
+			if (repeatRunHasRequired(token.kind, str.slice(si, si + count)) && matchTokens(tokens, ti + 1, str, si + count)) return true;
 		}
 		return false;
 	}
 	return false;
 }
 
+function parseTitleListItems(value) {
+	if (typeof value !== "string") return null;
+	var items = [];
+	var i = 0;
+	var len = value.length;
+	while (i < len) {
+		while (i < len && /\s/.test(value.charAt(i))) i++;
+		if (i >= len) break;
+		if (value.charAt(i) === "[" && value.charAt(i + 1) === "[") {
+			var end = value.indexOf("]]", i + 2);
+			if (end === -1) return null;
+			items.push(value.slice(i + 2, end));
+			i = end + 2;
+		} else {
+			var start = i;
+			while (i < len && !/\s/.test(value.charAt(i))) i++;
+			items.push(value.slice(start, i));
+		}
+	}
+	return items;
+}
+
+function stringifyTokenList(items) {
+	var parts = [];
+	for (var i = 0; i < items.length; i++) parts.push("[[" + items[i] + "]]");
+	return parts.join(" ");
+}
+
+function maskEncodeValue(mask, raw) {
+	if (!isTokenizedMask(mask) || typeof raw !== "string" || raw === "") return raw;
+	return stringifyTokenList(raw.split("~"));
+}
+
+function maskDecodeValue(mask, stored) {
+	if (!isTokenizedMask(mask) || typeof stored !== "string" || stored === "") return stored;
+	var items = parseTitleListItems(stored);
+	if (!items) return stored;
+	return items.join("~");
+}
+
+function maskDisplayValue(mask, stored) {
+	if (!isTokenizedMask(mask) || typeof stored !== "string" || stored === "") return stored;
+	var items = parseTitleListItems(stored);
+	if (!items) return stored;
+	return items.join(" ");
+}
+
+function validateTokenizedMask(mask, value) {
+	if (typeof value !== "string" || value === "") return false;
+	var segments = parseMaskSegments(mask);
+	var items = parseTitleListItems(value);
+	if ((!items || items.length !== segments.length) && value.indexOf("~") !== -1) {
+		items = value.split("~");
+	}
+	if (!items || items.length !== segments.length) return false;
+	for (var i = 0; i < items.length; i++) {
+		if (items[i] === "" || segments[i].length === 0) return false;
+		if (!matchTokens(segments[i], 0, items[i], 0)) return false;
+	}
+	return true;
+}
+
 function validateMask(mask, value) {
 	if (typeof value !== "string") return false;
+	if (isTokenizedMask(mask)) {
+		if (maskError(mask)) return false;
+		return validateTokenizedMask(mask, value);
+	}
 	var tokens = parseMask(mask);
 	if (tokens.length === 0) return false;
 	return matchTokens(tokens, 0, value, 0);
@@ -144,7 +281,7 @@ function formatCandidate(tokens, candidate, cursorIndex) {
 			i++;
 			continue;
 		}
-		if (token.type === "digit" || token.type === "any" || token.type === "symbol") {
+		if (token.type === "digit" || token.type === "any" || token.type === "symbol" || token.type === "letter") {
 			if (j >= candidate.length) break;
 			if (!charMatches(token.type, candidate.charAt(j))) return null;
 			out += candidate.charAt(j);
@@ -159,7 +296,7 @@ function formatCandidate(tokens, candidate, cursorIndex) {
 			while (j < candidate.length) {
 				var ch = candidate.charAt(j);
 				if (next && next.type === "literal" && ch === next.value && j > startJ) break;
-				if (!charMatches(token.kind, ch)) break;
+				if (!repeatCharMatches(token.kind, ch)) break;
 				out += ch;
 				if (j === cursorIndex) cursor = out.length;
 				j++;
@@ -168,6 +305,7 @@ function formatCandidate(tokens, candidate, cursorIndex) {
 				if (j >= candidate.length) break;
 				return null;
 			}
+			if (!repeatRunHasRequired(token.kind, candidate.slice(startJ, j))) return null;
 			i++;
 			if (j >= candidate.length) break;
 			continue;
@@ -181,6 +319,7 @@ function kindHintChar(kind) {
 	if (kind === "digit") return "#";
 	if (kind === "any") return "?";
 	if (kind === "symbol") return "$";
+	if (kind === "letter") return "@";
 	return "";
 }
 
@@ -188,7 +327,7 @@ function maskLeadingStatic(mask) {
 	var tokens = parseMask(mask);
 	var out = "";
 	for (var i = 0; i < tokens.length; i++) {
-		if (tokens[i].type !== "literal") break;
+		if (tokens[i].type !== "literal" || tokens[i].separator) break;
 		out += tokens[i].value;
 	}
 	return out;
@@ -198,6 +337,7 @@ function maskPrepareValue(mask, value) {
 	var tokens = parseMask(mask);
 	var prefix = maskLeadingStatic(mask);
 	if (!value) return prefix;
+	if (isTokenizedMask(mask)) value = maskDecodeValue(mask, value);
 	var result = formatCandidate(tokens, value, -1);
 	if (result) return result.value;
 	if (prefix && value.indexOf(prefix) !== 0) return prefix + value;
@@ -227,7 +367,7 @@ function analyzeMask(mask, value) {
 			while (vi < value.length) {
 				var repeatChar = value.charAt(vi);
 				if (next && next.type === "literal" && repeatChar === next.value && vi > start) break;
-				if (!charMatches(token.kind, repeatChar)) break;
+				if (!repeatCharMatches(token.kind, repeatChar)) break;
 				map[vi] = {static: false, rawIndex: raw.length, token: token};
 				raw.push(repeatChar);
 				vi++;
@@ -258,14 +398,14 @@ function formatRaw(tokens, raw) {
 			continue;
 		}
 		if (j >= raw.length) break;
-		if (token.type === "digit" || token.type === "any" || token.type === "symbol") {
+		if (token.type === "digit" || token.type === "any" || token.type === "symbol" || token.type === "letter") {
 			if (!charMatches(token.type, raw.charAt(j))) return null;
 			out += raw.charAt(j);
 			j++;
 			continue;
 		}
 		if (token.type === "repeat") {
-			if (!charMatches(token.kind, raw.charAt(j))) return null;
+			if (!repeatCharMatches(token.kind, raw.charAt(j))) return null;
 			out += raw.charAt(j);
 			j++;
 			continue;
@@ -379,8 +519,9 @@ function maskDelete(mask, value, pos) {
 function maskPaste(mask, value, pos, text) {
 	var current = value;
 	var cursor = pos;
-	for (var i = 0; i < text.length; i++) {
-		var result = maskInsert(mask, current, cursor, text.charAt(i));
+	var pasted = typeof text === "string" ? text.replace(/~/g, " ") : "";
+	for (var i = 0; i < pasted.length; i++) {
+		var result = maskInsert(mask, current, cursor, pasted.charAt(i));
 		if (!result) continue;
 		current = result.value;
 		cursor = result.cursor;
@@ -393,25 +534,25 @@ function maskDisplay(mask, value, cursorPos) {
 	var out = [];
 	var vi = 0;
 	var len = value.length;
-	var push = function (text, hint, isStatic, token, nonposition) {
-		out.push({text: text, hint: hint, static: isStatic, token: token, nonposition: !!nonposition, active: false});
+	var push = function (text, hint, isStatic, token, nonposition, separator) {
+		out.push({text: text, hint: hint, static: isStatic, token: token, nonposition: !!nonposition, active: false, separator: !!separator});
 	};
 	for (var ti = 0; ti < tokens.length; ti++) {
 		var token = tokens[ti];
 		if (vi >= len) {
 			if (token.type === "literal") {
-				push(token.value, true, true, token, false);
+				push(token.value, true, true, token, false, token.separator);
 			} else if (token.type === "repeat") {
-				push(kindHintChar(token.kind), true, false, token, false);
-				push("\u2026", true, false, token, true);
+				push(kindHintChar(token.kind), true, false, token, false, false);
+				push("\u2026", true, false, token, true, false);
 			} else {
-				push(kindHintChar(token.type), true, false, token, false);
+				push(kindHintChar(token.type), true, false, token, false, false);
 			}
 			continue;
 		}
 		if (token.type === "literal") {
 			var lit = value.charAt(vi);
-			push(lit, false, lit === token.value, token, false);
+			push(lit, false, lit === token.value, token, false, token.separator);
 			vi++;
 			continue;
 		}
@@ -421,21 +562,21 @@ function maskDisplay(mask, value, cursorPos) {
 			while (vi < len) {
 				var repeatChar = value.charAt(vi);
 				if (next && next.type === "literal" && repeatChar === next.value && vi > start) break;
-				if (!charMatches(token.kind, repeatChar)) break;
-				push(repeatChar, false, false, token, false);
+				if (!repeatCharMatches(token.kind, repeatChar)) break;
+				push(repeatChar, false, false, token, false, false);
 				vi++;
 			}
 			if (vi === start) {
-				push(kindHintChar(token.kind), true, false, token, false);
-				push("\u2026", true, false, token, true);
+				push(kindHintChar(token.kind), true, false, token, false, false);
+				push("\u2026", true, false, token, true, false);
 			}
 			continue;
 		}
-		push(value.charAt(vi), false, false, token, false);
+		push(value.charAt(vi), false, false, token, false, false);
 		vi++;
 	}
 	while (vi < len) {
-		push(value.charAt(vi), false, false, null, false);
+		push(value.charAt(vi), false, false, null, false, false);
 		vi++;
 	}
 	if (cursorPos >= 0 && cursorPos < out.length && out[cursorPos].static) {
@@ -571,6 +712,8 @@ function validateValue(attr, value, context) {
 	}
 	if (attr.type === "Mask") {
 		if (!attr.mask || !attr.mask.trim()) return {valid: false, reason: "Mask is empty"};
+		var maskErr = maskError(attr.mask);
+		if (maskErr) return {valid: false, reason: maskErr};
 		if (!validateMask(attr.mask, value)) return {valid: false, reason: "Does not match mask"};
 		return {valid: true};
 	}
@@ -1084,6 +1227,14 @@ exports.isReservedField = isReservedField;
 exports.isValidFieldName = isValidFieldName;
 exports.parseChoices = parseChoices;
 exports.parseMask = parseMask;
+exports.isTokenizedMask = isTokenizedMask;
+exports.maskTokenCount = maskTokenCount;
+exports.maskError = maskError;
+exports.maskEncodeValue = maskEncodeValue;
+exports.maskDecodeValue = maskDecodeValue;
+exports.maskDisplayValue = maskDisplayValue;
+exports.parseTitleListItems = parseTitleListItems;
+exports.stringifyTokenList = stringifyTokenList;
 exports.validateMask = validateMask;
 exports.maskLeadingStatic = maskLeadingStatic;
 exports.maskPrepareValue = maskPrepareValue;

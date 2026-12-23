@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const pluginDir = path.join(repoRoot, 'wiki/local-plugins/lithic-tweaks');
+const schemaPath = path.join(pluginDir, '$__lithic_modules_structuretable_schema.js.tid');
+const widgetPath = path.join(pluginDir, '$__lithic_modules_widgets_structuretable.js.tid');
+
+function plain(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function moduleBody(file) {
+  const source = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  return source.slice(source.indexOf('\n\n') + 2);
+}
+
+class FakeTiddler {
+  constructor(...parts) {
+    const fields = {};
+    for (const part of parts) {
+      if (!part) continue;
+      Object.assign(fields, part.fields ? part.fields : part);
+    }
+    this.fields = fields;
+  }
+}
+
+function createWiki() {
+  const store = new Map();
+  const wiki = {
+    store,
+    addTiddler(tiddler) {
+      store.set(tiddler.fields.title, tiddler);
+    },
+    addTiddlers(tiddlers) {
+      for (const tiddler of tiddlers) wiki.addTiddler(tiddler);
+    },
+    deleteTiddler(title) {
+      store.delete(title);
+    },
+    getTiddler(title) {
+      return store.get(title);
+    },
+    getTiddlerText(title, fallback) {
+      const tiddler = store.get(title);
+      return tiddler && typeof tiddler.fields.text === 'string' ? tiddler.fields.text : fallback;
+    },
+    getCreationFields: () => ({}),
+    getModificationFields: () => ({ modified: '20261223000000000' }),
+    filterTiddlers(filter) {
+      if (filter !== '[all[tiddlers]has[structure-schema]]') {
+        throw new Error(`Unexpected filter in test wiki: ${filter}`);
+      }
+      return [...store.keys()]
+        .filter((title) => store.get(title).fields['structure-schema'] !== undefined)
+        .sort();
+    },
+  };
+  return wiki;
+}
+
+function loadSchema() {
+  const sandbox = {
+    exports: {},
+    require: () => ({}),
+    $tw: { Tiddler: FakeTiddler },
+    console,
+    setTimeout,
+    clearTimeout,
+  };
+  sandbox.window = {};
+  vm.createContext(sandbox);
+  new vm.Script(moduleBody(schemaPath), { filename: schemaPath }).runInContext(sandbox);
+  return { lib: sandbox.exports, sandbox };
+}
+
+function loadWidget(wiki, schemaLib) {
+  function Widget() {}
+  Widget.prototype.initialise = function () {};
+  Widget.prototype.destroy = function () {};
+  const requireStub = (id) => {
+    if (id === '$:/core/modules/widgets/widget.js') return { widget: Widget };
+    if (id === '$:/lithic/modules/structuretable/schema.js') return schemaLib;
+    if (id === '$:/plugins/snowgoon88/edit-comptext/completion.js') throw new Error('no completion in test');
+    if (id === '$:/lithic/modules/unc-path.js') throw new Error('no unc-path in test');
+    throw new Error(`Unexpected require: ${id}`);
+  };
+  const sandbox = {
+    exports: {},
+    require: requireStub,
+    $tw: { Tiddler: FakeTiddler },
+    window: { innerWidth: 1000, innerHeight: 800 },
+    document: {},
+    console,
+    setTimeout,
+    clearTimeout,
+  };
+  vm.createContext(sandbox);
+  new vm.Script(moduleBody(widgetPath), { filename: widgetPath }).runInContext(sandbox);
+  return { WidgetClass: sandbox.exports.structuretable, sandbox };
+}
+
+const SCHEMA_TITLE = '$:/lithic/schemas/table-test';
+const TABLE_TITLE = 'Table';
+
+function setupWidget({ attrs, rows = [] }) {
+  const wiki = createWiki();
+  const { lib: schemaLib } = loadSchema(wiki);
+  const { WidgetClass } = loadWidget(wiki, schemaLib);
+  wiki.addTiddler(new FakeTiddler({ title: SCHEMA_TITLE, type: 'application/json', text: '{}' }));
+  wiki.addTiddler(new FakeTiddler({ title: TABLE_TITLE, tags: [], text: '<$structuretable schema="Test"/>' }));
+  for (const row of rows) {
+    wiki.addTiddler(new FakeTiddler({
+      tags: [TABLE_TITLE],
+      'structure-schema': SCHEMA_TITLE,
+      'structure-table': TABLE_TITLE,
+      ...row,
+    }));
+  }
+  const widget = Object.create(WidgetClass.prototype);
+  delete widget.initialise;
+  Object.assign(widget, {
+    wiki,
+    schemaInfo: { title: SCHEMA_TITLE, schema: { attributes: attrs, body: 'default body' } },
+    schemaTitle: SCHEMA_TITLE,
+    schemaRef: 'Test',
+    tableTitle: TABLE_TITLE,
+    rows: plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)),
+    editing: null,
+    _focusNode: null,
+    _rowMenuTitle: null,
+    _importNotice: '',
+    _destroyed: false,
+    _lazyBaseTitle: '$:/state/lithic/structuretable/Table/',
+    removeOutsideListener() {},
+    scheduleRefresh() {
+      this.refreshCalls = (this.refreshCalls || 0) + 1;
+    },
+  });
+  return { wiki, schemaLib, widget };
+}
+
+test('mask syntax uses trailing star repeats, letters with accents, and decimal digits', () => {
+  const { lib } = loadSchema();
+  assert.equal(lib.validateMask('@*', 'Tyler'), true);
+  assert.equal(lib.validateMask('@*', 'Tyler37'), false);
+  assert.equal(lib.validateMask('@*', 'José'), true);
+  assert.equal(lib.validateMask('@*', 'Łukasz'), true);
+  assert.equal(lib.validateMask('@*', ''), false);
+  assert.equal(lib.validateMask('#*', '12.50'), true);
+  assert.equal(lib.validateMask('#*', '7'), true);
+  assert.equal(lib.validateMask('#*', '.'), false);
+  assert.equal(lib.validateMask('#', '5'), true);
+  assert.equal(lib.validateMask('#', '.'), false);
+  assert.equal(lib.validateMask('##', '37'), true);
+  assert.equal(lib.validateMask('##', '3.7'), false);
+  assert.equal(lib.validateMask('?*', 'a b'), true);
+  assert.equal(lib.validateMask('$*', '!?'), true);
+  assert.equal(lib.validateMask('$*', 'a'), false);
+  assert.equal(lib.validateMask('\\@', '@'), true);
+  assert.equal(lib.validateMask('\\@', 'a'), false);
+  assert.equal(lib.validateMask('*@', '*a'), true);
+});
+
+test('tokenized masks validate and store as bracketed TW title lists', () => {
+  const { lib } = loadSchema();
+  assert.equal(lib.isTokenizedMask('@*~##'), true);
+  assert.equal(lib.isTokenizedMask('@*'), false);
+  assert.equal(lib.maskTokenCount('@*~@*~#'), 3);
+  assert.equal(lib.validateMask('@*~##', '[[Tyler]] [[37]]'), true);
+  assert.equal(lib.validateMask('@*~##', 'Tyler~37'), true);
+  assert.equal(lib.validateMask('@*~##', '[[José]] [[37]]'), true);
+  assert.equal(lib.validateMask('@*~##', '[[Tyler]] [[3a]]'), false);
+  assert.equal(lib.validateMask('@*~##', '[[Tyler]]'), false);
+  assert.equal(lib.validateMask('@*~##', '[[Tyler]] [[37]] [[x]]'), false);
+  assert.equal(lib.validateMask('@*~##', 'Tyler~'), false);
+  assert.equal(lib.validateMask('?*~?*', '[[John Doe]] [[Smith]]'), true);
+  assert.equal(lib.maskEncodeValue('@*~##', 'Tyler~37'), '[[Tyler]] [[37]]');
+  assert.equal(lib.maskEncodeValue('@*~@*', 'John Doe~Smith'), '[[John Doe]] [[Smith]]');
+  assert.equal(lib.maskEncodeValue('@*~##', 'Tyler'), '[[Tyler]]');
+  assert.equal(lib.maskEncodeValue('@*', 'Tyler'), 'Tyler');
+  assert.equal(lib.maskDecodeValue('@*~##', '[[Tyler]] [[37]]'), 'Tyler~37');
+  assert.equal(lib.maskDisplayValue('@*~##', '[[Tyler]] [[37]]'), 'Tyler 37');
+  assert.equal(lib.maskPrepareValue('@*~##', '[[Tyler]] [[37]]'), 'Tyler~37');
+});
+
+test('mask errors reject empty tokens and escaped tildes', () => {
+  const { lib } = loadSchema();
+  assert.equal(lib.maskError('@*~##'), null);
+  assert.equal(lib.maskError('@*~'), 'Each token needs a mask.');
+  assert.equal(lib.maskError('~##'), 'Each token needs a mask.');
+  assert.equal(lib.maskError('@*~~##'), 'Each token needs a mask.');
+  assert.equal(lib.maskError('a\\~b'), 'Tilde is always a token separator and cannot be escaped.');
+  assert.equal(lib.maskError('a\\\\~b'), null);
+  assert.equal(lib.maskError('   '), 'Mask is empty.');
+  assert.equal(lib.maskError('@*'), null);
+});
+
+test('tokenized mask hint marks the tilde separator and input keeps trailing-repeat formatting', () => {
+  const { lib } = loadSchema();
+  const emptyParts = plain(lib.maskDisplay('@*~##', '', 0));
+  const sep = emptyParts.find((part) => part.text === '~');
+  assert.ok(sep);
+  assert.equal(sep.separator, true);
+  assert.equal(sep.hint, true);
+  const typedParts = plain(lib.maskDisplay('@*~##', 'Tyler~37', 5));
+  const typedSep = typedParts.find((part) => part.text === '~');
+  assert.ok(typedSep);
+  assert.equal(typedSep.separator, true);
+  assert.equal(typedSep.hint, false);
+  assert.equal(lib.maskInsert('@*~##', 'Tyler', 5, '3').value, 'Tyler~3');
+  assert.equal(lib.maskInsert('@*~##', 'Tyler', 5, '~').value, 'Tyler~');
+  assert.equal(lib.maskPaste('#*', '12', 2, '.5').value, '12.5');
+  assert.equal(lib.maskPaste('@* @*', '', 0, 'Tyler~Doe').value, 'Tyler Doe');
+  assert.equal(lib.maskPaste('@*~@*', '', 0, 'Tyler~Doe').value, 'TylerDoe');
+});
+
+test('paste import expands tokenized attributes into bracketed title lists and sanitizes tildes on mask cells', () => {
+  const tokenAttrs = [
+    { type: 'Mask', name: 'Name', mask: '@*~##' },
+    { type: 'Free', name: 'Role', mask: '' },
+  ];
+  const { wiki, schemaLib, widget } = setupWidget({ attrs: tokenAttrs });
+  const count = widget.importClipboardRows([['Tyler', '37', 'Admin']], null);
+  assert.equal(count, 1);
+  const row = wiki.getTiddler('Table-row1');
+  assert.equal(row.fields.Name, '[[Tyler]] [[37]]');
+  assert.equal(row.fields.Role, 'Admin');
+  assert.equal(schemaLib.maskDisplayValue(tokenAttrs[0].mask, row.fields.Name), 'Tyler 37');
+
+  const compact = setupWidget({ attrs: tokenAttrs });
+  compact.widget.importClipboardRows([['Tyler~37', 'Admin']], null);
+  assert.equal(compact.wiki.getTiddler('Table-row1').fields.Name, '[[Tyler]] [[37]]');
+
+  const sanitized = setupWidget({ attrs: tokenAttrs });
+  sanitized.widget.importClipboardRows([['Ty~ler', '37', 'Admin']], null);
+  assert.equal(sanitized.wiki.getTiddler('Table-row1').fields.Name, '[[Ty ler]] [[37]]');
+
+  const free = setupWidget({
+    attrs: [
+      { type: 'Free', name: 'Label', mask: '' },
+      { type: 'Free', name: 'Note', mask: '' },
+    ],
+  });
+  free.widget.importClipboardRows([['A~B', 'x']], null);
+  assert.equal(free.wiki.getTiddler('Table-row1').fields.Label, 'A~B');
+});
+
+test('cell saves encode tokenized mask values as bracketed TW title lists', () => {
+  const attrs = [{ type: 'Mask', name: 'Name', mask: '@*~##' }];
+  const { wiki, widget } = setupWidget({ attrs, rows: [{ title: 'Row1' }] });
+  assert.equal(widget.writeCellValue('Row1', 'Name', 'Tyler~37'), true);
+  assert.equal(wiki.getTiddler('Row1').fields.Name, '[[Tyler]] [[37]]');
+});
