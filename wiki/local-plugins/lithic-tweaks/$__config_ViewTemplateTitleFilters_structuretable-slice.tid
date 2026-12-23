@@ -1,0 +1,5 @@
+tags: $:/tags/ViewTemplateTitleFilter
+list-before: $:/config/ViewTemplateTitleFilters/system
+title: $:/config/ViewTemplateTitleFilters/structuretable-slice
+
+[all[current]has[structuretable-slice]then[$:/lithic/ui/ViewTemplate/title/structuretable-slice]]

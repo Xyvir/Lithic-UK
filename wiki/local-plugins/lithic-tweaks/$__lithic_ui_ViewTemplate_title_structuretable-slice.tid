@@ -1,0 +1,7 @@
+title: $:/lithic/ui/ViewTemplate/title/structuretable-slice
+type: text/vnd.tiddlywiki
+
+\whitespace trim
+<h2 class="tc-title">
+<$view field="caption"/>
+</h2>

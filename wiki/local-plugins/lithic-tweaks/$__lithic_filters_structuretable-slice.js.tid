@@ -1,0 +1,139 @@
+title: $:/lithic/filters/structuretable-slice.js
+type: application/javascript
+module-type: filteroperator
+description: Returns transient sliced StructureTable views for input tables
+
+/*
+title: $:/lithic/filters/structuretable-slice.js
+type: application/javascript
+module-type: filteroperator
+description: Returns transient sliced StructureTable views for input tables
+
+Usage:
+  [structuretable-slice[invalid]]
+  [structuretable-slice[Column:value]]
+  [[Table Title]structuretable-slice[Column:value]]
+  [structuretable-schema[Schema Description]structuretable-slice[Column:value]]
+
+For each input table tiddler that has at least one matching row, returns a
+temporary slice tiddler. Opening the result (or "view all" in Queries) shows the
+table in its own story river window with only the matching rows visible.
+
+The operand is either "invalid" (case-insensitive) to show rows that currently
+have an invalid cell, or Column:value to show rows whose named column equals
+value, ignoring case. Column names also match without regard to case.
+*/
+(function () {
+"use strict";
+
+var schemaLib = require("$:/lithic/modules/structuretable/schema.js");
+var STATE_PREFIX = "$:/state/lithic/structuretable-slice/";
+
+function collectSchemaRefs(nodes, refs) {
+	if (!nodes) return;
+	for (var i = 0; i < nodes.length; i++) {
+		var node = nodes[i];
+		if (!node) continue;
+		if (node.type === "widget" && String(node.widget).toLowerCase() === "structuretable") {
+			var attr = node.attributes && node.attributes.schema;
+			if (attr && attr.type === "string" && typeof attr.value === "string" && attr.value.trim()) {
+				refs.push(attr.value.trim());
+			}
+		}
+		if (node.children && node.children.length) collectSchemaRefs(node.children, refs);
+	}
+}
+
+function findSchemaRefs(wiki, tableTitle) {
+	var text = wiki.getTiddlerText(tableTitle, "");
+	var refs = [];
+	if (typeof text !== "string" || !text) return refs;
+	if (typeof wiki.parseText === "function") {
+		try {
+			var parser = wiki.parseText("text/vnd.tiddlywiki", text, {parseAsInline: false});
+			if (parser && parser.tree) collectSchemaRefs(parser.tree, refs);
+		} catch (e) {}
+	}
+	if (refs.length === 0) {
+		var pattern = /<\$?structuretable\b[^>]*\bschema\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+		var match;
+		while ((match = pattern.exec(text)) !== null) {
+			var value = match[1] !== undefined ? match[1] : match[2];
+			if (value && value.trim()) refs.push(value.trim());
+		}
+	}
+	return refs;
+}
+
+function resolveTableSchema(wiki, tableTitle) {
+	var refs = findSchemaRefs(wiki, tableTitle);
+	for (var i = 0; i < refs.length; i++) {
+		var resolved = schemaLib.resolveSchema(wiki, refs[i]);
+		if (resolved && resolved.schema && resolved.title) return resolved;
+	}
+	return null;
+}
+
+function sliceBody() {
+	return "<$let structuretable-slice={{{ [<currentTiddler>get[structuretable-slice-spec]] }}} slice-table={{{ [<currentTiddler>get[structuretable-slice-table]] }}}><$tiddler tiddler=<<slice-table>>><$transclude tiddler=<<slice-table>>/></$tiddler></$let>";
+}
+
+function ensureSliceTiddler(wiki, tableTitle, slice) {
+	var title = STATE_PREFIX + encodeURIComponent(tableTitle) + "/" + encodeURIComponent(slice.raw);
+	var fields = {
+		title: title,
+		type: "text/vnd.tiddlywiki",
+		caption: tableTitle + " — " + schemaLib.sliceLabel(slice),
+		"structuretable-slice": "yes",
+		"structuretable-slice-table": tableTitle,
+		"structuretable-slice-spec": slice.raw,
+		text: sliceBody()
+	};
+	var existing = wiki.getTiddler(title);
+	if (existing && existing.fields.text === fields.text &&
+		existing.fields.caption === fields.caption &&
+		existing.fields["structuretable-slice"] === fields["structuretable-slice"] &&
+		existing.fields["structuretable-slice-table"] === fields["structuretable-slice-table"] &&
+		existing.fields["structuretable-slice-spec"] === fields["structuretable-slice-spec"]) {
+		return title;
+	}
+	var tiddler = existing ? new $tw.Tiddler(existing, fields) : new $tw.Tiddler(fields);
+	wiki.addTiddler(tiddler);
+	return title;
+}
+
+exports["structuretable-slice"] = function (source, operator, options) {
+	var wiki = options.wiki;
+	var slice = schemaLib.parseSliceSpec(operator.operand);
+	if (!slice) return [];
+	var seenTables = Object.create(null);
+	var seenSlices = Object.create(null);
+	var results = [];
+	source(function (tiddler, title) {
+		var tableTitle = title || (tiddler && tiddler.fields && tiddler.fields.title) || "";
+		if (!tableTitle || seenTables[tableTitle]) return;
+		seenTables[tableTitle] = true;
+		var table = wiki.getTiddler(tableTitle);
+		if (!table) return;
+		var resolved = resolveTableSchema(wiki, tableTitle);
+		if (!resolved) return;
+		var rowTitles = schemaLib.getRowsForTable(wiki, resolved.title, tableTitle);
+		var hasMatch = false;
+		for (var i = 0; i < rowTitles.length; i++) {
+			var row = wiki.getTiddler(rowTitles[i]);
+			if (schemaLib.rowMatchesSlice(wiki, resolved.schema, row, slice)) {
+				hasMatch = true;
+				break;
+			}
+		}
+		if (!hasMatch) return;
+		var sliceTitle = ensureSliceTiddler(wiki, tableTitle, slice);
+		if (!seenSlices[sliceTitle]) {
+			seenSlices[sliceTitle] = true;
+			results.push(sliceTitle);
+		}
+	});
+	return results;
+};
+
+})();

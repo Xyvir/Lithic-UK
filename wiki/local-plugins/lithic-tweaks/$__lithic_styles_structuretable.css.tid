@@ -153,10 +153,10 @@ tags: $:/tags/Stylesheet
 }
 
 .lithic-structuretable tbody tr:nth-child(even) > td {
-	background-color: rgba(var(--lithic-c-foreground-rgb), 0.04);
+	background-color: var(--lithic-c-foreground-alpha-12);
 }
 
-.lithic-structuretable tr.lithic-structure-related > td {
+.lithic-structuretable tbody tr.lithic-structure-related > td {
 	background-color: var(--lithic-c-notify-bg);
 	color: var(--lithic-c-notify-fg);
 }

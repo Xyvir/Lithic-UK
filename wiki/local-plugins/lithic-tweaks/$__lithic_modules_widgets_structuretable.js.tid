@@ -674,21 +674,23 @@ StructureTableWidget.prototype.buildTable = function () {
 		}
 	}
 
-	var addRow = this.document.createElement("tr");
-	var addCell = this.document.createElement("td");
-	addCell.colSpan = schema.attributes.length + 1;
-	addCell.className = "lithic-structure-add-cell";
-	var addButton = this.document.createElement("button");
-	addButton.type = "button";
-	addButton.className = "tc-btn-invisible lithic-structure-add";
-	addButton.textContent = "+ Add Row";
-	var self = this;
-	addButton.addEventListener("click", function () {
-		self.addRow();
-	});
-	addCell.appendChild(addButton);
-	addRow.appendChild(addCell);
-	tbody.appendChild(addRow);
+	if (!schemaLib.parseSliceSpec(this.sliceSpec)) {
+		var addRow = this.document.createElement("tr");
+		var addCell = this.document.createElement("td");
+		addCell.colSpan = schema.attributes.length + 1;
+		addCell.className = "lithic-structure-add-cell";
+		var addButton = this.document.createElement("button");
+		addButton.type = "button";
+		addButton.className = "tc-btn-invisible lithic-structure-add";
+		addButton.textContent = "+ Add Row";
+		var self = this;
+		addButton.addEventListener("click", function () {
+			self.addRow();
+		});
+		addCell.appendChild(addButton);
+		addRow.appendChild(addCell);
+		tbody.appendChild(addRow);
+	}
 	table.appendChild(tbody);
 
 	return table;

@@ -1,0 +1,3 @@
+title: $:/core/ui/ListItemTemplate
+
+<div class="tc-menu-list-item"><$link><$list filter="[all[current]has[structuretable-slice]then[yes]else[no]]" variable="sliceState"><%if [<sliceState>match[yes]] %><$view field="caption"/><%else%><$view field="title"/><%endif%></$list></$link></div>

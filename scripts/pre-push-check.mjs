@@ -537,6 +537,11 @@ const spawned = [
     args: ['--test', 'scripts/test-structuretable-cloud.mjs'],
   },
   {
+    name: 'structuretable slice tests',
+    cmd: 'node',
+    args: ['--test', 'scripts/test-structuretable-slice.mjs'],
+  },
+  {
     name: 'launcher-ui unit tests',
     cmd: 'node',
     args: ['--experimental-strip-types', '--test', 'src/*.test.ts'],

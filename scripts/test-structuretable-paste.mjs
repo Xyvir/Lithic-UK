@@ -115,11 +115,16 @@ const ATTRS = [
 const SCHEMA_TITLE = '$:/lithic/schemas/table-test';
 const TABLE_TITLE = 'Table';
 
-function setupWidget({ attrs = ATTRS, rows = [] } = {}) {
+function setupWidget({ attrs = ATTRS, rows = [], schemaBody = 'default body' } = {}) {
   const wiki = createWiki();
   const { lib: schemaLib } = loadSchema(wiki);
   const { WidgetClass, sandbox } = loadWidget(wiki, schemaLib);
-  wiki.addTiddler(new FakeTiddler({ title: SCHEMA_TITLE, type: 'application/json', text: '{}' }));
+  wiki.addTiddler(new FakeTiddler({
+    title: SCHEMA_TITLE,
+    type: 'application/json',
+    'row-body': schemaBody,
+    text: JSON.stringify({ attributes: attrs }),
+  }));
   wiki.addTiddler(new FakeTiddler({ title: TABLE_TITLE, tags: [], text: '<$structuretable schema="Test"/>' }));
   for (const row of rows) {
     wiki.addTiddler(new FakeTiddler({
@@ -133,7 +138,7 @@ function setupWidget({ attrs = ATTRS, rows = [] } = {}) {
   delete widget.initialise;
   Object.assign(widget, {
     wiki,
-    schemaInfo: { title: SCHEMA_TITLE, schema: { attributes: attrs, body: 'default body' } },
+    schemaInfo: { title: SCHEMA_TITLE, schema: { attributes: attrs, body: schemaBody } },
     schemaTitle: SCHEMA_TITLE,
     schemaRef: 'Test',
     tableTitle: TABLE_TITLE,
@@ -219,6 +224,31 @@ test('parseClipboardRows ignores Markdown tables but still parses plain CSV', ()
   assert.deepEqual(plain(lib.parseClipboardRows('A,B\n1,2')), [['A', 'B'], ['1', '2']]);
 });
 
+test('saveSchema stores the row body in the row-body field and keeps JSON attributes only', () => {
+  const wiki = createWiki();
+  const { lib } = loadSchema(wiki);
+  lib.saveSchema(wiki, SCHEMA_TITLE, 'Test', ATTRS, '**Shared** note');
+  const tiddler = wiki.getTiddler(SCHEMA_TITLE);
+  assert.equal(tiddler.fields['row-body'], '**Shared** note');
+  assert.deepEqual(JSON.parse(tiddler.fields.text), { attributes: plain(ATTRS) });
+  assert.equal(lib.loadSchema(wiki, SCHEMA_TITLE).body, '**Shared** note');
+  lib.saveSchema(wiki, SCHEMA_TITLE, 'Test', ATTRS, '');
+  assert.equal(wiki.getTiddler(SCHEMA_TITLE).fields['row-body'], '');
+});
+
+test('new rows always get a markdown body transcluding the schema row-body field', () => {
+  const blankSetup = setupWidget({ schemaBody: '' });
+  const blankTitle = blankSetup.widget.createRow();
+  assert.equal(blankSetup.wiki.getTiddler(blankTitle).fields.type, 'text/markdown');
+  assert.equal(blankSetup.wiki.getTiddler(blankTitle).fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
+
+  const pasteSetup = setupWidget({ schemaBody: '' });
+  pasteSetup.widget.importClipboardRows([['First', 'one', 'extra']], null);
+  const pasted = pasteSetup.wiki.getTiddler('Table-row1');
+  assert.equal(pasted.fields.type, 'text/markdown');
+  assert.equal(pasted.fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
+});
+
 test('importClipboardRows appends rows after existing rows instead of sorting new titles to the top', () => {
   const { wiki, schemaLib, widget } = setupWidget({
     rows: [
@@ -237,7 +267,8 @@ test('importClipboardRows appends rows after existing rows instead of sorting ne
   );
   assert.equal(wiki.getTiddler('Table-row3').fields.Label, 'C');
   assert.equal(wiki.getTiddler('Table-row3').fields.Note, 'n1');
-  assert.equal(wiki.getTiddler('Table-row3').fields.text, 'default body');
+  assert.equal(wiki.getTiddler('Table-row3').fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
+  assert.equal(wiki.getTiddler('Table-row3').fields.type, 'text/markdown');
   assert.deepEqual(plain(wiki.getTiddler('Table-row3').fields.tags), [TABLE_TITLE]);
   assert.equal(wiki.getTiddler('Table-row3').fields['structure-table'], TABLE_TITLE);
 });
