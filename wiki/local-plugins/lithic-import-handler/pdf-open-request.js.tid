@@ -95,6 +95,11 @@ var EPUB_REQUEST = "__LITHIC_EPUB_IMPORT__";
 // so it reads the bytes and hands them over, and what opens is the document's own words.
 var DOCX_REQUEST = "__LITHIC_DOCX_IMPORT__";
 
+// The fifth handoff: an email. A message is a header block and a tree of MIME parts, which
+// the reader in the eml module unpacks in this wiki, so the launcher sends the bytes and what opens
+// is the message's own words.
+var EML_REQUEST = "__LITHIC_EML_IMPORT__";
+
 // The handoff for a gesture that carried several of them at once: files dropped on the launcher
 // together. Entries keep the order they arrived in, which is the order of the pages, and each
 // carries its own name so the kind is read from the file rather than from a property beside it
@@ -287,6 +292,9 @@ function kindOfFile(name) {
     if (/\.docx$/i.test(name)) {
         return "docx";
     }
+    if (/\.eml$/i.test(name)) {
+        return "eml";
+    }
     return "image";
 }
 
@@ -465,6 +473,43 @@ function openRequestedDocument(request) {
     });
 }
 
+/**
+ * The email itself: convert it, then open its words.
+ *
+ * A message opens where a document does, at its text: the headers and body are what a person
+ * double-clicked to read, and image attachments sit one step away on the container's board.
+ * Nothing is saved here, for the reason no import saves.
+ */
+function importEml(request) {
+    var base64 = request.base64;
+    var filename = request.filename || "message.eml";
+    var convert = $tw.lithic && $tw.lithic.convertEmlToTiddlers;
+    if (typeof base64 !== "string" || base64 === "" || typeof convert !== "function") {
+        return Promise.resolve(null);
+    }
+    setProgress("Importing " + filename + " as a message...");
+    return Promise.resolve(convert(base64ToArrayBuffer(base64), filename, setProgress)).then(function(tiddlers){
+        clearProgress();
+        return addDocument(tiddlers);
+    });
+}
+
+function openRequestedEml(request) {
+    importEml(request).then(function(opened){
+        if (!opened) {
+            return;
+        }
+        if (opened.words) {
+            showInRiver([opened.words]);
+        } else if (opened.board) {
+            openBoard(opened.board);
+        }
+    }).catch(function(error){
+        clearProgress();
+        setProgress("Could not open the message: " + (error && error.message ? error.message : error));
+    });
+}
+
 // A file's name without its extension, which is the container the importer titles it with.
 function containerNameOf(filename) {
     return String(filename).replace(/\.[^/.]+$/, "");
@@ -566,6 +611,11 @@ function openRequestedFiles(queued) {
                 opened = mergeOpened(opened, await importDocument(entries[d].file));
             }
         }
+        for (var m = 0; m < entries.length; m++) {
+            if (entries[m].kind === "eml") {
+                opened = mergeOpened(opened, await importEml(entries[m].file));
+            }
+        }
 
         clearProgress();
         if (!open) {
@@ -622,6 +672,13 @@ exports.startup = function() {
         // And the same rule again: a document taken off the window before anything else reads it.
         window[DOCX_REQUEST] = null;
         openRequestedDocument(word);
+        return;
+    }
+    var email = window[EML_REQUEST];
+    if (email) {
+        // Taken off the window for the same reason every handoff above is.
+        window[EML_REQUEST] = null;
+        openRequestedEml(email);
         return;
     }
     var files = window[FILES_REQUEST];

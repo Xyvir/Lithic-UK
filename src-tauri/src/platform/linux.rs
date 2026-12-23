@@ -350,6 +350,7 @@ mod tests {
             "application/pdf",
             "application/epub+zip",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "message/rfc822",
             "image/png",
             "image/jpeg",
             "image/bmp",
@@ -373,6 +374,7 @@ mod tests {
             "application/x-lith;text/markdown;text/plain;text/vnd.tiddlywiki;application/json;\
              application/x-ipynb+json;text/html;application/pdf;application/epub+zip;\
              application/vnd.openxmlformats-officedocument.wordprocessingml.document;\
+             message/rfc822;\
              image/png;image/jpeg;image/bmp;image/webp;"
         );
         // And it is what the entry carries, rather than a list this test and the entry each

@@ -1,0 +1,406 @@
+title: $:/plugins/lithic/lithic-import-handler/eml.js
+type: application/javascript
+module-type: library
+
+/* Reads an `.eml` message: the headers a person cares about, the body text, and
+   every attachment, without a network and without a mail library.
+
+   An email is one text holding a header block, a blank line and a body, and the
+   body may be a tree of parts: `multipart/mixed` holding a `multipart/alternative`
+   holding the same message once as plain text and once as markup. So the reader
+   walks that tree rather than taking the first part, keeps the plain text when a
+   message offers both, and falls back to the markup stripped of its tags when the
+   plain text is absent. Transfer encodings (base64, quoted-printable) are decoded
+   per part, and RFC 2047 encoded words in a header are decoded so a subject in a
+   non-Latin alphabet reads as the words it carries.
+
+   Nothing here touches the DOM or the wiki: it turns bytes into a plain object,
+   and the drop handler decides what tiddlers that object becomes. That is the same
+   split the book reader has, and it means this module can be checked on its own.
+*/
+(function(){
+"use strict";
+
+/*jslint node: false, browser: true */
+/*global $tw: false */
+
+var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+function binaryString(bytes) {
+    var binary = "";
+    var chunk = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return binary;
+}
+
+function bytesOf(binary) {
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i) & 0xff;
+    }
+    return bytes;
+}
+
+// Base64 without `atob`: the library runs in a test VM and in browsers, and a decoder
+// this small has no environment to disagree with.
+function decodeBase64(binary) {
+    var clean = String(binary).replace(/[^A-Za-z0-9+/=]/g, "");
+    var out = "";
+    var buffer = 0;
+    var bits = 0;
+    for (var i = 0; i < clean.length; i++) {
+        var ch = clean.charAt(i);
+        if (ch === "=") {
+            break;
+        }
+        var value = B64.indexOf(ch);
+        if (value < 0) {
+            continue;
+        }
+        buffer = (buffer << 6) | value;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out += String.fromCharCode((buffer >> bits) & 0xff);
+        }
+    }
+    return out;
+}
+
+function encodeUtf8Char(code, out) {
+    if (code < 0x80) {
+        out.push(code);
+    } else if (code < 0x800) {
+        out.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    } else if (code < 0x10000) {
+        out.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    } else {
+        out.push(
+            0xf0 | (code >> 18),
+            0x80 | ((code >> 12) & 0x3f),
+            0x80 | ((code >> 6) & 0x3f),
+            0x80 | (code & 0x3f)
+        );
+    }
+}
+
+function decodeQuotedPrintable(binary) {
+    var out = [];
+    var text = String(binary).replace(/=\n/g, "");
+    for (var i = 0; i < text.length; i++) {
+        var ch = text.charAt(i);
+        if (ch === "=" && /^[0-9A-Fa-f]{2}$/.test(text.substr(i + 1, 2))) {
+            out.push(parseInt(text.substr(i + 1, 2), 16));
+            i += 2;
+            continue;
+        }
+        encodeUtf8Char(ch.charCodeAt(0), out);
+    }
+    return binaryString(new Uint8Array(out));
+}
+
+function decodeTransfer(binary, encoding) {
+    var kind = String(encoding || "").trim().toLowerCase();
+    if (kind === "base64") {
+        return decodeBase64(binary);
+    }
+    if (kind === "quoted-printable") {
+        return decodeQuotedPrintable(binary);
+    }
+    return binary;
+}
+
+// Windows-1252 differs from Latin-1 only in 0x80-0x9F, which is where a word
+// processor's quotes and dashes live. The rest of the range is one byte, one letter.
+var CP1252 = {
+    0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026,
+    0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02c6, 0x89: 0x2030, 0x8a: 0x0160,
+    0x8b: 0x2039, 0x8c: 0x0152, 0x8e: 0x017d, 0x91: 0x2018, 0x92: 0x2019,
+    0x93: 0x201c, 0x94: 0x201d, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+    0x98: 0x02dc, 0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a, 0x9c: 0x0153,
+    0x9e: 0x017e, 0x9f: 0x0178
+};
+
+function fromCodePoint(code) {
+    if (code <= 0xffff) {
+        return String.fromCharCode(code);
+    }
+    var offset = code - 0x10000;
+    return String.fromCharCode(0xd800 + (offset >> 10), 0xdc00 + (offset & 0x3ff));
+}
+
+function decodeText(bytes, charset) {
+    var name = String(charset || "utf-8").trim().toLowerCase().replace(/["']/g, "");
+    if (name === "iso-8859-1" || name === "latin1" || name === "us-ascii" || name === "ascii") {
+        return binaryString(bytes);
+    }
+    if (name === "windows-1252" || name === "cp1252") {
+        var mapped = "";
+        for (var i = 0; i < bytes.length; i++) {
+            var value = bytes[i];
+            mapped += String.fromCharCode(CP1252[value] || value);
+        }
+        return mapped;
+    }
+    // UTF-8, which is also the graceful default for a message that names no charset.
+    var out = "";
+    for (var index = 0; index < bytes.length; index++) {
+        var b = bytes[index];
+        if (b < 0x80) {
+            out += String.fromCharCode(b);
+        } else if (b >= 0xc0 && b < 0xe0 && index + 1 < bytes.length) {
+            out += String.fromCharCode(((b & 0x1f) << 6) | (bytes[++index] & 0x3f));
+        } else if (b >= 0xe0 && b < 0xf0 && index + 2 < bytes.length) {
+            out += String.fromCharCode(((b & 0x0f) << 12) | ((bytes[++index] & 0x3f) << 6) | (bytes[++index] & 0x3f));
+        } else if (b >= 0xf0 && b < 0xf8 && index + 3 < bytes.length) {
+            var code = ((b & 0x07) << 18) | ((bytes[++index] & 0x3f) << 12) | ((bytes[++index] & 0x3f) << 6) | (bytes[++index] & 0x3f);
+            out += fromCodePoint(code);
+        } else {
+            out += String.fromCharCode(b);
+        }
+    }
+    return out;
+}
+
+// RFC 2047: `=?charset?Q?text?=` or `=?charset?B?base64?=` anywhere in a header.
+// A folded header may put spaces between two encoded words that mean nothing.
+function decodeEncodedWords(value) {
+    var joined = String(value || "").replace(/(\?=)\s+(=\?)/g, "$1$2");
+    return joined.replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, function(match, charset, encoding, data){
+        var binary;
+        if (encoding.toLowerCase() === "b") {
+            binary = decodeBase64(data);
+        } else {
+            binary = decodeQuotedPrintable(data.replace(/_/g, " "));
+        }
+        return decodeText(bytesOf(binary), charset);
+    });
+}
+
+function trimHeader(value) {
+    return decodeEncodedWords(String(value || "").replace(/\s+/g, " ").trim());
+}
+
+// `type/subtype; charset=utf-8; name="report.pdf"` as its main value and its named parts.
+function parseParameterized(value) {
+    var parts = [];
+    var current = "";
+    var quoted = false;
+    var text = String(value || "");
+    for (var i = 0; i < text.length; i++) {
+        var ch = text.charAt(i);
+        if (ch === '"') {
+            quoted = !quoted;
+        } else if (ch === ";" && !quoted) {
+            parts.push(current);
+            current = "";
+            continue;
+        }
+        current += ch;
+    }
+    parts.push(current);
+    var main = (parts.shift() || "").trim().toLowerCase();
+    var params = {};
+    parts.forEach(function(part){
+        var eq = part.indexOf("=");
+        if (eq < 0) {
+            return;
+        }
+        var key = part.slice(0, eq).trim().toLowerCase();
+        var raw = part.slice(eq + 1).trim();
+        if (raw.length >= 2 && raw.charAt(0) === '"' && raw.charAt(raw.length - 1) === '"') {
+            raw = raw.slice(1, -1).replace(/\\(.)/g, "$1");
+        }
+        if (!key) {
+            return;
+        }
+        // RFC 2231 continuations and extended names are folded to the plain spelling.
+        var base = key.replace(/\*\d+$/, "");
+        if (/\*$/.test(base) && /^utf-8''/i.test(raw)) {
+            try {
+                raw = decodeURIComponent(raw.replace(/^utf-8''/i, ""));
+            } catch (error) {
+                raw = raw.replace(/^utf-8''/i, "");
+            }
+            base = base.slice(0, -1);
+        }
+        if (!(base in params) || base === key) {
+            params[base] = decodeEncodedWords(raw);
+        }
+    });
+    return { main: main, params: params };
+}
+
+function parseHeaders(binary) {
+    var headers = {};
+    var lines = String(binary).split("\n");
+    var name = "";
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        if (/^[ \t]/.test(line) && name) {
+            headers[name] += " " + line.replace(/^[ \t]+/, "");
+            continue;
+        }
+        var colon = line.indexOf(":");
+        if (colon <= 0) {
+            name = "";
+            continue;
+        }
+        name = line.slice(0, colon).trim().toLowerCase();
+        if (!(name in headers)) {
+            headers[name] = line.slice(colon + 1).trim();
+        } else {
+            headers[name] += ", " + line.slice(colon + 1).trim();
+        }
+    }
+    return headers;
+}
+
+function splitHeaderBody(message) {
+    var index = message.indexOf("\n\n");
+    if (index < 0) {
+        return { header: message, body: "" };
+    }
+    return { header: message.slice(0, index), body: message.slice(index + 2) };
+}
+
+function htmlToText(markup) {
+    return String(markup || "")
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/<(script|style|head)\b[\s\S]*?<\/\1>/gi, "")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<li\b[^>]*>/gi, "\n- ")
+        .replace(/<\/(p|div|li|tr|h[1-6]|blockquote|pre)>/gi, "\n")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;|&apos;/gi, "'")
+        .replace(/&amp;/gi, "&")
+        .replace(/&#x([0-9a-f]+);/gi, function(match, hex){
+            return fromCodePoint(parseInt(hex, 16));
+        })
+        .replace(/&#([0-9]+);/g, function(match, decimal){
+            return fromCodePoint(parseInt(decimal, 10));
+        })
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+function splitMultipart(body, boundary) {
+    var delimiter = "--" + boundary;
+    var segments = body.split(delimiter);
+    segments.shift();
+    var parts = [];
+    for (var i = 0; i < segments.length; i++) {
+        var segment = segments[i];
+        if (segment.indexOf("--") === 0) {
+            break;
+        }
+        if (segment.charAt(0) === "\n") {
+            segment = segment.slice(1);
+        }
+        if (segment.charAt(segment.length - 1) === "\n") {
+            segment = segment.slice(0, -1);
+        }
+        parts.push(segment);
+    }
+    return parts;
+}
+
+function parseMessage(raw, found) {
+    var split = splitHeaderBody(raw);
+    var headers = parseHeaders(split.header);
+    var contentType = parseParameterized(headers["content-type"] || "text/plain");
+    var disposition = parseParameterized(headers["content-disposition"] || "");
+    var encoding = headers["content-transfer-encoding"] || "";
+    var main = contentType.main || "text/plain";
+
+    if (main.indexOf("multipart/") === 0 && contentType.params.boundary) {
+        var parts = splitMultipart(split.body, contentType.params.boundary);
+        for (var i = 0; i < parts.length; i++) {
+            parseMessage(parts[i], found);
+        }
+        return;
+    }
+
+    var binary = decodeTransfer(split.body, encoding);
+    var charset = contentType.params.charset || "utf-8";
+    var filename = disposition.params.filename || contentType.params.name || "";
+    var inline = disposition.main === "inline" || (Boolean(headers["content-id"]) && disposition.main !== "attachment");
+    var isAttachment = disposition.main === "attachment" || Boolean(filename);
+
+    if (isAttachment || main.indexOf("text/") !== 0) {
+        found.attachments.push({
+            filename: filename || ("attachment-" + (found.attachments.length + 1)),
+            contentType: main,
+            bytes: bytesOf(binary),
+            inline: inline
+        });
+        return;
+    }
+
+    var text = decodeText(bytesOf(binary), charset);
+    if (main === "text/html") {
+        found.html.push(htmlToText(text));
+    } else if (main === "text/plain") {
+        found.text.push(text.trim());
+    } else {
+        found.attachments.push({
+            filename: filename || ("attachment-" + (found.attachments.length + 1)),
+            contentType: main,
+            bytes: bytesOf(binary),
+            inline: inline
+        });
+    }
+}
+
+function toBinary(input) {
+    if (typeof input === "string") {
+        return input;
+    }
+    // Judged by its tag rather than instanceof: a buffer handed over from another realm (a
+    // test VM, a frame) is still bytes, and instanceof would call it [object ArrayBuffer].
+    var tag = Object.prototype.toString.call(input);
+    if (tag === "[object ArrayBuffer]") {
+        return binaryString(new Uint8Array(input));
+    }
+    if (input && input.buffer && Object.prototype.toString.call(input.buffer) === "[object ArrayBuffer]") {
+        return binaryString(new Uint8Array(input.buffer, input.byteOffset || 0, input.byteLength));
+    }
+    return String(input || "");
+}
+
+/**
+ * One `.eml` file as the facts a Lith needs: the headers a reader recognises, the body
+ * text with the markup fallback, and every attachment as bytes.
+ */
+function parseEml(input) {
+    var raw = toBinary(input).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    var found = { text: [], html: [], attachments: [] };
+    parseMessage(raw, found);
+    var headers = parseHeaders(splitHeaderBody(raw).header);
+    return {
+        from: trimHeader(headers["from"]),
+        to: trimHeader(headers["to"]),
+        cc: trimHeader(headers["cc"]),
+        bcc: trimHeader(headers["bcc"]),
+        replyTo: trimHeader(headers["reply-to"]),
+        date: trimHeader(headers["date"]),
+        subject: trimHeader(headers["subject"]),
+        messageId: trimHeader(headers["message-id"]),
+        text: found.text.filter(function(part){ return part.length > 0; }).join("\n\n").trim(),
+        html: found.html.filter(function(part){ return part.length > 0; }).join("\n\n").trim(),
+        attachments: found.attachments
+    };
+}
+
+exports.parseEml = parseEml;
+exports.decodeEncodedWords = decodeEncodedWords;
+exports.htmlToText = htmlToText;
+
+})();

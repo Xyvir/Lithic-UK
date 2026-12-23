@@ -10,21 +10,22 @@
  * The kinds of associated file this app imports rather than edits.
  *
  * A PDF is rendered into pages, an EPUB is split into a chapter per spine document, a Word
- * document becomes its words with the pictures on a board, and an image is drawn on a board.
- * None is a document body, so each has to be told apart before anything reads it as text, and
- * the four share everything after that: a Lith is written beside the file, the bytes travel to
- * the engine, and the importer's own converter does the work there, so a double-click and a
- * drop produce the same tiddlers.
+ * document becomes its words with the pictures on a board, an email becomes its headers, body
+ * and attachments, and an image is drawn on a board. None is a document body, so each has to be
+ * told apart before anything reads it as text, and they share everything after that: a Lith is
+ * written beside the file, the bytes travel to the engine, and the importer's own converter does
+ * the work there, so a double-click and a drop produce the same tiddlers.
  *
  * `jpg` is the same format as `jpeg` under the extension most cameras write, and both are
  * registered, so both have to arrive here.
  */
-export type ImportKind = 'pdf' | 'epub' | 'docx' | 'image';
+export type ImportKind = 'pdf' | 'epub' | 'docx' | 'eml' | 'image';
 
 export function importKindOf(path: string): ImportKind | null {
   if (/\.pdf$/i.test(path)) return 'pdf';
   if (/\.epub$/i.test(path)) return 'epub';
   if (/\.docx$/i.test(path)) return 'docx';
+  if (/\.eml$/i.test(path)) return 'eml';
   if (/\.(png|jpe?g|bmp|webp)$/i.test(path)) return 'image';
   return null;
 }
@@ -60,6 +61,7 @@ export const IMPORT_REQUEST: Record<ImportKind, string> = {
   pdf: '__LITHIC_PDF_IMPORT__',
   epub: '__LITHIC_EPUB_IMPORT__',
   docx: '__LITHIC_DOCX_IMPORT__',
+  eml: '__LITHIC_EML_IMPORT__',
   image: '__LITHIC_IMAGE_IMPORT__'
 };
 
@@ -78,6 +80,7 @@ export const IMPORT_FALLBACK_NAME: Record<ImportKind, string> = {
   pdf: 'document.pdf',
   epub: 'book.epub',
   docx: 'document.docx',
+  eml: 'message.eml',
   image: 'image.png'
 };
 
@@ -92,5 +95,5 @@ export const IMPORT_FALLBACK_NAME: Record<ImportKind, string> = {
  */
 export function importContainerTitle(path: string): string {
   const name = path.split(/[\\/]/).pop() || '';
-  return name.replace(/\.(?:pdf|epub|docx|png|jpe?g|bmp|webp)$/i, '');
+  return name.replace(/\.(?:pdf|epub|docx|eml|png|jpe?g|bmp|webp)$/i, '');
 }

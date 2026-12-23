@@ -27,6 +27,10 @@ var findEntry = bookFormat.findEntry;
 var entryBytes = bookFormat.entryBytes;
 var parseXml = bookFormat.parseXml;
 var resolveHref = bookFormat.resolveHref;
+// And an email is its own reader: a message is a header block and a tree of MIME parts,
+// which no archive holds, so it lives in its own module beside the book reader.
+var emlFormat = require("$:/plugins/lithic/lithic-import-handler/eml.js");
+var parseEml = emlFormat.parseEml;
 
 function generateUUID() {
     if (typeof crypto !== "undefined" && crypto.randomUUID) {
@@ -1124,6 +1128,108 @@ async function convertDocxToTiddlers(arrayBuffer, fileName, setProgress) {
     return tiddlers;
 }
 
+// --- Emails ------------------------------------------------------------------
+//
+// An .eml is a message as RFC 822 writes one: a header block, a blank line and a body,
+// and the body may be a tree of MIME parts. The reader in the eml module turns those bytes into
+// the headers a person recognises, the body text and the attachments; this turns that into
+// the same shape a Word document arrives in: a container named after the file, -text
+// holding the message and -whiteboard holding any image attachments.
+
+async function convertEmlToTiddlers(arrayBuffer, fileName, setProgress) {
+    var note = typeof setProgress === "function" ? setProgress : function() {};
+    note("Reading " + fileName + "...");
+    var message = parseEml(arrayBuffer);
+    var body = message.text || message.html || "";
+    var headerLines = [];
+    function addHeader(label, value) {
+        if (value) {
+            headerLines.push("- **" + label + ":** " + value);
+        }
+    }
+    addHeader("From", message.from);
+    addHeader("To", message.to);
+    addHeader("Cc", message.cc);
+    addHeader("Date", message.date);
+    addHeader("Subject", message.subject);
+
+    var sections = [];
+    if (headerLines.length) {
+        sections.push(headerLines.join("\n"));
+    }
+    if (body) {
+        sections.push(body);
+    }
+    if (message.attachments.length) {
+        sections.push("## Attachments\n\n" + message.attachments.map(function(attachment){
+            return "- " + attachment.filename + " (" + (attachment.contentType || "application/octet-stream") + ", " + attachment.bytes.length + " bytes)";
+        }).join("\n"));
+    }
+
+    var pictures = [];
+    for (var i = 0; i < message.attachments.length; i++) {
+        var attachment = message.attachments[i];
+        if (attachment.inline) {
+            continue;
+        }
+        var subtype = String(attachment.contentType || "").split("/")[1] || "";
+        var mime = DOCX_IMAGE_TYPES[subtype.toLowerCase()];
+        if (!mime || !attachment.bytes.length) {
+            continue;
+        }
+        note("Reading " + fileName + ": picture " + (i + 1) + "/" + message.attachments.length + "...");
+        var picture = await docxPicture({
+            filename: attachment.filename,
+            dataUri: bytesToDataUrl(mime, attachment.bytes)
+        });
+        if (picture) {
+            pictures.push(picture);
+        }
+    }
+
+    if (sections.length === 0 && pictures.length === 0) {
+        throw new Error("The email has nothing to read");
+    }
+
+    var baseName = fileName.replace(/\.eml$/i, "");
+    var containerTitle = $tw.wiki.generateNewTitle(baseName);
+    var children = [];
+    var tiddlers = [];
+
+    if (sections.length > 0) {
+        var textTitle = $tw.wiki.generateNewTitle(containerTitle + "-text");
+        tiddlers.push({
+            title: textTitle,
+            parent: containerTitle,
+            text: sections.join("\n\n---\n\n"),
+            type: "text/x-markdown",
+            "stream-type": "default"
+        });
+        children.push(textTitle);
+    }
+
+    if (pictures.length > 0) {
+        var boardTitle = $tw.wiki.generateNewTitle(containerTitle + "-whiteboard");
+        tiddlers.push({
+            title: boardTitle,
+            parent: containerTitle,
+            text: JSON.stringify(generateWhiteboardData(pictures)),
+            type: "application/tldr",
+            "stream-type": "default",
+            "whiteboard-height": pictures[0].height > pictures[0].width ? "1056px" : "540px"
+        });
+        children.push(boardTitle);
+    }
+
+    tiddlers.unshift({
+        title: containerTitle,
+        "stream-list": $tw.utils.stringifyList(children),
+        "stream-type": "default",
+        text: ""
+    });
+    return tiddlers;
+}
+
 // --- One gesture, one document ------------------------------------------------
 //
 // A selection of pictures, a folder of scans, a deck delivered as one PDF per slide: each
@@ -1290,6 +1396,9 @@ $tw.lithic.convertEpubToTiddlers = convertEpubToTiddlers;
 // And for a Word document, which is the same shape of handoff for the same reason: unpacking one
 // is this reader's job, and the launcher has no reader at all.
 $tw.lithic.convertDocxToTiddlers = convertDocxToTiddlers;
+// And for an email, which is the same handoff: the launcher cannot unpack MIME parts, so the
+// bytes travel and the reader above makes one document of them.
+$tw.lithic.convertEmlToTiddlers = convertEmlToTiddlers;
 // The pieces a gesture carrying several files is built from, published for the handoff in
 // `pdf-open-request.js`: the same readers the one-file paths use, so a selection dropped on the
 // launcher and a double-click cannot produce two different documents.
@@ -1459,7 +1568,8 @@ exports.startup = function() {
         const notebookFiles = Array.from(files).filter(f => f.type === "application/x-ipynb+json" || f.name.toLowerCase().endsWith(".ipynb"));
         const epubFiles = Array.from(files).filter(f => f.type === "application/epub+zip" || f.name.toLowerCase().endsWith(".epub"));
         const docxFiles = Array.from(files).filter(f => f.type === DOCX_MIME || f.name.toLowerCase().endsWith(".docx"));
-        if (pdfFiles.length > 0 || imageFiles.length > 0 || notebookFiles.length > 0 || epubFiles.length > 0 || docxFiles.length > 0) {
+        const emlFiles = Array.from(files).filter(f => f.type === "message/rfc822" || f.name.toLowerCase().endsWith(".eml"));
+        if (pdfFiles.length > 0 || imageFiles.length > 0 || notebookFiles.length > 0 || epubFiles.length > 0 || docxFiles.length > 0 || emlFiles.length > 0) {
             // We found a file this handler converts, so intercept this event completely
             event.preventDefault();
             event.stopPropagation();
@@ -1534,6 +1644,22 @@ exports.startup = function() {
                     setProgress("Importing " + file.name + " as a document...");
                     const arrayBuffer = await file.arrayBuffer();
                     const tiddlers = await convertDocxToTiddlers(arrayBuffer, file.name, setProgress);
+                    for (const fields of tiddlers) {
+                        $tw.wiki.addTiddler(new $tw.Tiddler(
+                            $tw.wiki.getCreationFields(),
+                            $tw.wiki.getModificationFields(),
+                            fields
+                        ));
+                        if (!fields.parent) { // It's the container
+                            createdTitles.push(fields.title);
+                        }
+                    }
+                }
+
+                for (const file of emlFiles) {
+                    setProgress("Importing " + file.name + " as a message...");
+                    const arrayBuffer = await file.arrayBuffer();
+                    const tiddlers = await convertEmlToTiddlers(arrayBuffer, file.name, setProgress);
                     for (const fields of tiddlers) {
                         $tw.wiki.addTiddler(new $tw.Tiddler(
                             $tw.wiki.getCreationFields(),
@@ -1627,7 +1753,7 @@ exports.startup = function() {
                 reportImportedTitles(createdTitles);
 
                 // Handle other (non-PDF/image/notebook) files that were part of the same selection
-                const otherFiles = Array.from(files).filter(f => !pdfFiles.includes(f) && !imageFiles.includes(f) && !notebookFiles.includes(f) && !epubFiles.includes(f) && !docxFiles.includes(f));
+                const otherFiles = Array.from(files).filter(f => !pdfFiles.includes(f) && !imageFiles.includes(f) && !notebookFiles.includes(f) && !epubFiles.includes(f) && !docxFiles.includes(f) && !emlFiles.includes(f));
                 if (otherFiles.length > 0) {
                     $tw.utils.each(otherFiles, function(file) {
                         $tw.utils.deserializeTiddlers(file.type, file, {}, function(tiddlers) {

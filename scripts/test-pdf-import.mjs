@@ -131,6 +131,12 @@ function createPdfContext({ pages = [{}], window: windowStub } = {}) {
         vm.runInNewContext(uncBody, { exports: module.exports, String, RegExp });
         return module.exports;
       }
+      if (title === '$:/plugins/lithic/lithic-import-handler/eml.js') {
+        const module = { exports: {} };
+        const emlBody = moduleBody(path.join(pluginDir, 'eml.js.tid'));
+        vm.runInNewContext(emlBody, { exports: module.exports });
+        return module.exports;
+      }
       if (title === '$:/plugins/lithic/lithic-import-handler/epub.js') {
         const unused = () => {
           throw new Error('the archive reader is not part of this test');
@@ -209,6 +215,7 @@ function createPdfContext({ pages = [{}], window: windowStub } = {}) {
     },
     console: { error: (...args) => errors.push(args), log: () => {} },
     atob,
+    btoa,
     Date,
     Math,
     Promise,
@@ -946,4 +953,85 @@ test('one file on the gesture route is read the way a double-click reads it', as
     'the one-file page naming, not the merged one that names pages after their file'
   );
   assert.equal(tiddlers.has('solo-text'), true, 'and the words are extracted, which a single PDF always gets');
+});
+
+
+// --- Emails --------------------------------------------------------------------
+//
+// An .eml is a header block and a tree of MIME parts. The reader is the real module, so these
+// tests exercise both halves: the parser that turns bytes into headers, body and attachments,
+// and the converter that makes the container, text and board a Word document also makes.
+const SAMPLE_EML = [
+  'From: Alice <alice@example.com>',
+  'To: Bob <bob@example.com>',
+  'Cc: Carol <carol@example.com>',
+  'Date: Mon, 21 Dec 2026 10:00:00 +0000',
+  'Subject: =?UTF-8?Q?Quarterly_report_=E2=80=94_review?=',
+  'MIME-Version: 1.0',
+  'Content-Type: multipart/mixed; boundary="frontier"',
+  '',
+  '--frontier',
+  'Content-Type: multipart/alternative; boundary="choices"',
+  '',
+  '--choices',
+  'Content-Type: text/plain; charset=utf-8',
+  'Content-Transfer-Encoding: quoted-printable',
+  '',
+  'Hello Bob,',
+  'the quarter closed above plan.',
+  '--choices',
+  'Content-Type: text/html; charset=utf-8',
+  '',
+  '<p>Hello Bob,<br>the quarter closed above plan.</p>',
+  '--choices--',
+  '--frontier',
+  'Content-Type: application/octet-stream; name="notes.bin"',
+  'Content-Disposition: attachment; filename="notes.bin"',
+  'Content-Transfer-Encoding: base64',
+  '',
+  'aGVsbG8=',
+  '--frontier--',
+  '',
+].join('\r\n');
+
+test('an EML dropped in the wiki becomes a Lith with its headers, body and attachments', async () => {
+  const { context, errors, tiddlers } = loadPdfImportPlugin({
+    pages: [{}],
+    window: { __TAURI__: { core: { invoke: async (command) => { throw new Error('unexpected command ' + command); } } } },
+  });
+  const bytes = new TextEncoder().encode(SAMPLE_EML);
+
+  const imported = await context.$tw.lithic.convertEmlToTiddlers(bytes.buffer, 'update.eml', () => {});
+
+  assert.deepEqual(errors, []);
+  assert.ok(tiddlers, 'the context loads');
+  const container = imported.find((tiddler) => tiddler.title === 'update');
+  assert.ok(container, 'the container is named for the file');
+  assert.equal(container['stream-list'], 'update-text', 'a text-only message carries no board');
+  const text = imported.find((tiddler) => tiddler.title === 'update-text');
+  assert.match(text.text, /\*\*From:\*\* Alice <alice@example\.com>/, 'the sender is kept');
+  assert.match(text.text, /\*\*Subject:\*\* Quarterly report \u2014 review/, 'an encoded-word subject is decoded');
+  assert.match(text.text, /Hello Bob,/, 'the plain-text body is used over the markup alternative');
+  assert.match(text.text, /the quarter closed above plan\./);
+  assert.match(text.text, /## Attachments/);
+  assert.match(text.text, /notes\.bin \(application\/octet-stream, 5 bytes\)/, 'the attachment is listed with its size');
+});
+
+test('an EML the desktop app opens becomes a new Lith showing its words', async () => {
+  const base64 = Buffer.from(SAMPLE_EML, 'utf8').toString('base64');
+  const { context, tiddlers, saves } = loadPdfOpenRequest({
+    handoff: { __LITHIC_EML_IMPORT__: { filename: 'update.eml', base64 } },
+  });
+
+  context.exports.startup();
+  for (let attempt = 0; attempt < 200 && !tiddlers.has('$:/StoryList'); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  assert.equal(context.window.__LITHIC_EML_IMPORT__, null, 'the payload is taken off the window');
+  assert.equal(tiddlers.get('$:/StoryList')?.fields.list, 'update-text', 'the message words open in the river');
+  assert.equal(tiddlers.has('$:/layout'), false, 'and the view is left alone');
+  assert.equal(tiddlers.has('update-whiteboard'), false, 'no board is made for a message with no pictures');
+  assert.match(tiddlers.get('update-text').fields.text, /the quarter closed above plan/);
+  assert.deepEqual(saves, [], 'nothing is saved by opening the message');
 });

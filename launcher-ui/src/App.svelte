@@ -4004,7 +4004,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
           // its own, from the recents list or a Mount, carries no container and leaves it exactly
           // as it says. A book has no container to force open: its sibling is the whole book, so
           // `open the EPUB` means the Lith as it says, at whatever chapter it was left on.
-          return await mountDiskPath(target.path, kind === 'epub' || kind === 'docx' ? undefined : importContainerTitle(path), opts);
+          return await mountDiskPath(target.path, kind === 'epub' || kind === 'docx' || kind === 'eml' ? undefined : importContainerTitle(path), opts);
         }
         await importIntoNewLith(path, target.path, kind);
         report(copy.status.mounted(fileName));
