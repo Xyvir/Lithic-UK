@@ -14,8 +14,22 @@ tags: $:/tags/Stylesheet
 	margin-bottom: 4px;
 }
 
+.lithic-structure-title-group {
+	min-width: 0;
+}
+
 .lithic-structure-schema-label {
 	margin: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.lithic-structure-subtitle {
+	margin-top: 1px;
+	color: var(--lithic-c-foreground-muted);
+	font-size: 0.8em;
+	line-height: 1.2;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;

@@ -120,11 +120,18 @@ StructureTableWidget.prototype.buildTableToolbar = function (container) {
 	var self = this;
 	var toolbar = this.document.createElement("div");
 	toolbar.className = "lithic-structure-toolbar";
+	var titleGroup = this.document.createElement("div");
+	titleGroup.className = "lithic-structure-title-group";
 	var label = this.document.createElement("h3");
 	label.className = "lithic-structure-schema-label";
+	label.textContent = this.schemaRef || "Structure Table";
+	titleGroup.appendChild(label);
 	var rowCount = this.rows ? this.rows.length : 0;
-	label.textContent = (this.schemaRef || "Structure Table") + "- " + rowCount + (rowCount === 1 ? " row" : " rows");
-	toolbar.appendChild(label);
+	var subtitle = this.document.createElement("div");
+	subtitle.className = "lithic-structure-subtitle";
+	subtitle.textContent = rowCount + (rowCount === 1 ? " row" : " rows");
+	titleGroup.appendChild(subtitle);
+	toolbar.appendChild(titleGroup);
 	var actions = this.document.createElement("div");
 	actions.className = "lithic-structure-toolbar-actions";
 	if (this._importNotice) {
