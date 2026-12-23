@@ -62,6 +62,22 @@ function parseChoices(mask) {
 	return choices;
 }
 
+function choiceListTitle(mask) {
+	if (typeof mask !== "string") return "";
+	var trimmed = mask.trim();
+	var match = /^\{\{([\s\S]+)\}\}$/.exec(trimmed);
+	return match ? match[1].trim() : "";
+}
+
+function resolveChoices(wiki, mask) {
+	var title = choiceListTitle(mask);
+	if (!title) return {choices: parseChoices(mask), sourceTitle: "", error: null};
+	var text = wiki && typeof wiki.getTiddlerText === "function" ? wiki.getTiddlerText(title) : null;
+	var choices = parseChoices(typeof text === "string" ? text : "");
+	if (choices.length === 0) return {choices: [], sourceTitle: title, error: title + " does not contain a choice list"};
+	return {choices: choices, sourceTitle: title, error: null};
+}
+
 var LETTER_RE = null;
 try {
 	LETTER_RE = new RegExp("^\\p{L}$", "u");
@@ -716,8 +732,9 @@ function validateValue(attr, value, context) {
 		return {valid: true};
 	}
 	if (attr.type === "Choice") {
-		var choices = parseChoices(attr.mask);
-		if (choices.indexOf(value) === -1) return {valid: false, reason: "Not an allowed choice"};
+		var resolvedChoices = resolveChoices(context && context.wiki, attr.mask);
+		if (resolvedChoices.error) return {valid: false, reason: resolvedChoices.error};
+		if (resolvedChoices.choices.indexOf(value) === -1) return {valid: false, reason: "Not an allowed choice"};
 		return {valid: true};
 	}
 	if (attr.type === "Relation") {
@@ -767,7 +784,7 @@ function parseSchemaText(text) {
 				targetSchema: type === "Relation" && typeof raw.targetSchema === "string" ? raw.targetSchema : ""
 			});
 		}
-		return {attributes: attributes, body: typeof data.body === "string" ? data.body : ""};
+		return {attributes: attributes};
 	} catch (e) {
 		return null;
 	}
@@ -782,7 +799,7 @@ function loadSchema(wiki, title) {
 			title: title,
 			description: tiddler.fields.description || "",
 			attributes: parsed.attributes,
-			body: parsed.body || ""
+			body: typeof tiddler.fields["row-body"] === "string" ? tiddler.fields["row-body"] : ""
 		};
 }
 
@@ -856,14 +873,18 @@ function ensureSchema(wiki, ref) {
 	return {title: title, schema: loadSchema(wiki, title), error: null};
 }
 
+function rowBodyStub(schemaTitle) {
+	return "{{" + (schemaTitle || "") + "!!row-body}}";
+}
+
 function saveSchema(wiki, title, description, attributes, body) {
 	var existing = wiki.getTiddler(title);
 	var data = {attributes: attributes};
-	if (typeof body === "string" && body.length > 0) data.body = body;
 	var fields = {
 		title: title,
 		description: description,
 		type: "application/json",
+		"row-body": typeof body === "string" ? body : "",
 		text: JSON.stringify(data, null, 2)
 	};
 	if (existing) {
@@ -1200,7 +1221,14 @@ RowIndex.prototype.getRelationValues = function (schema, schemaTitle, attr, excl
 };
 
 RowIndex.prototype.validateValue = function (attr, value, context) {
-	if (!attr || attr.type !== "Relation") return validateValue(attr, value, context);
+	if (!attr || attr.type !== "Relation") {
+		return validateValue(attr, value, {
+			wiki: (context && context.wiki) || this.wiki,
+			schema: context && context.schema,
+			schemaTitle: context && context.schemaTitle,
+			rowTitle: context && context.rowTitle
+		});
+	}
 	if (!hasVisibleChar(value)) return {valid: false, reason: "Blank value"};
 	if (!context || !context.schemaTitle) return {valid: false, reason: "Schema is unavailable"};
 	var resolved = this.resolveTarget(context.schema, context.schemaTitle, attr);
@@ -1212,6 +1240,54 @@ RowIndex.prototype.validateValue = function (attr, value, context) {
 
 function createRowIndex(wiki) {
 	return new RowIndex(wiki);
+}
+
+function parseSliceSpec(spec) {
+	var text = typeof spec === "string" ? spec.trim() : "";
+	if (!text) return null;
+	if (text.toLowerCase() === "invalid") return {mode: "invalid", raw: text};
+	var colon = text.indexOf(":");
+	if (colon === -1) return null;
+	var column = text.slice(0, colon).trim();
+	var value = text.slice(colon + 1).trim();
+	if (!column || !value) return null;
+	return {mode: "value", column: column, value: value, raw: text};
+}
+
+function sliceLabel(slice) {
+	if (!slice) return "";
+	if (slice.mode === "invalid") return "invalid";
+	return slice.column + ": " + slice.value;
+}
+
+function findAttributeByNameFold(schema, name) {
+	var attrs = schema && schema.attributes ? schema.attributes : [];
+	var wanted = String(name || "").toLowerCase();
+	for (var i = 0; i < attrs.length; i++) {
+		if (String(attrs[i].name || "").toLowerCase() === wanted) return attrs[i];
+	}
+	return null;
+}
+
+function rowValueMatchesSlice(schema, rowTiddler, slice) {
+	if (!rowTiddler || !rowTiddler.fields || !slice || slice.mode !== "value") return false;
+	var attr = findAttributeByNameFold(schema, slice.column);
+	var fieldName = attr ? attr.name : slice.column;
+	var raw = rowTiddler.fields[fieldName];
+	if (typeof raw !== "string") return false;
+	var wanted = slice.value.toLowerCase();
+	if (raw.toLowerCase() === wanted) return true;
+	if (attr) {
+		var display = maskDisplayValue(attr.mask, raw);
+		if (display.toLowerCase() === wanted) return true;
+	}
+	return false;
+}
+
+function rowMatchesSlice(wiki, schema, rowTiddler, slice) {
+	if (!slice) return false;
+	if (slice.mode === "invalid") return rowIsInvalid(wiki, rowTiddler);
+	return rowValueMatchesSlice(schema, rowTiddler, slice);
 }
 
 function rowIsInvalid(wiki, rowTiddler) {
@@ -1229,6 +1305,8 @@ exports.relationValueKey = relationValueKey;
 exports.isReservedField = isReservedField;
 exports.isValidFieldName = isValidFieldName;
 exports.parseChoices = parseChoices;
+exports.choiceListTitle = choiceListTitle;
+exports.resolveChoices = resolveChoices;
 exports.parseMask = parseMask;
 exports.isTokenizedMask = isTokenizedMask;
 exports.maskTokenCount = maskTokenCount;
@@ -1257,6 +1335,11 @@ exports.validateValue = validateValue;
 exports.validateRow = validateRow;
 exports.parseSchemaText = parseSchemaText;
 exports.loadSchema = loadSchema;
+exports.rowBodyStub = rowBodyStub;
+exports.parseSliceSpec = parseSliceSpec;
+exports.sliceLabel = sliceLabel;
+exports.rowValueMatchesSlice = rowValueMatchesSlice;
+exports.rowMatchesSlice = rowMatchesSlice;
 exports.getAllSchemas = getAllSchemas;
 exports.resolveSchema = resolveSchema;
 exports.newSchemaTitle = newSchemaTitle;

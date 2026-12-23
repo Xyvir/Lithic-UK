@@ -275,6 +275,46 @@ test('paste import expands tokenized attributes into bracketed title lists and s
   assert.equal(free.wiki.getTiddler('Table-row1').fields.Label, 'A~B');
 });
 
+test('Choice masks accept a tiddler reference or a literal list, never both', () => {
+  const wiki = createWiki();
+  wiki.addTiddler(new FakeTiddler({ title: 'Choices', text: 'one; two; three' }));
+  wiki.addTiddler(new FakeTiddler({ title: 'Blank', text: '  \n ' }));
+  const { lib } = loadSchema();
+  assert.equal(lib.choiceListTitle('{{Choices}}'), 'Choices');
+  assert.equal(lib.choiceListTitle('one; {{Choices}}'), '');
+  assert.deepEqual(plain(lib.resolveChoices(wiki, '{{Choices}}')), {
+    choices: ['one', 'two', 'three'],
+    sourceTitle: 'Choices',
+    error: null,
+  });
+  assert.deepEqual(plain(lib.resolveChoices(wiki, 'one; {{Choices}}')).choices, ['one', '{{Choices}}']);
+  assert.deepEqual(plain(lib.resolveChoices(wiki, 'A; B; A')).choices, ['A', 'B']);
+  assert.equal(lib.resolveChoices(wiki, '{{Blank}}').error, 'Blank does not contain a choice list');
+  assert.equal(lib.resolveChoices(wiki, '{{Missing}}').error, 'Missing does not contain a choice list');
+  const attr = { type: 'Choice', name: 'Kind', mask: '{{Choices}}' };
+  assert.equal(lib.validateValue(attr, 'two', { wiki }).valid, true);
+  assert.deepEqual(plain(lib.validateValue(attr, 'four', { wiki })), { valid: false, reason: 'Not an allowed choice' });
+  assert.deepEqual(plain(lib.validateValue({ type: 'Choice', name: 'Kind', mask: '{{Missing}}' }, 'one', { wiki })), {
+    valid: false,
+    reason: 'Missing does not contain a choice list',
+  });
+});
+
+test('schema save keeps a Choice tiddler reference verbatim and reports an invalid list', () => {
+  const { wiki, widget } = setupWidget({ attrs: [{ type: 'Choice', name: 'Kind', mask: '{{Choices}}' }] });
+  wiki.addTiddler(new FakeTiddler({ title: 'Choices', text: 'one; two' }));
+  widget.schemaAttributes = [{ type: 'Choice', name: 'Kind', mask: '{{Choices}}', targetSchema: '', originalName: 'Kind' }];
+  assert.equal(widget.commitSchema(), true);
+  assert.equal(JSON.parse(wiki.getTiddler(SCHEMA_TITLE).fields.text).attributes[0].mask, '{{Choices}}');
+
+  const empty = setupWidget({ attrs: [{ type: 'Choice', name: 'Kind', mask: '{{Blank}}' }] });
+  empty.wiki.addTiddler(new FakeTiddler({ title: 'Blank', text: '' }));
+  empty.widget.schemaAttributes = [{ type: 'Choice', name: 'Kind', mask: '{{Blank}}', targetSchema: '', originalName: 'Kind' }];
+  assert.equal(empty.widget.commitSchema(), false);
+  assert.equal(empty.widget.statusMessage, 'Blank does not contain a choice list');
+  assert.equal(empty.widget.statusLinkTitle, 'Blank');
+});
+
 test('cell saves encode tokenized mask values as bracketed TW title lists', () => {
   const attrs = [{ type: 'Entry', name: 'Name', mask: '@*~##' }];
   const { wiki, widget } = setupWidget({ attrs, rows: [{ title: 'Row1' }] });
