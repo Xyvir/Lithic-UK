@@ -1,0 +1,133 @@
+title: $:/lithic/startup/dogear-keyboard-navigation.js
+type: application/javascript
+module-type: startup
+
+/*\
+title: $:/lithic/startup/dogear-keyboard-navigation.js
+type: application/javascript
+module-type: startup
+
+Lets the keyboard press the prev/next/clear pills of the tiddler being read.
+When no editor is focused, Left Arrow presses << Prev, Right Arrow presses
+Next >> and Escape presses the X that clears the Dogear tag. The handler
+clicks the pill button that is on the page, so a key does exactly what the
+pill does and does nothing when that pill is not offered.
+\*/
+(function(){
+"use strict";
+
+exports.name = "lithic-dogear-keyboard-navigation";
+exports.platforms = ["browser"];
+exports.after = ["startup"];
+exports.synchronous = true;
+
+var DOGEAR_TAG = "Dogear";
+var PREV_TEXT = "<< Prev";
+var NEXT_TEXT = "Next >>";
+var CLEAR_TEXT = "X";
+
+// True when the element takes typed text, so arrows and Escape belong to it.
+function isEditable(element) {
+	if(!element || element === document.body || element === document.documentElement) {
+		return false;
+	}
+	var tag = element.tagName ? element.tagName.toLowerCase() : "";
+	if(tag === "input" || tag === "textarea" || tag === "select") {
+		return true;
+	}
+	return Boolean(element.isContentEditable);
+}
+
+// A pointer menu or a modal dialog owns Escape while it is open.
+function overlayOpen() {
+	if(document.querySelector(".tc-modal-wrapper")) {
+		return true;
+	}
+	return Boolean($tw.popup && $tw.popup.popups && $tw.popup.popups.length);
+}
+
+// The unieditor marks the root it is editing in this state tiddler.
+function editorFocused() {
+	var root = $tw.wiki.getTiddlerText("$:/state/unieditor/focused-root");
+	return typeof root === "string" && root.trim().length > 0;
+}
+
+function hasDogearTag(title) {
+	var tiddler = $tw.wiki.getTiddler(title);
+	if(!tiddler) {
+		return false;
+	}
+	var tags = $tw.utils.parseStringArray(tiddler.fields.tags || []);
+	return tags.indexOf(DOGEAR_TAG) !== -1;
+}
+
+// The frame the keys act on: the displayed Dogear tiddler when there is one,
+// otherwise the first displayed tiddler of the story river.
+function targetFrame() {
+	var frames = document.querySelectorAll(".tc-tiddler-frame[data-tiddler-title]");
+	var story = $tw.wiki.getTiddlerList("$:/StoryList") || [];
+	var firstFrame = null,
+		firstIndex = -1,
+		dogearFrame = null;
+	for(var i = 0; i < frames.length; i++) {
+		var title = frames[i].getAttribute("data-tiddler-title"),
+			index = story.indexOf(title);
+		if(index === -1) {
+			continue;
+		}
+		if(firstIndex === -1 || index < firstIndex) {
+			firstFrame = frames[i];
+			firstIndex = index;
+		}
+		if(hasDogearTag(title)) {
+			dogearFrame = frames[i];
+		}
+	}
+	return dogearFrame || firstFrame;
+}
+
+function findPillButton(frame, label) {
+	if(!frame) {
+		return null;
+	}
+	var buttons = frame.querySelectorAll(".lithic-pill-bar button");
+	for(var i = 0; i < buttons.length; i++) {
+		var text = String(buttons[i].textContent || "").replace(/\s+/g, " ").trim();
+		if(text === label) {
+			return buttons[i];
+		}
+	}
+	return null;
+}
+
+function onKeydown(event) {
+	if(event.defaultPrevented) {
+		return;
+	}
+	if(event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+		return;
+	}
+	var key = event.key;
+	if(key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Escape") {
+		return;
+	}
+	if(isEditable(document.activeElement) || editorFocused() || overlayOpen()) {
+		return;
+	}
+	var label = key === "ArrowLeft" ? PREV_TEXT : (key === "ArrowRight" ? NEXT_TEXT : CLEAR_TEXT);
+	var button = findPillButton(targetFrame(), label);
+	if(!button) {
+		return;
+	}
+	event.preventDefault();
+	button.click();
+}
+
+exports.startup = function() {
+	if(typeof window === "undefined" || !window.document) {
+		return;
+	}
+	window.addEventListener("keydown", onKeydown);
+};
+
+})();
