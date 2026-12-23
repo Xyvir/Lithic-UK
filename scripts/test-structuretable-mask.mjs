@@ -252,18 +252,21 @@ test('paste import expands tokenized attributes into bracketed title lists and s
   const { wiki, schemaLib, widget } = setupWidget({ attrs: tokenAttrs });
   const count = widget.importClipboardRows([['Tyler', '37', 'Admin']], null);
   assert.equal(count, 1);
-  const row = wiki.getTiddler('Table-row1');
+  const rowTitle = schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)[0];
+  const row = wiki.getTiddler(rowTitle);
   assert.equal(row.fields.Name, '[[Tyler]] [[37]]');
   assert.equal(row.fields.Role, 'Admin');
   assert.equal(schemaLib.maskDisplayValue(tokenAttrs[0].mask, row.fields.Name), 'Tyler 37');
 
   const compact = setupWidget({ attrs: tokenAttrs });
   compact.widget.importClipboardRows([['Tyler~37', 'Admin']], null);
-  assert.equal(compact.wiki.getTiddler('Table-row1').fields.Name, '[[Tyler]] [[37]]');
+  const compactTitle = compact.schemaLib.getRowsForTable(compact.wiki, SCHEMA_TITLE, TABLE_TITLE)[0];
+  assert.equal(compact.wiki.getTiddler(compactTitle).fields.Name, '[[Tyler]] [[37]]');
 
   const sanitized = setupWidget({ attrs: tokenAttrs });
   sanitized.widget.importClipboardRows([['Ty~ler', '37', 'Admin']], null);
-  assert.equal(sanitized.wiki.getTiddler('Table-row1').fields.Name, '[[Ty ler]] [[37]]');
+  const sanitizedTitle = sanitized.schemaLib.getRowsForTable(sanitized.wiki, SCHEMA_TITLE, TABLE_TITLE)[0];
+  assert.equal(sanitized.wiki.getTiddler(sanitizedTitle).fields.Name, '[[Ty ler]] [[37]]');
 
   const free = setupWidget({
     attrs: [
@@ -272,7 +275,8 @@ test('paste import expands tokenized attributes into bracketed title lists and s
     ],
   });
   free.widget.importClipboardRows([['A~B', 'x']], null);
-  assert.equal(free.wiki.getTiddler('Table-row1').fields.Label, 'A~B');
+  const freeTitle = free.schemaLib.getRowsForTable(free.wiki, SCHEMA_TITLE, TABLE_TITLE)[0];
+  assert.equal(free.wiki.getTiddler(freeTitle).fields.Label, 'A~B');
 });
 
 test('Choice masks accept a tiddler reference or a literal list, never both', () => {

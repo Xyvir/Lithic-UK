@@ -12,6 +12,8 @@ description: Returns transient sliced StructureTable views for input tables
 Usage:
   [structuretable-slice[invalid]]
   [structuretable-slice[Column:value]]
+  [structuretable-slice[invalid|sort=Column:alpha-asc]]
+  [structuretable-slice[Column:value|sort=Column:numeric-desc]]
   [[Table Title]structuretable-slice[Column:value]]
   [structuretable-schema[Schema Description]structuretable-slice[Column:value]]
 
@@ -22,6 +24,8 @@ table in its own story river window with only the matching rows visible.
 The operand is either "invalid" (case-insensitive) to show rows that currently
 have an invalid cell, or Column:value to show rows whose named column equals
 value, ignoring case. Column names also match without regard to case.
+Append |sort=Column:mode (or ;sort=Column:mode) to sort the sliced rows.
+Sort modes: alpha-asc, alpha-desc, lo-hi / numeric-asc, and hi-low / numeric-desc.
 */
 (function () {
 "use strict";

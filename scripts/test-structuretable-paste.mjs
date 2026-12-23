@@ -114,6 +114,7 @@ const ATTRS = [
 ];
 const SCHEMA_TITLE = '$:/lithic/schemas/table-test';
 const TABLE_TITLE = 'Table';
+const ROW_TITLE_PATTERN = /^Table-[1-9A-HJ-NP-Za-km-z]{2}$/;
 
 function setupWidget({ attrs = ATTRS, rows = [], schemaBody = 'default body' } = {}) {
   const wiki = createWiki();
@@ -239,12 +240,16 @@ test('saveSchema stores the row body in the row-body field and keeps JSON attrib
 test('new rows always get a markdown body transcluding the schema row-body field', () => {
   const blankSetup = setupWidget({ schemaBody: '' });
   const blankTitle = blankSetup.widget.createRow();
+  assert.match(blankTitle, ROW_TITLE_PATTERN);
   assert.equal(blankSetup.wiki.getTiddler(blankTitle).fields.type, 'text/markdown');
   assert.equal(blankSetup.wiki.getTiddler(blankTitle).fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
 
   const pasteSetup = setupWidget({ schemaBody: '' });
   pasteSetup.widget.importClipboardRows([['First', 'one', 'extra']], null);
-  const pasted = pasteSetup.wiki.getTiddler('Table-row1');
+  const pastedTitles = plain(pasteSetup.schemaLib.getRowsForTable(pasteSetup.wiki, SCHEMA_TITLE, TABLE_TITLE));
+  assert.equal(pastedTitles.length, 1);
+  assert.match(pastedTitles[0], ROW_TITLE_PATTERN);
+  const pasted = pasteSetup.wiki.getTiddler(pastedTitles[0]);
   assert.equal(pasted.fields.type, 'text/markdown');
   assert.equal(pasted.fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
 });
@@ -261,16 +266,18 @@ test('importClipboardRows appends rows after existing rows instead of sorting ne
   const count = widget.importClipboardRows([['C', 'n1'], ['D', 'n2']], null);
   assert.equal(count, 2);
   assert.equal(widget._importNotice, 'Imported 2 rows.');
-  assert.deepEqual(
-    plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)),
-    ['Wire 0001', 'Wire 0002', 'Table-row3', 'Table-row4']
-  );
-  assert.equal(wiki.getTiddler('Table-row3').fields.Label, 'C');
-  assert.equal(wiki.getTiddler('Table-row3').fields.Note, 'n1');
-  assert.equal(wiki.getTiddler('Table-row3').fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
-  assert.equal(wiki.getTiddler('Table-row3').fields.type, 'text/markdown');
-  assert.deepEqual(plain(wiki.getTiddler('Table-row3').fields.tags), [TABLE_TITLE]);
-  assert.equal(wiki.getTiddler('Table-row3').fields['structure-table'], TABLE_TITLE);
+  const rows = plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE));
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.slice(0, 2), ['Wire 0001', 'Wire 0002']);
+  assert.match(rows[2], ROW_TITLE_PATTERN);
+  assert.match(rows[3], ROW_TITLE_PATTERN);
+  assert.notEqual(rows[2], rows[3]);
+  assert.equal(wiki.getTiddler(rows[2]).fields.Label, 'C');
+  assert.equal(wiki.getTiddler(rows[2]).fields.Note, 'n1');
+  assert.equal(wiki.getTiddler(rows[2]).fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
+  assert.equal(wiki.getTiddler(rows[2]).fields.type, 'text/markdown');
+  assert.deepEqual(plain(wiki.getTiddler(rows[2]).fields.tags), [TABLE_TITLE]);
+  assert.equal(wiki.getTiddler(rows[2]).fields['structure-table'], TABLE_TITLE);
 });
 
 test('two pasted blocks append in order and keep the existing structure order', () => {
@@ -282,11 +289,14 @@ test('two pasted blocks append in order and keep the existing structure order', 
   widget.rows = schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE);
   widget.importClipboardRows([['D', 'd1'], ['E', 'e1']], null);
 
-  assert.deepEqual(
-    plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)),
-    ['Item 0001', 'Table-row2', 'Table-row3', 'Table-row4', 'Table-row5']
-  );
-  assert.equal(wiki.getTiddler('Table-row5').fields.Label, 'E');
+  const rows = plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE));
+  assert.equal(rows.length, 5);
+  assert.equal(rows[0], 'Item 0001');
+  for (const title of rows.slice(1)) assert.match(title, ROW_TITLE_PATTERN);
+  assert.equal(wiki.getTiddler(rows[1]).fields.Label, 'B');
+  assert.equal(wiki.getTiddler(rows[2]).fields.Label, 'C');
+  assert.equal(wiki.getTiddler(rows[3]).fields.Label, 'D');
+  assert.equal(wiki.getTiddler(rows[4]).fields.Label, 'E');
   assert.equal(widget._importNotice, 'Imported 2 rows.');
   assert.equal(widget.refreshCalls, 2);
 });
@@ -306,10 +316,10 @@ test('importClipboardRows preserves a reordered table and appends new rows after
   assert.deepEqual(plain(widget.rows), ['Item 0003', 'Item 0001', 'Item 0002']);
 
   widget.importClipboardRows([['D', 'd']], null);
-  assert.deepEqual(
-    plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)),
-    ['Item 0003', 'Item 0001', 'Item 0002', 'Table-row4']
-  );
+  const rows = plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE));
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.slice(0, 3), ['Item 0003', 'Item 0001', 'Item 0002']);
+  assert.match(rows[3], ROW_TITLE_PATTERN);
 });
 
 test('importClipboardRows reuses a blank Add Row row and appends the remaining rows after it', () => {
@@ -318,10 +328,10 @@ test('importClipboardRows reuses a blank Add Row row and appends the remaining r
   });
 
   const blankTitle = widget.createRow();
-  assert.equal(blankTitle, 'Table-row3');
+  assert.match(blankTitle, ROW_TITLE_PATTERN);
   assert.deepEqual(
     plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)),
-    ['Item 0001', 'Item 0002', 'Table-row3']
+    ['Item 0001', 'Item 0002', blankTitle]
   );
   widget.rows = schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE);
 
@@ -329,12 +339,13 @@ test('importClipboardRows reuses a blank Add Row row and appends the remaining r
   assert.equal(count, 2);
   assert.equal(wiki.getTiddler(blankTitle).fields.Label, 'First');
   assert.equal(wiki.getTiddler(blankTitle).fields.Note, 'one');
-  assert.equal(wiki.getTiddler('Table-row4').fields.Label, 'Second');
-  assert.equal(wiki.getTiddler('Table-row4').fields.Note, 'two');
-  assert.deepEqual(
-    plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)),
-    ['Item 0001', 'Item 0002', 'Table-row3', 'Table-row4']
-  );
+  const rows = plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE));
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.slice(0, 3), ['Item 0001', 'Item 0002', blankTitle]);
+  assert.match(rows[3], ROW_TITLE_PATTERN);
+  assert.notEqual(rows[3], blankTitle);
+  assert.equal(wiki.getTiddler(rows[3]).fields.Label, 'Second');
+  assert.equal(wiki.getTiddler(rows[3]).fields.Note, 'two');
 });
 
 test('a blank row added after a paste stays at the end for the next block', () => {
@@ -348,21 +359,23 @@ test('a blank row added after a paste stays at the end for the next block', () =
 
   const secondBlank = widget.createRow();
   widget.rows = schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE);
-  assert.equal(secondBlank, 'Table-row3');
+  assert.match(firstBlank, ROW_TITLE_PATTERN);
+  assert.match(secondBlank, ROW_TITLE_PATTERN);
+  assert.notEqual(firstBlank, secondBlank);
   assert.deepEqual(
     plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)),
-    ['Item 0001', 'Table-row2', 'Table-row3']
+    ['Item 0001', firstBlank, secondBlank]
   );
   widget.importClipboardRows([['C', 'c']], secondBlank);
   assert.deepEqual(
     plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)),
-    ['Item 0001', 'Table-row2', 'Table-row3']
+    ['Item 0001', firstBlank, secondBlank]
   );
   assert.equal(wiki.getTiddler(secondBlank).fields.Label, 'C');
 });
 
 test('importClipboardRows maps columns by position, truncates extras, and leaves missing or empty cells unset', () => {
-  const { wiki, widget } = setupWidget({
+  const { wiki, schemaLib, widget } = setupWidget({
     rows: [{ title: 'Item 0001', Label: 'A' }],
   });
   wiki.addTiddler(new FakeTiddler({
@@ -379,31 +392,76 @@ test('importClipboardRows maps columns by position, truncates extras, and leaves
     ['Set', '', 'Extra value'],
   ], null);
 
-  const first = wiki.getTiddler('Table-row3').fields;
+  const imported = plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)).filter((title) => title !== 'Item 0001');
+  assert.equal(imported.length, 3);
+  for (const title of imported) assert.match(title, ROW_TITLE_PATTERN);
+  const first = wiki.getTiddler(imported[0]).fields;
   assert.equal(first.Label, 'Only one');
   assert.equal(first.Note, undefined);
   assert.equal(first.Extra, undefined);
 
-  const second = wiki.getTiddler('Table-row4').fields;
+  const second = wiki.getTiddler(imported[1]).fields;
   assert.equal(second.Label, undefined);
   assert.equal(second.Note, 'Keep');
   assert.equal(second.Extra, 'Drop');
 
-  const third = wiki.getTiddler('Table-row5').fields;
+  const third = wiki.getTiddler(imported[2]).fields;
   assert.equal(third.Label, 'Set');
   assert.equal(third.Note, undefined);
   assert.equal(third.Extra, 'Extra value');
 });
 
 test('importClipboardRows does not overwrite a non-blank preferred row', () => {
-  const { wiki, widget } = setupWidget({
+  const { wiki, schemaLib, widget } = setupWidget({
     rows: [{ title: 'Item 0001', Label: 'Original' }],
   });
   widget.importClipboardRows([['Replacement', 'note']], 'Item 0001');
   assert.equal(wiki.getTiddler('Item 0001').fields.Label, 'Original');
   assert.equal(wiki.getTiddler('Item 0001').fields.Note, undefined);
-  assert.equal(wiki.getTiddler('Table-row2').fields.Label, 'Replacement');
-  assert.notEqual(wiki.getTiddler('Table-row2').fields.title, undefined);
+  const added = plain(schemaLib.getRowsForTable(wiki, SCHEMA_TITLE, TABLE_TITLE)).filter((title) => title !== 'Item 0001');
+  assert.equal(added.length, 1);
+  assert.match(added[0], ROW_TITLE_PATTERN);
+  assert.equal(wiki.getTiddler(added[0]).fields.Label, 'Replacement');
+  assert.notEqual(wiki.getTiddler(added[0]).fields.title, undefined);
+});
+
+test('new rows use two-character Base58 table-local shortcodes with collision checks', () => {
+  const { wiki, schemaLib, widget } = setupWidget();
+  const first = widget.createRow();
+  const second = widget.createRow();
+  const pattern = /^Table-[1-9A-HJ-NP-Za-km-z]{2}$/;
+  assert.match(first, pattern);
+  assert.match(second, pattern);
+  assert.notEqual(first, second);
+  assert.equal(schemaLib.ROW_CODE_CAPACITY, 3364);
+  assert.equal(schemaLib.encodeRowCode(0), '11');
+  assert.equal(schemaLib.encodeRowCode(3363), 'zz');
+  const seed = 1777000000000;
+  const probeWiki = createWiki();
+  const candidate = schemaLib.createRowTitle(probeWiki, 'Probe', SCHEMA_TITLE, null, seed);
+  assert.match(candidate, /^Probe-[1-9A-HJ-NP-Za-km-z]{2}$/);
+  probeWiki.addTiddler(new FakeTiddler({
+    title: candidate,
+    tags: ['Probe'],
+    'structure-schema': SCHEMA_TITLE,
+    'structure-table': 'Probe',
+  }));
+  assert.notEqual(schemaLib.createRowTitle(probeWiki, 'Probe', SCHEMA_TITLE, null, seed), candidate);
+  assert.notEqual(schemaLib.createRowTitle(probeWiki, 'Probe', SCHEMA_TITLE, { [candidate]: true }, seed), candidate);
+});
+
+test('full tables report a clear message and stop adding rows', () => {
+  const { wiki, widget } = setupWidget();
+  const originalGetTiddler = wiki.getTiddler.bind(wiki);
+  wiki.getTiddler = (title) => {
+    if (title.startsWith(TABLE_TITLE + '-')) return new FakeTiddler({ title });
+    return originalGetTiddler(title);
+  };
+  const before = wiki.store.size;
+  widget.addRow();
+  assert.equal(widget._importNotice, 'Table is full (3,364 rows max).');
+  assert.equal(widget.refreshCalls, 1);
+  assert.equal(wiki.store.size, before);
 });
 
 test('cell paste imports multi-cell data, gates single-row CSV, and leaves ordinary text alone', () => {

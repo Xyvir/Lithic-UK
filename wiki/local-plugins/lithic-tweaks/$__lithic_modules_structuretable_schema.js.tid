@@ -975,6 +975,55 @@ function registerRowsInTableOrder(wiki, schemaTitle, tableTitle, newTitles) {
 	return order;
 }
 
+var ROW_CODE_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+var ROW_CODE_CAPACITY = ROW_CODE_ALPHABET.length * ROW_CODE_ALPHABET.length;
+
+function encodeRowCode(value) {
+	var n = typeof value === "number" && isFinite(value) ? Math.floor(value) : 0;
+	n = ((n % ROW_CODE_CAPACITY) + ROW_CODE_CAPACITY) % ROW_CODE_CAPACITY;
+	return ROW_CODE_ALPHABET.charAt(Math.floor(n / ROW_CODE_ALPHABET.length)) + ROW_CODE_ALPHABET.charAt(n % ROW_CODE_ALPHABET.length);
+}
+
+function rowCodeSeed(now) {
+	var seed = typeof now === "number" && isFinite(now) ? now : (Date.now ? Date.now() : 0);
+	var mixed = Math.imul((seed >>> 0) ^ ((seed >>> 16) & 0xffff), 0x7feb352d);
+	mixed = Math.imul(mixed ^ (mixed >>> 15), 0x846ca68b);
+	mixed = (mixed ^ (mixed >>> 16)) >>> 0;
+	return mixed % ROW_CODE_CAPACITY;
+}
+
+function makeRowTitle(tableTitle, code) {
+	return tableTitle + "-" + code;
+}
+
+function createRowTitles(wiki, tableTitle, schemaTitle, count, usedTitles, now) {
+	if (!wiki || !tableTitle || !count || count < 1) return [];
+	var rows = getRowsForTable(wiki, schemaTitle, tableTitle);
+	var available = ROW_CODE_CAPACITY - rows.length;
+	if (available <= 0) return [];
+	var limit = Math.min(count, available);
+	var start = rowCodeSeed(now);
+	var titles = [];
+	var taken = Object.create(null);
+	if (usedTitles) {
+		for (var key in usedTitles) {
+			if (Object.prototype.hasOwnProperty.call(usedTitles, key) && usedTitles[key]) taken[key] = true;
+		}
+	}
+	for (var offset = 0; offset < ROW_CODE_CAPACITY && titles.length < limit; offset++) {
+		var title = makeRowTitle(tableTitle, encodeRowCode((start + offset) % ROW_CODE_CAPACITY));
+		if (taken[title] || wiki.getTiddler(title)) continue;
+		taken[title] = true;
+		titles.push(title);
+	}
+	return titles;
+}
+
+function createRowTitle(wiki, tableTitle, schemaTitle, usedTitles, now) {
+	var titles = createRowTitles(wiki, tableTitle, schemaTitle, 1, usedTitles, now);
+	return titles.length ? titles[0] : null;
+}
+
 function getSuggestions(wiki, schemaTitle, attrName, excludeRowTitle, tableTitle) {
 	var titles = tableTitle ? getRowsForTable(wiki, schemaTitle, tableTitle) : getRowsForSchema(wiki, schemaTitle);
 	var seen = {};
@@ -1242,22 +1291,64 @@ function createRowIndex(wiki) {
 	return new RowIndex(wiki);
 }
 
+function parseSortSpec(text) {
+	var value = typeof text === "string" ? text.trim() : "";
+	if (!value) return null;
+	var colon = value.indexOf(":");
+	if (colon === -1) return null;
+	var column = value.slice(0, colon).trim();
+	var mode = value.slice(colon + 1).trim().toLowerCase().replace(/[\s_]+/g, "-");
+	if (!column || !mode) return null;
+	var modes = {
+		"alpha": "alpha-asc",
+		"alpha-asc": "alpha-asc",
+		"alpha-ascending": "alpha-asc",
+		"alpha-desc": "alpha-desc",
+		"alpha-descending": "alpha-desc",
+		"numeric": "numeric-asc",
+		"numeric-asc": "numeric-asc",
+		"numeric-ascending": "numeric-asc",
+		"numeric-lo-hi": "numeric-asc",
+		"lo-hi": "numeric-asc",
+		"numeric-desc": "numeric-desc",
+		"numeric-descending": "numeric-desc",
+		"numeric-hi-low": "numeric-desc",
+		"hi-low": "numeric-desc"
+	};
+	if (!modes[mode]) return null;
+	return {column: column, mode: modes[mode], raw: value};
+}
+
 function parseSliceSpec(spec) {
 	var text = typeof spec === "string" ? spec.trim() : "";
 	if (!text) return null;
-	if (text.toLowerCase() === "invalid") return {mode: "invalid", raw: text};
+	var raw = text;
+	var sort = null;
+	var lower = text.toLowerCase();
+	var marker = lower.lastIndexOf("|sort=");
+	if (marker === -1) marker = lower.lastIndexOf(";sort=");
+	if (marker !== -1) {
+		var sortRaw = text.slice(marker + 1).trim();
+		var equals = sortRaw.indexOf("=");
+		sort = parseSortSpec(sortRaw.slice(equals + 1));
+		if (!sort) return null;
+		text = text.slice(0, marker).trim();
+	}
+	if (!text) return null;
+	if (text.toLowerCase() === "invalid") return {mode: "invalid", raw: raw, sort: sort};
 	var colon = text.indexOf(":");
 	if (colon === -1) return null;
 	var column = text.slice(0, colon).trim();
 	var value = text.slice(colon + 1).trim();
 	if (!column || !value) return null;
-	return {mode: "value", column: column, value: value, raw: text};
+	return {mode: "value", column: column, value: value, raw: raw, sort: sort};
 }
 
 function sliceLabel(slice) {
 	if (!slice) return "";
-	if (slice.mode === "invalid") return "invalid";
-	return slice.column + ": " + slice.value;
+	var label = slice.mode === "invalid" ? "invalid" : slice.column + ": " + slice.value;
+	if (slice.sort) label += " · sort " + slice.sort.column + " (" + slice.sort.mode + ")";
+	return label;
 }
 
 function findAttributeByNameFold(schema, name) {
@@ -1288,6 +1379,69 @@ function rowMatchesSlice(wiki, schema, rowTiddler, slice) {
 	if (!slice) return false;
 	if (slice.mode === "invalid") return rowIsInvalid(wiki, rowTiddler);
 	return rowValueMatchesSlice(schema, rowTiddler, slice);
+}
+
+function rowSortDisplayValue(schema, rowTiddler, column) {
+	if (!rowTiddler || !rowTiddler.fields) return "";
+	var attr = findAttributeByNameFold(schema, column);
+	var fieldName = attr ? attr.name : column;
+	var raw = rowTiddler.fields[fieldName];
+	if (typeof raw !== "string") return "";
+	if (attr) {
+		var display = maskDisplayValue(attr.mask, raw);
+		if (typeof display === "string") return display;
+	}
+	return raw;
+}
+
+function compareAlphaSort(a, b) {
+	var al = a.toLowerCase();
+	var bl = b.toLowerCase();
+	if (al < bl) return -1;
+	if (al > bl) return 1;
+	return 0;
+}
+
+function numericSortValue(text) {
+	var trimmed = typeof text === "string" ? text.trim() : "";
+	if (!trimmed) return null;
+	var number = Number(trimmed);
+	return isFinite(number) ? number : null;
+}
+
+function sortRowsBySlice(wiki, schema, rowTitles, slice) {
+	if (!slice || !slice.sort || !rowTitles || rowTitles.length < 2) return rowTitles || [];
+	var sort = slice.sort;
+	var numeric = sort.mode.indexOf("numeric") === 0;
+	var desc = sort.mode === "alpha-desc" || sort.mode === "numeric-desc";
+	var entries = [];
+	for (var i = 0; i < rowTitles.length; i++) {
+		var row = wiki.getTiddler(rowTitles[i]);
+		var value = rowSortDisplayValue(schema, row, sort.column);
+		entries.push({
+			title: rowTitles[i],
+			value: value,
+			number: numeric ? numericSortValue(value) : null,
+			index: i
+		});
+	}
+	entries.sort(function (a, b) {
+		if (numeric) {
+			if (a.number !== null && b.number !== null) {
+				if (a.number !== b.number) return desc ? b.number - a.number : a.number - b.number;
+			} else if (a.number !== null) {
+				return -1;
+			} else if (b.number !== null) {
+				return 1;
+			}
+		}
+		var cmp = compareAlphaSort(a.value, b.value);
+		if (cmp !== 0) return desc ? -cmp : cmp;
+		return a.index - b.index;
+	});
+	var sorted = [];
+	for (var j = 0; j < entries.length; j++) sorted.push(entries[j].title);
+	return sorted;
 }
 
 function rowIsInvalid(wiki, rowTiddler) {
@@ -1340,6 +1494,13 @@ exports.parseSliceSpec = parseSliceSpec;
 exports.sliceLabel = sliceLabel;
 exports.rowValueMatchesSlice = rowValueMatchesSlice;
 exports.rowMatchesSlice = rowMatchesSlice;
+exports.sortRowsBySlice = sortRowsBySlice;
+
+exports.ROW_CODE_ALPHABET = ROW_CODE_ALPHABET;
+exports.ROW_CODE_CAPACITY = ROW_CODE_CAPACITY;
+exports.encodeRowCode = encodeRowCode;
+exports.createRowTitle = createRowTitle;
+exports.createRowTitles = createRowTitles;
 exports.getAllSchemas = getAllSchemas;
 exports.resolveSchema = resolveSchema;
 exports.newSchemaTitle = newSchemaTitle;

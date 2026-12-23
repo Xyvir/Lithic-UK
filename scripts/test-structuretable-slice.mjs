@@ -123,6 +123,7 @@ const CLEAN_TABLE_TITLE = 'Clean Table';
 const ATTRS = [
   { type: 'Entry', name: 'Label', mask: '@*' },
   { type: 'Entry', name: 'Status', mask: '' },
+  { type: 'Entry', name: 'Score', mask: '' },
 ];
 
 function addSchema(wiki, title, description) {
@@ -149,10 +150,11 @@ function setupWiki() {
     text: `<$structuretable schema="${SCHEMA_DESCRIPTION}"/>`,
   }));
   const rows = [
-    { title: 'Row Alpha', Label: 'Alpha', Status: 'Open', table: TABLE_TITLE },
-    { title: 'Row Beta', Label: 'Beta', Status: 'CLOSED', table: TABLE_TITLE },
-    { title: 'Row Broken', Label: 'Gamma 123', Status: 'Open', table: TABLE_TITLE },
-    { title: 'Clean Row', Label: 'Delta', Status: 'Closed', table: CLEAN_TABLE_TITLE },
+    { title: 'Row Alpha', Label: 'Alpha', Status: 'Open', Score: '10', table: TABLE_TITLE },
+    { title: 'Row Beta', Label: 'Beta', Status: 'CLOSED', Score: '2', table: TABLE_TITLE },
+    { title: 'Row Broken', Label: 'Gamma 123', Status: 'Open', Score: '100', table: TABLE_TITLE },
+    { title: 'Row Gamma', Label: 'Beta', Status: 'Open', Score: '2', table: TABLE_TITLE },
+    { title: 'Clean Row', Label: 'Delta', Status: 'Closed', Score: '5', table: CLEAN_TABLE_TITLE },
   ];
   for (const row of rows) {
     wiki.addTiddler(new FakeTiddler({
@@ -162,6 +164,7 @@ function setupWiki() {
       'structure-table': row.table,
       Label: row.Label,
       Status: row.Status,
+      Score: row.Score,
     }));
   }
   return wiki;
@@ -184,22 +187,43 @@ function rowTitlesFor(wiki, tableTitle) {
   });
 }
 
-test('parseSliceSpec accepts invalid mode and Column:value pairs', () => {
+test('parseSliceSpec accepts invalid mode, Column:value pairs, and sort directives', () => {
   const lib = loadSchemaLib(createWiki());
-  assert.deepEqual(plain(lib.parseSliceSpec('invalid')), { mode: 'invalid', raw: 'invalid' });
-  assert.deepEqual(plain(lib.parseSliceSpec('INVALID')), { mode: 'invalid', raw: 'INVALID' });
+  assert.deepEqual(plain(lib.parseSliceSpec('invalid')), { mode: 'invalid', raw: 'invalid', sort: null });
+  assert.deepEqual(plain(lib.parseSliceSpec('INVALID')), { mode: 'invalid', raw: 'INVALID', sort: null });
   assert.deepEqual(plain(lib.parseSliceSpec('status: Open')), {
     mode: 'value',
     column: 'status',
     value: 'Open',
     raw: 'status: Open',
+    sort: null,
   });
+  assert.deepEqual(plain(lib.parseSliceSpec('invalid|sort=Score:hi-low')), {
+    mode: 'invalid',
+    raw: 'invalid|sort=Score:hi-low',
+    sort: { column: 'Score', mode: 'numeric-desc', raw: 'Score:hi-low' },
+  });
+  assert.deepEqual(plain(lib.parseSliceSpec('Status:Open;sort=Label:alpha-asc')), {
+    mode: 'value',
+    column: 'Status',
+    value: 'Open',
+    raw: 'Status:Open;sort=Label:alpha-asc',
+    sort: { column: 'Label', mode: 'alpha-asc', raw: 'Label:alpha-asc' },
+  });
+  assert.equal(lib.parseSliceSpec('invalid|sort=Score:lo-hi').sort.mode, 'numeric-asc');
+  assert.equal(lib.parseSliceSpec('invalid|sort=Label:alpha-desc').sort.mode, 'alpha-desc');
+  assert.equal(lib.parseSliceSpec('invalid|sort=Label:wat'), null);
+  assert.equal(lib.parseSliceSpec('invalid|sort=Label'), null);
   assert.equal(lib.parseSliceSpec(''), null);
   assert.equal(lib.parseSliceSpec('Status'), null);
   assert.equal(lib.parseSliceSpec(':Open'), null);
   assert.equal(lib.parseSliceSpec('Status:'), null);
   assert.equal(lib.sliceLabel(lib.parseSliceSpec('invalid')), 'invalid');
   assert.equal(lib.sliceLabel(lib.parseSliceSpec('Status:Open')), 'Status: Open');
+  assert.equal(
+    lib.sliceLabel(lib.parseSliceSpec('invalid|sort=Score:hi-low')),
+    'invalid · sort Score (numeric-desc)'
+  );
 });
 
 test('structuretable-slice creates a transient slice view only for tables with matching rows', () => {
@@ -220,6 +244,12 @@ test('structuretable-slice creates a transient slice view only for tables with m
   const open = runFilter(wiki, filter, [TABLE_TITLE], 'status:open');
   assert.equal(open.length, 1);
   assert.equal(wiki.getTiddler(open[0]).fields.caption, 'Slice Table — status: open');
+
+  const sorted = runFilter(wiki, filter, [TABLE_TITLE], 'status:open|sort=Score:hi-low');
+  assert.equal(sorted.length, 1);
+  assert.notEqual(sorted[0], open[0]);
+  assert.equal(wiki.getTiddler(sorted[0]).fields.caption, 'Slice Table — status: open · sort Score (numeric-desc)');
+  assert.equal(wiki.getTiddler(sorted[0]).fields['structuretable-slice-spec'], 'status:open|sort=Score:hi-low');
 
   assert.deepEqual(runFilter(wiki, filter, [TABLE_TITLE], 'Status:missing'), []);
   assert.deepEqual(runFilter(wiki, filter, [CLEAN_TABLE_TITLE], 'invalid'), []);
@@ -245,7 +275,7 @@ test('structuretable-slice value matching ignores column and value case', () => 
       schemaLib.parseSliceSpec('status:open')
     )
   );
-  assert.deepEqual(plain(matches), ['Row Alpha', 'Row Broken']);
+  assert.deepEqual(plain(matches), ['Row Alpha', 'Row Broken', 'Row Gamma']);
 });
 
 test('StructureTable widget slices rows for invalid and value modes', () => {
@@ -266,7 +296,19 @@ test('StructureTable widget slices rows for invalid and value modes', () => {
   assert.deepEqual(plain(widget.getSlicedRows(allRows)), ['Row Broken']);
 
   widget.sliceSpec = 'STATUS:open';
-  assert.deepEqual(plain(widget.getSlicedRows(allRows)), ['Row Alpha', 'Row Broken']);
+  assert.deepEqual(plain(widget.getSlicedRows(allRows)), ['Row Alpha', 'Row Broken', 'Row Gamma']);
+
+  widget.sliceSpec = 'STATUS:open|sort=Label:alpha-asc';
+  assert.deepEqual(plain(widget.getSlicedRows(allRows)), ['Row Alpha', 'Row Gamma', 'Row Broken']);
+
+  widget.sliceSpec = 'STATUS:open|sort=Label:alpha-desc';
+  assert.deepEqual(plain(widget.getSlicedRows(allRows)), ['Row Broken', 'Row Gamma', 'Row Alpha']);
+
+  widget.sliceSpec = 'STATUS:open|sort=Score:hi-low';
+  assert.deepEqual(plain(widget.getSlicedRows(allRows)), ['Row Broken', 'Row Alpha', 'Row Gamma']);
+
+  widget.sliceSpec = 'STATUS:open|sort=Score:lo-hi';
+  assert.deepEqual(plain(widget.getSlicedRows(allRows)), ['Row Gamma', 'Row Alpha', 'Row Broken']);
 });
 
 function fakeElement(tag) {

@@ -185,6 +185,15 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 	}
 };
 
+StructureTableWidget.prototype.isTableFull = function () {
+	var count = this.allRows ? this.allRows.length : (this.rows ? this.rows.length : 0);
+	return count >= schemaLib.ROW_CODE_CAPACITY;
+};
+
+StructureTableWidget.prototype.tableFullMessage = function () {
+	return "Table is full (3,364 rows max).";
+};
+
 StructureTableWidget.prototype.buildTableToolbar = function (container) {
 	var self = this;
 	var toolbar = this.document.createElement("div");
@@ -209,10 +218,14 @@ StructureTableWidget.prototype.buildTableToolbar = function (container) {
 	toolbar.appendChild(titleGroup);
 	var actions = this.document.createElement("div");
 	actions.className = "lithic-structure-toolbar-actions";
-	if (this._importNotice) {
+	var noticeText = this._importNotice || "";
+	if (this.isTableFull() && noticeText.indexOf("Table is full") === -1) {
+		noticeText = noticeText ? noticeText + " " + this.tableFullMessage() : this.tableFullMessage();
+	}
+	if (noticeText) {
 		var notice = this.document.createElement("span");
 		notice.className = "lithic-structure-import-notice";
-		notice.textContent = this._importNotice;
+		notice.textContent = noticeText;
 		actions.appendChild(notice);
 	}
 	if (this.schemaRef) {
@@ -282,8 +295,6 @@ StructureTableWidget.prototype.importClipboardRows = function (rows, preferredRo
 		}
 	}
 	var usedTitles = Object.create(null);
-	var base = this.tableTitle + "-row";
-	var n = this.rows.length + 1;
 	var creationFields = this.wiki.getCreationFields();
 	var modificationFields = this.wiki.getModificationFields();
 	var tiddlers = [];
@@ -301,22 +312,19 @@ StructureTableWidget.prototype.importClipboardRows = function (rows, preferredRo
 		usedTitles[reuseRowTitle] = true;
 		startIndex = 1;
 	}
-	for (var r = startIndex; r < rows.length; r++) {
-		var title = base + n;
-		while (this.wiki.getTiddler(title) || usedTitles[title]) {
-			n++;
-			title = base + n;
-		}
-		usedTitles[title] = true;
-		n++;
+	var needed = rows.length - startIndex;
+	var newRowTitles = needed > 0 ? schemaLib.createRowTitles(this.wiki, this.tableTitle, this.schemaInfo && this.schemaInfo.title, needed, usedTitles, Date.now ? Date.now() : 0) : [];
+	for (var tr = 0; tr < newRowTitles.length; tr++) {
+		var title = newRowTitles[tr];
+		var r = startIndex + tr;
 		var fields = {
 			title: title,
 			tags: [this.tableTitle],
 			"structure-schema": this.schemaInfo.title,
-			"structure-table": this.tableTitle
+			"structure-table": this.tableTitle,
+			type: "text/markdown",
+			text: schemaLib.rowBodyStub(this.schemaInfo.title)
 		};
-		fields.type = "text/markdown";
-		fields.text = schemaLib.rowBodyStub(this.schemaInfo.title);
 		var mapped = clipboardRowFields(attrs, rows[r]);
 		for (var a = 0; a < attrs.length; a++) {
 			var value = mapped[attrs[a].name];
@@ -325,7 +333,10 @@ StructureTableWidget.prototype.importClipboardRows = function (rows, preferredRo
 		tiddlers.push(new $tw.Tiddler(creationFields, fields, modificationFields));
 		newTitles.push(title);
 	}
-	this._importNotice = "Imported " + tiddlers.length + (tiddlers.length === 1 ? " row." : " rows.");
+	var noticeParts = [];
+	if (tiddlers.length > 0) noticeParts.push("Imported " + tiddlers.length + (tiddlers.length === 1 ? " row." : " rows."));
+	if (newRowTitles.length < needed) noticeParts.push(this.tableFullMessage());
+	this._importNotice = noticeParts.join(" ");
 	this.editing = null;
 	this._focusNode = null;
 	this._rowMenuTitle = null;
@@ -513,7 +524,7 @@ StructureTableWidget.prototype.getSlicedRows = function (rows) {
 		var row = this.wiki.getTiddler(rows[i]);
 		if (schemaLib.rowMatchesSlice(this.wiki, schema, row, slice)) sliced.push(rows[i]);
 	}
-	return sliced;
+	return schemaLib.sortRowsBySlice(this.wiki, schema, sliced, slice);
 };
 
 StructureTableWidget.prototype.resetFromSchema = function () {
@@ -674,7 +685,7 @@ StructureTableWidget.prototype.buildTable = function () {
 		}
 	}
 
-	if (!schemaLib.parseSliceSpec(this.sliceSpec)) {
+	if (!schemaLib.parseSliceSpec(this.sliceSpec) && !this.isTableFull()) {
 		var addRow = this.document.createElement("tr");
 		var addCell = this.document.createElement("td");
 		addCell.colSpan = schema.attributes.length + 1;
@@ -2012,6 +2023,12 @@ StructureTableWidget.prototype.advanceCell = function (rowTitle, attrName, value
 		this._focusNode = null;
 		this.writeCellValue(rowTitle, attrName, value);
 		var newTitle = this.createRow();
+		if (!newTitle) {
+			this._importNotice = this.tableFullMessage();
+			this.scheduleRefresh();
+			return;
+		}
+		this._importNotice = "";
 		this.editing = {rowTitle: newTitle, attrName: attributes[0].name};
 		this.scheduleRefresh();
 		return;
@@ -2027,13 +2044,8 @@ StructureTableWidget.prototype.advanceCell = function (rowTitle, attrName, value
 };
 
 StructureTableWidget.prototype.createRow = function () {
-	var base = this.tableTitle + "-row";
-	var n = this.rows.length + 1;
-	var title = base + n;
-	while (this.wiki.getTiddler(title)) {
-		n++;
-		title = base + n;
-	}
+	var title = schemaLib.createRowTitle(this.wiki, this.tableTitle, this.schemaInfo && this.schemaInfo.title, null, Date.now ? Date.now() : 0);
+	if (!title) return null;
 	var fields = {
 		title: title,
 		tags: [this.tableTitle],
@@ -2051,6 +2063,12 @@ StructureTableWidget.prototype.addRow = function () {
 	var schema = this.schemaInfo.schema;
 	if (!schema) return;
 	var title = this.createRow();
+	if (!title) {
+		this._importNotice = this.tableFullMessage();
+		this.scheduleRefresh();
+		return;
+	}
+	this._importNotice = "";
 	if (schema.attributes.length > 0) {
 		this.editing = {rowTitle: title, attrName: schema.attributes[0].name};
 	}
