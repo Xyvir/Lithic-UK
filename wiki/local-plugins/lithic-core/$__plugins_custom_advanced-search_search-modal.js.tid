@@ -1,3 +1,7 @@
+title: $:/plugins/custom/advanced-search/search-modal.js
+type: application/javascript
+module-type: startup
+
 /*\
 title: $:/plugins/custom/advanced-search/search-modal.js
 type: application/javascript
