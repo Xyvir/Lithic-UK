@@ -1,0 +1,185 @@
+title: $:/plugins/ahanniga/context-menu/wiki-ref-at-point.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/plugins/ahanniga/context-menu/wiki-ref-at-point.js
+type: application/javascript
+module-type: library
+
+Find the tiddler that a typed [[link]] or {{transclusion}} points at, under
+the pointer in a uniEditor textarea.
+
+The x/y logic copies the CompText plugin's cursor-position.js mirror-div
+method, run in reverse: cursor-position.js asks where one caret position is
+on screen, and caretAt/refAtPoint here binary-search which caret position the
+pointer is at. The mirror copies the textarea's computed styles, so wrapping
+matches the textarea and the pointer lands on the same character the visible
+glyph shows.
+\*/
+(function(){
+"use strict";
+
+// Layout properties copied from the CompText cursor-position mirror, so the
+// mirror wraps text the way the textarea does.
+var PROPERTIES = [
+  'direction', 'boxSizing', 'width', 'height', 'overflowX', 'overflowY',
+  'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle',
+  'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+  'fontStyle', 'fontVariant', 'fontWeight', 'fontStretch', 'fontSize',
+  'fontSizeAdjust', 'lineHeight', 'fontFamily',
+  'textAlign', 'textTransform', 'textIndent', 'textDecoration',
+  'letterSpacing', 'wordSpacing', 'tabSize', 'MozTabSize'
+];
+
+var isFirefox = (typeof window !== "undefined") && window.mozInnerScreenX != null;
+
+// [[Title|label]] -> Title
+function titleFromLink(inner) {
+	var bar = inner.indexOf("|");
+	return (bar === -1 ? inner : inner.slice(0, bar)).trim();
+}
+
+// {{Title!!field}}, {{Title||template}}, {{!!field}} -> Title (or the
+// tiddler being edited for the self-reference forms).
+function titleFromTransclusion(inner, currentTitle) {
+	var title = inner;
+	var template = title.indexOf("||");
+	if (template !== -1) title = title.slice(0, template);
+	var field = title.indexOf("!!");
+	if (field !== -1) title = title.slice(0, field);
+	title = title.trim();
+	if (!title) {
+		return currentTitle ? String(currentTitle) : "";
+	}
+	return title;
+}
+
+// A reference inside a fenced code block is code, not a reference.
+function isInFence(text, lineStart) {
+	var re = /^[ \t]*(?:```|~~~)/gm;
+	var count = 0;
+	var match;
+	while ((match = re.exec(text))) {
+		if (match.index >= lineStart) break;
+		count++;
+	}
+	return count % 2 === 1;
+}
+
+// The innermost [[link]] or {{transclusion}} on the line that contains index.
+function refAtOffset(text, index, currentTitle) {
+	if (typeof text !== "string" || typeof index !== "number" || index < 0) return null;
+	if (index > text.length) index = text.length;
+	if (!text.length) return null;
+	var lineStart = text.lastIndexOf("\n", index - 1) + 1;
+	var lineEnd = text.indexOf("\n", index);
+	if (lineEnd === -1) lineEnd = text.length;
+	if (isInFence(text, lineStart)) return null;
+	var line = text.slice(lineStart, lineEnd);
+	var localIndex = index - lineStart;
+	var best = null;
+	var consider = function(match, title) {
+		if (!title || title.charAt(0) === "[") return;
+		var start = match.index;
+		var end = start + match[0].length;
+		if (localIndex < start || localIndex >= end) return;
+		if (best && (end - start) >= (best.end - best.start)) return;
+		best = {
+			title: title,
+			start: lineStart + start,
+			end: lineStart + end
+		};
+	};
+	var match;
+	var linkRe = /\[\[([^\[\]\n]+?)\]\]/g;
+	while ((match = linkRe.exec(line))) {
+		consider(match, titleFromLink(match[1]));
+	}
+	var tripleRe = /\{\{\{([^{}\n]+?)\}\}\}/g;
+	while ((match = tripleRe.exec(line))) {
+		// {{{ [filter] }}} is a filter, not a tiddler title.
+		if (match[1].trim().charAt(0) !== "[") {
+			consider(match, titleFromTransclusion(match[1], currentTitle));
+		}
+	}
+	var doubleRe = /\{\{([^{}\n]+?)\}\}/g;
+	while ((match = doubleRe.exec(line))) {
+		consider(match, titleFromTransclusion(match[1], currentTitle));
+	}
+	return best;
+}
+
+// Which caret position in the textarea is nearest to the pointer. Returns
+// the first caret that is after the pointer in reading order.
+function caretIndexAtPoint(textarea, computed, text, clientX, clientY) {
+	var rect = textarea.getBoundingClientRect();
+	var div = document.createElement("div");
+	var style = div.style;
+	style.whiteSpace = "pre-wrap";
+	if (textarea.nodeName !== "INPUT") style.wordWrap = "break-word";
+	style.position = "absolute";
+	style.visibility = "hidden";
+	PROPERTIES.forEach(function(prop) { style[prop] = computed[prop]; });
+	if (isFirefox) {
+		if (textarea.scrollHeight > parseInt(computed.height)) style.overflowY = "scroll";
+	} else {
+		style.overflow = "hidden";
+	}
+	var textNode = document.createTextNode("");
+	var span = document.createElement("span");
+	div.appendChild(textNode);
+	div.appendChild(span);
+	document.body.appendChild(div);
+	var borderTop = parseInt(computed.borderTopWidth, 10) || 0;
+	var borderLeft = parseInt(computed.borderLeftWidth, 10) || 0;
+	var lineHeight = parseInt(computed.lineHeight, 10) || (parseFloat(computed.fontSize) || 14) * 1.2;
+	// Same coordinate calculation as CompText's getCaretCoordinates: the
+	// textarea's viewport rect plus the span's layout offset inside the
+	// mirror, minus the textarea's own scroll.
+	var caretAt = function(pos) {
+		textNode.nodeValue = text.substring(0, pos);
+		span.textContent = text.substring(pos) || ".";
+		return {
+			top: rect.top + span.offsetTop + borderTop - textarea.scrollTop,
+			left: rect.left + span.offsetLeft + borderLeft - textarea.scrollLeft
+		};
+	};
+	var caretIsAfterPoint = function(coords) {
+		if (clientY < coords.top) return true;
+		if (clientY >= coords.top + lineHeight) return false;
+		return coords.left > clientX;
+	};
+	var lo = 0, hi = text.length;
+	while (lo < hi) {
+		var mid = Math.floor((lo + hi) / 2);
+		if (caretIsAfterPoint(caretAt(mid))) hi = mid;
+		else lo = mid + 1;
+	}
+	document.body.removeChild(div);
+	return lo;
+}
+
+// The reference under the pointer, or null. currentTitle is the tiddler being
+// edited, used for {{!!field}} transclusions.
+function refAtPoint(textarea, clientX, clientY, currentTitle) {
+	if (!textarea || typeof textarea.value !== "string") return null;
+	var text = textarea.value;
+	if (!text.length) return null;
+	var rect = textarea.getBoundingClientRect();
+	if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) return null;
+	var computed = window.getComputedStyle(textarea);
+	var index = caretIndexAtPoint(textarea, computed, text, clientX, clientY);
+	var ref = refAtOffset(text, index, currentTitle);
+	if (!ref && index > 0) ref = refAtOffset(text, index - 1, currentTitle);
+	return ref;
+}
+
+exports.refAtOffset = refAtOffset;
+exports.refAtPoint = refAtPoint;
+exports.caretIndexAtPoint = function(textarea, clientX, clientY) {
+	if (!textarea || typeof textarea.value !== "string") return -1;
+	return caretIndexAtPoint(textarea, window.getComputedStyle(textarea), textarea.value, clientX, clientY);
+};
+
+})();

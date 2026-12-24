@@ -56,6 +56,7 @@ This widgets implements context menus to tiddlers
     }
 
     var Widget = require("$:/core/modules/widgets/widget.js").widget;
+    var wikiRefAtPoint = require("$:/plugins/ahanniga/context-menu/wiki-ref-at-point.js");
     // Reverted to original class name
     // popover="manual" puts the menu in the browser's top layer when it opens, so no story
     // frame or overlay can be drawn over it however high their z-index is. "manual" leaves
@@ -120,18 +121,41 @@ This widgets implements context menus to tiddlers
         var self = this;
         var menu = document.getElementById("contextMenu");
 
-        if (getSelection().toString().trim().length > 0) {
+        // A [[link]] or {{transclusion}} typed in a wiki or markdown
+        // uniEditor textarea is a reference too: right-clicking it opens this
+        // menu for the tiddler it names. Anywhere else in the editor the
+        // browser's own menu stays, so spell check keeps working. Detection
+        // runs before the selection guard so a selection does not block it.
+        var editorRef = null;
+        var editorTextarea = event.target && event.target.closest && event.target.closest(".unieditor__textarea");
+        if (editorTextarea) {
+            if (editorTextarea.classList.contains("lang-tw") || editorTextarea.classList.contains("lang-md")) {
+                var editorTitle = "";
+                var editorHost = editorTextarea.closest("[data-node-title], [data-tiddler-title]");
+                if (editorHost) {
+                    editorTitle = editorHost.getAttribute("data-node-title") || editorHost.getAttribute("data-tiddler-title") || "";
+                }
+                if (!editorTitle) {
+                    editorTitle = $tw.wiki.getTiddlerText("$:/state/unieditor/focused-root") || "";
+                }
+                editorRef = wikiRefAtPoint.refAtPoint(editorTextarea, event.clientX, event.clientY, editorTitle);
+                if (!editorRef) {
+                    // Allow default context menu for unieditor elements to use spell check
+                    return true;
+                }
+            } else {
+                // Allow default context menu for unieditor elements to use spell check
+                return true;
+            }
+        }
+
+        if (!editorRef && getSelection().toString().trim().length > 0) {
             // User has selected text, so don't trigger this menu
             return true;
         }
 
         // Skip when the whiteboard layout is active - TLDraw manages its own context menu.
         if (event.target && event.target.closest && event.target.closest(".tw-whiteboard-layout-container")) {
-            return true;
-        }
-
-        // Allow default context menu for unieditor elements to use spell check
-        if (event.target && event.target.closest && event.target.closest(".unieditor__textarea")) {
             return true;
         }
 
@@ -164,6 +188,11 @@ This widgets implements context menus to tiddlers
             if (title) {
                 targ = title;
             }
+        }
+
+        // Priority 1b: a reference typed in the editor
+        if (!targ && editorRef) {
+            targ = editorRef.title;
         }
 
         // Priority 2: Fallback to container if no link found
@@ -240,7 +269,10 @@ This widgets implements context menus to tiddlers
                 el.classList.remove("lithic-context-menu-active", "lithic-context-menu-active-children");
             });
 
-            if (link) {
+            if (editorRef) {
+                // The typed reference is plain text in the textarea, so there
+                // is no element to paint a highlight band on.
+            } else if (link) {
                 // If a specific link was clicked, only highlight the link
                 link.classList.add("lithic-context-menu-active");
             } else if (closestTiddler) {
