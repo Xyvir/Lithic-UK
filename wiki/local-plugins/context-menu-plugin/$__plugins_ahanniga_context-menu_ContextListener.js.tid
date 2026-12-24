@@ -270,8 +270,21 @@ This widgets implements context menus to tiddlers
             });
 
             if (editorRef) {
-                // The typed reference is plain text in the textarea, so there
-                // is no element to paint a highlight band on.
+                // The typed reference is plain text in the textarea, so select
+                // it with the native selection as the highlight band. Remember
+                // the old selection and focus so hideMenu can put them back.
+                var prevSel = ContextListener._editorSel;
+                if (!prevSel || prevSel.textarea !== editorTextarea) {
+                    ContextListener._editorSel = {
+                        textarea: editorTextarea,
+                        active: document.activeElement,
+                        start: editorTextarea.selectionStart,
+                        end: editorTextarea.selectionEnd,
+                        direction: editorTextarea.selectionDirection
+                    };
+                }
+                try { editorTextarea.focus({ preventScroll: true }); } catch (e) { editorTextarea.focus(); }
+                editorTextarea.setSelectionRange(editorRef.start, editorRef.end);
             } else if (link) {
                 // If a specific link was clicked, only highlight the link
                 link.classList.add("lithic-context-menu-active");
@@ -456,6 +469,21 @@ This widgets implements context menus to tiddlers
         var menu = document.getElementById("contextMenu");
         if (menu != null) {
             closeMenu(menu);
+        }
+        // Put back the editor selection and focus that the typed-reference
+        // highlight replaced when the menu opened.
+        var sel = ContextListener._editorSel;
+        ContextListener._editorSel = null;
+        if (sel && sel.textarea) {
+            try {
+                sel.textarea.setSelectionRange(sel.start, sel.end, sel.direction || "none");
+            } catch (e) {}
+            if (sel.active && sel.active !== sel.textarea) {
+                if (typeof sel.active.focus === "function") {
+                    try { sel.active.focus({ preventScroll: true }); } catch (e) { sel.active.focus(); }
+                }
+                if (document.activeElement === sel.textarea) sel.textarea.blur();
+            }
         }
         // --- HIGHLIGHT PATCH START ---
         document.querySelectorAll(".lithic-context-menu-active, .lithic-context-menu-active-children").forEach(function (el) {
