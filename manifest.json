@@ -2,7 +2,7 @@
   "name": "Lithic",
   "short_name": "Lithic",
   "description": "Portability-first Outliner PKMS",
-  "version": "0.0.404",
+  "version": "0.0.405",
   "start_url": "src/launcher.html",
   "icons": [
     {
