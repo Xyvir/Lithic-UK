@@ -26,12 +26,14 @@ module-type: library
    is a tag on every chapter, so a book's chapters are `[tag[IYSS]]` however they
    are titled, and two books can never be confused by what they are called.
 
-   Two kinds of travel are laid down, because a book is read in two ways. Each
-   chapter carries `prev` and `next`, and the first is tagged Dogear, which is
-   what this wiki reads a reading position from: one page at a time, without the
-   whole book in the story river. Each chapter the book gave a name to is also
-   tagged Favorite, so the sidebar lists them directly, which is the way back to
-   a chapter later on.
+   The book is one node at the top whose `stream-list` holds its chapters in
+   reading order, and each chapter points back at it with `parent`. The prev/next
+   pills follow that sibling list, so the order is the tree's own and a chapter
+   moved or renamed with Streams' own tools moves the reading order with it. The
+   first chapter is tagged Dogear, which is what this wiki reads a reading
+   position from. Each chapter the book gave a name to is also tagged Favorite,
+   so the sidebar lists them directly, which is the way back to a chapter later
+   on.
 
    A chapter named by its place rather than by the book (`IYSS_Page_001`) is left
    out of that list. It has no name of its own to show, and a bookmark with the
@@ -62,7 +64,7 @@ var CODE_LENGTH = 5;
 var FAVORITE_TAG = "Favorite";
 
 // The tag that says where a person is in a book. The first chapter carries it,
-// and from there a reader moves along the chapters' `prev` and `next`.
+// and from there a reader moves along the chapters of the book node.
 var DOGEAR_TAG = "Dogear";
 
 // The image types this wiki can draw, with the names it knows them by. A book
@@ -770,6 +772,9 @@ async function convertEpubToTiddlers(arrayBuffer, fileName, setProgress) {
     var book = await readPackage(bytes, entries);
     var code = shortcode(fileName);
     var taken = {};
+    // The book's own node, named for the file without its extension, the same name a PDF's
+    // or an image's container gets. Reserved first so no chapter can take the title from it.
+    var bookTitle = uniqueTitle(String(fileName || "book").replace(/\.epub$/i, "") || "book", taken);
     var tiddlers = [];
     var chapters = [];
     var paragraphCount = 0;
@@ -848,31 +853,32 @@ async function convertEpubToTiddlers(arrayBuffer, fileName, setProgress) {
     if (chapters.length === 0) {
         throw new Error("The EPUB has no readable text");
     }
+    // The book itself is one node whose children are its chapters in reading order. That
+    // list is what the prev/next pills follow, so a chapter moved or renamed with Streams'
+    // own tools moves the reading order with it, and nothing keeps a second copy of it.
+    tiddlers.push({
+        title: bookTitle,
+        "stream-type": "default",
+        "stream-list": $tw.utils.stringifyList(chapters.map(function(chapter){ return chapter.title; })),
+        text: ""
+    });
     for (var c = 0; c < chapters.length; c++) {
-        var fields = {
+        tiddlers.push({
             title: chapters[c].title,
+            parent: bookTitle,
             "stream-type": "default",
             "stream-list": $tw.utils.stringifyList(chapters[c].children),
             tags: chapterTags(code, c, chapters[c].favorite),
             text: ""
-        };
-        // A chapter names the one either side of it, which is what the reading
-        // position follows: Dogear moves along these and the story river never
-        // has to hold more than one chapter of the book.
-        if (c > 0) {
-            fields.prev = chapters[c - 1].title;
-        }
-        if (c < chapters.length - 1) {
-            fields.next = chapters[c + 1].title;
-        }
-        tiddlers.push(fields);
+        });
     }
     // The sidebar draws the book in this order rather than alphabetically, and
     // the import carries the tag tiddler that says so.
     tiddlers.push(favoriteOrder(chapters));
-    // The first chapter is what an import reports and what the reader is given:
-    // it is where the book starts, and every other chapter is one step away.
-    return { tiddlers: tiddlers, entry: chapters[0].title };
+    // The first chapter is what the reader is given: it is where the book starts, and every
+    // other chapter is one step away in the book node's stream-list. `container` is the book
+    // node itself, which is what an import reports as the document that arrived.
+    return { tiddlers: tiddlers, entry: chapters[0].title, container: bookTitle };
 }
 
 exports.convertEpubToTiddlers = convertEpubToTiddlers;

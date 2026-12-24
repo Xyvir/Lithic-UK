@@ -1698,8 +1698,9 @@ exports.startup = function() {
                             fields
                         ));
                     }
-                    // A book is entered at its first chapter; the rest is a step away.
-                    createdTitles.push(book.entry);
+                    // The import reports the book node, the way a PDF reports its container; the
+                    // reader is still put on the first chapter, which is where the book starts.
+                    createdTitles.push(book.container || book.entry);
                 }
 
                 for (const file of (asOne ? [] : imageFiles)) {

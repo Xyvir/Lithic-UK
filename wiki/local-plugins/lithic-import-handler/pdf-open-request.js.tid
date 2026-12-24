@@ -33,9 +33,10 @@ double-click on a photograph is the same outcome as a double-click on a PDF: a c
 on, laid over the thing you opened rather than beside it in the river.
 
 A book is that gesture with the chapters as the answer. The launcher hands over the EPUB's
-bytes, this module splits it into a chapter per spine document and opens the first one, and the
-chapters are Favorites in reading order so the sidebar is how a person reads on. The river holds
-one chapter rather than a whole book, which is the same reason a PDF opens as a board.
+bytes, this module splits it into a book node holding a chapter per spine document and opens
+the first one, and the chapters are Favorites in reading order so the sidebar is how a person
+reads on. The river holds one chapter rather than a whole book, which is the same reason a PDF
+opens as a board.
 
 A Word document is the same handoff with the words as the answer: the bytes travel because the
 launcher cannot unpack a `.docx`, the converter turns them into a container holding the words
@@ -407,10 +408,9 @@ function importBook(request) {
         var opened = addDocument(book.tiddlers);
         clearProgress();
         opened.entry = book.entry || "";
-        // A chapter has no parent, so every chapter of the book counts as a container above.
-        // What a merge reports is the chapter it was entered at, which is the one title a person
-        // needs to find the book again.
-        opened.entries = opened.entry ? [opened.entry] : [];
+        // The book node is the one title without a parent, so `addDocument` has already listed
+        // it as the entry the import reports. The chapter the reader is put on is the first one,
+        // which is what the story river opens.
         return opened;
     });
 }

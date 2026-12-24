@@ -60,8 +60,8 @@ title: $:/plugins/kebi/tiddlystudy-references/filters
 <$let pillStyle={{{ [[background-color:transparent; border:1px solid ]] [<primaryColor>] [[;]] +[join[]] }}}>
 <$let 
   streamList={{{ [<currentTiddler>get[parent]get[stream-list]] }}}
-  prevTarget={{{ [<currentTiddler>get[prev]] ~[enlist<streamList>before<currentTiddler>] }}}
-  nextTarget={{{ [<currentTiddler>get[next]] ~[enlist<streamList>after<currentTiddler>] }}}
+  prevTarget={{{ [enlist<streamList>before<currentTiddler>] }}}
+  nextTarget={{{ [enlist<streamList>after<currentTiddler>] }}}
 >
 <$list filter="[<prevTarget>minlength[1]] [<nextTarget>minlength[1]] +[limit[1]]" variable="ignore">
 <ul class="footer">
