@@ -29243,6 +29243,7 @@ function App(props) {
     parentWidget
   } = props;
   const updatedCountReference = (0, import_react42.useRef)(0);
+  const activeTiddlerReference = (0, import_react42.useRef)(currentTiddler);
   const fitToContentReference = (0, import_react42.useRef)(zoomToFit === true);
   const containerRef = (0, import_react42.useRef)(null);
   const [appInstance, setAppInstance] = (0, import_react42.useState)(null);
@@ -29260,6 +29261,17 @@ ${error.message}`);
     }
   }, [initialTiddlerText, currentTiddler]);
   const initialTiddlerJSONContent = (0, import_react42.useMemo)(getTiddlerJSONContent, []);
+  (0, import_react42.useEffect)(() => {
+    const previousTiddler = activeTiddlerReference.current;
+    if (previousTiddler === currentTiddler)
+      return;
+    activeTiddlerReference.current = currentTiddler;
+    if (readonly || !previousTiddler)
+      return;
+    const exportedTldrJSON = { document: lithicSerializeDocument(tldrawDocumentReference.current, externalAssetsReference.current), updatedCount: ++updatedCountReference.current };
+    lock();
+    onSave(JSON.stringify(exportedTldrJSON), previousTiddler);
+  }, [currentTiddler]);
   (0, import_react42.useEffect)(() => {
     const latestUpdatedDocument = getTiddlerJSONContent();
     if (latestUpdatedDocument !== void 0) {
@@ -29292,7 +29304,7 @@ ${error.message}`);
         const exportedTldrJSON = { document: lithicSerializeDocument(app.document, externalAssetsReference.current), updatedCount: ++updatedCountReference.current };
         const newTiddlerText = JSON.stringify(exportedTldrJSON);
         lock();
-        onSave(newTiddlerText);
+        onSave(newTiddlerText, activeTiddlerReference.current);
       };
       if (typeof requestIdleCallback !== "undefined") {
         requestIdleCallback(saveCallback, { timeout: 60 });
@@ -29323,7 +29335,7 @@ ${error.message}`);
       if (readonly)
         return;
       const exportedTldrJSON = { document: lithicSerializeDocument(tldrawDocumentReference.current, externalAssetsReference.current), updatedCount: ++updatedCountReference.current };
-      onSave(JSON.stringify(exportedTldrJSON));
+      onSave(JSON.stringify(exportedTldrJSON), activeTiddlerReference.current);
     };
   }, []);
   const onMount = (0, import_react42.useCallback)((app) => {
@@ -29558,6 +29570,16 @@ var TldrawWhiteBoardWidget = class extends Widget {
   refresh(changedTiddlers) {
     if (this.editTitle === void 0)
       return false;
+    const changedAttributes = this.computeAttributes();
+    if ($tw.utils.count(changedAttributes) > 0) {
+      if (this.updatingLockTimeoutHandle !== void 0) {
+        clearTimeout(this.updatingLockTimeoutHandle);
+        this.updatingLockTimeoutHandle = void 0;
+      }
+      this.isUpdatingByUserInput = false;
+      this.refreshSelf();
+      return true;
+    }
     if (changedTiddlers[this.editTitle]?.deleted === true) {
       this.lock();
       return false;
@@ -29565,8 +29587,7 @@ var TldrawWhiteBoardWidget = class extends Widget {
     if (this.isUpdatingByUserInput) {
       return false;
     }
-    const changedAttributes = this.computeAttributes();
-    if ($tw.utils.count(changedAttributes) > 0 || changedTiddlers[this.editTitle]?.modified === true) {
+    if (changedTiddlers[this.editTitle]?.modified === true) {
       this.refreshSelf();
       return true;
     }
@@ -29578,11 +29599,12 @@ var TldrawWhiteBoardWidget = class extends Widget {
     this.editTitle = this.getAttribute("tiddler");
     this.makeChildWidgets();
   }
-  onSave = (newText) => {
-    if (this.editTitle === "" || this.editTitle === void 0) {
+  onSave = (newText, explicitTitle) => {
+    const targetTitle = explicitTitle ?? this.editTitle;
+    if (targetTitle === "" || targetTitle === void 0) {
       return;
     }
-    const previousText = $tw.wiki.getTiddlerText(this.editTitle, "{}") || "{}";
+    const previousText = $tw.wiki.getTiddlerText(targetTitle, "{}") || "{}";
     if (previousText !== newText) {
       let isSavingNewVersion = false;
       try {
@@ -29595,8 +29617,8 @@ var TldrawWhiteBoardWidget = class extends Widget {
         console.error(error);
       }
       if (isSavingNewVersion) {
-        $tw.wiki.setText(this.editTitle, void 0, void 0, newText);
-        $tw.wiki.setText(this.editTitle, "type", void 0, "application/tldr");
+        $tw.wiki.setText(targetTitle, void 0, void 0, newText);
+        $tw.wiki.setText(targetTitle, "type", void 0, "application/tldr");
       }
     }
     window.requestIdleCallback(
@@ -29606,7 +29628,7 @@ var TldrawWhiteBoardWidget = class extends Widget {
           // param: param,
           paramObject: { suppressNavigation: "yes" },
           // event: parameters.event,
-          tiddlerTitle: this.editTitle
+          tiddlerTitle: targetTitle
         });
         this.parentWidget?.dispatchEvent({ type: "tm-auto-save-wiki" });
       },

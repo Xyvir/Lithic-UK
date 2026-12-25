@@ -32,8 +32,7 @@ tc-page-container tc-page-view-$(storyviewTitle)$ tc-language-$(languageTitle)$ 
 	tv-config-toolbar-class={{$:/config/Toolbar/ButtonClass}}
 	tv-show-missing-links={{$:/config/MissingLinks}}
 	storyviewTitle={{$:/view}}
-	languageTitle={{{ [{$:/language}get[name]] }}}
-	currentBoard={{{ [[$:/state/Whiteboard/PageLayout/tiddler]get[text]] ~[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]] }}}>
+	languageTitle={{{ [{$:/language}get[name]] }}}>
 
 <div class=<<containerClasses>>>
 
@@ -45,15 +44,8 @@ body { overflow-x: hidden; }
 <$navigator story="$:/StoryList" history="$:/HistoryList" openLinkFromInsideRiver={{$:/config/Navigation/openLinkFromInsideRiver}} openLinkFromOutsideRiver={{$:/config/Navigation/openLinkFromOutsideRiver}} relinkOnRename={{$:/config/RelinkOnRename}}>
 
 <main class="tw-whiteboard-layout-main-area">
-	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="nomatch" text="">
-		<$whiteboard tiddler={{$:/state/Whiteboard/PageLayout/tiddler}} height="100vh" showSave="yes" showPrint="yes" showHome="yes" />
-	</$reveal>
-	<!-- default value, when first opened, select widget's state tiddler is empty, but default value filter gives a value, we show that tiddler -->
-	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="match" text="">
-		<$list filter='[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]'>
-			<$whiteboard tiddler={{{[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]}}} height="100vh" showSave="yes" showPrint="yes" showHome="yes" />
-		</$list>
-	</$reveal>
+	<!-- One widget, no $reveal around it: switching boards only changes the tiddler attribute. Rebuilding the widget unmounts the React root and leaves one empty frame before the new root mounts, which shows the dark page behind. When first opened, the state tiddler is empty, so the filter falls back to the newest board. -->
+	<$whiteboard tiddler={{{ [[$:/state/Whiteboard/PageLayout/tiddler]get[text]] ~[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]] }}} height="100vh" showSave="yes" showPrint="yes" showHome="yes" />
 	<!-- Floating Comptext UI -->
 	<$reveal state="$:/state/Whiteboard/ComptextPopup" type="match" text="open">
 		<div class="lithic-floating-comptext-wrapper" style="position:fixed; top:45%; left:50%; margin-left: -125px; margin-top: -30px; z-index: 999999; width: 250px; max-width: 90vw;">

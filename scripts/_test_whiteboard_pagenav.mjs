@@ -79,7 +79,7 @@ const SINGLE_PAGE_JSON =
 
 const QUAD_PAGE_JSON =
   '{"document":{"id":"doc-quad","name":"Quad Board","version":15.5,' +
-  '"pages":{"page":{"id":"page","name":"Page 1","childIndex":1,"shapes":{},"bindings":{}},' +
+  '"pages":{"page":{"id":"page","name":"Quad 1","childIndex":1,"shapes":{},"bindings":{}},' +
   '"page2":{"id":"page2","name":"Page 2","childIndex":2,"shapes":{},"bindings":{}},' +
   '"page3":{"id":"page3","name":"Page 3","childIndex":3,"shapes":{},"bindings":{}},' +
   '"page4":{"id":"page4","name":"Page 4","childIndex":4,"shapes":{},"bindings":{}}},' +
@@ -259,15 +259,12 @@ const TEST_JS = `
         // Spam-clicking next must iterate every page with no dropped clicks:
         // 6 rapid clicks on a 4-page board must land on page 4 (then no-op).
         wiki.addTiddler(new $tw.Tiddler({title: "Quad Board", type: "application/tldr", text: ${JSON.stringify(QUAD_PAGE_JSON)}}));
-        var preQuadTrig = triggerEl();
         wiki.setText(STATE, undefined, undefined, "Quad Board");
-        // Board switches remount the whiteboard (new trigger node); both the
-        // old and new boards read "Page 1", so wait for the remount itself.
+        // A board switch keeps the same whiteboard mounted and swaps the
+        // document, so wait for the new board's first page name.
         var quadReady = await waitFor(function() {
-            var t = triggerEl();
-            if (!t || t === preQuadTrig) return null;
-            return t.textContent.trim() === "Page 1" ? t : null;
-        }, 8000, "quad board remount");
+            return pageLabel() === "Quad 1" ? triggerEl() : null;
+        }, 8000, "quad board load");
         check("quad-board-loaded", !!quadReady, "label=" + pageLabel());
         for (var s = 0; s < 6; s++) {
             var b = nextBtn();
