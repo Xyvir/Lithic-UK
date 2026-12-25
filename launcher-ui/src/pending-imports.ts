@@ -1,4 +1,4 @@
-import { parseLithToJSON } from './lithic-format.ts';
+import { hasLithReminder, parseLithToJSON } from './lithic-format.ts';
 import { parseScratchSource } from './scratch-editor.ts';
 
 export type PendingTiddler = Record<string, string>;
@@ -174,6 +174,20 @@ export function decodePayloadParam(value: string): PendingTiddler[] | null {
   }
   const parsed = parsePayloadText(jsonString);
   return parsed.length > 0 ? tagRootDogear(parsed) : null;
+}
+
+/**
+ * A `.lith` document pasted into the launcher, read back as the tiddlers it holds.
+ *
+ * The reminder at the top of every `.lith` is what says the text is a document for this app
+ * rather than ordinary text pasted into a field. The document is complete already, so its
+ * tiddlers are returned as they are, with no root tag added.
+ * Null means the text is not such a document, or parses to no tiddlers at all.
+ */
+export function pastedLithPayload(text: string): PendingTiddler[] | null {
+  if (!hasLithReminder(text)) return null;
+  const parsed = parseLithToJSON(text);
+  return parsed.length > 0 ? parsed : null;
 }
 
 /**

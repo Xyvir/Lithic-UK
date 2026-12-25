@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parsePayloadText,
   parseDroppedData,
+  pastedLithPayload,
   decodePayloadParam,
   tagRootDogear,
   mergePendingImports,
@@ -22,6 +23,15 @@ import {
 test('parsePayloadText parses JSON arrays and lith monoliths', () => {
   assert.deepEqual(parsePayloadText('[{"title":"A","text":"hi"}]'), [{ title: 'A', text: 'hi' }]);
   assert.deepEqual(parsePayloadText('title: A\n\nbody text'), [{ title: 'A', text: 'body text' }]);
+});
+
+test('pastedLithPayload reads a lith that carries the reminder and ignores other text', () => {
+  const reminder = 'To experience this content interactively, navigate to https://lithic.uk and paste this entire text document there.';
+  const pasted = pastedLithPayload(`${reminder}\n⁂⁂⁂\ntitle: Pasted\n\nbody`);
+  assert.ok(pasted);
+  assert.deepEqual(pasted, [{ title: 'Pasted', text: 'body' }]);
+  assert.equal(pastedLithPayload('title: Pasted\n\nbody'), null, 'text without the reminder is an ordinary paste');
+  assert.equal(pastedLithPayload(`${reminder}\n⁂⁂⁂\n`), null, 'a reminder with no tiddlers is not a document');
 });
 
 test('parseDroppedData requires JSON arrays for .json files', () => {

@@ -80,7 +80,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
   import { unsavedFileName, utcStamp, type HistoryEntry, type HistoryRow } from './wiki-history';
   import { TRAIL_LIMIT, parseTrailCommits, type TrailAnswer, type TrailCommit, type TrailRow, type TrailView } from './instance-trail';
   import { createServerRepo, disconnectServerSync, fetchServerSyncHistory, fetchServerSyncStatus, listServerRepos, pollServerDeviceToken, requestServerDeviceCode, revertServerSync, serverSyncIndicator, setupServerSync, type ServerSyncStatus } from './server-git-sync';
-  import { serializeJsonToLith, parseLithToJSON } from './lithic-format';
+  import { hasLithReminder, serializeJsonToLith, parseLithToJSON } from './lithic-format';
   import { mergeCaptureIntoDocument } from './dirty-merge';
   import { reportUnsavedEdits, takePendingClose } from './close-guard';
   import { importIntoOpenWiki } from './open-wiki-import';
@@ -100,6 +100,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     isPayloadShareUrl,
     pinCachedTiddler,
     sharedPayload,
+    pastedLithPayload,
     readOnlyRequested,
     withReadOnlyMarker,
     type PendingTiddler
@@ -4230,6 +4231,30 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     }
   }
 
+  /**
+   * Load a `.lith` document pasted onto the launcher screen.
+   *
+   * A `.lith` found without the app is a text file, and its reminder says to paste the whole
+   * text into lithic.uk. The launcher listens for that paste: when the text carries the
+   * reminder, it is read back into tiddlers and mounted exactly as a share link is, in a fresh
+   * wiki. A mounted Lith owns the window, so a paste there is left to the wiki.
+   */
+  async function handlePaste(event: ClipboardEvent) {
+    if (busy || (window as any).$tw) return;
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (!hasLithReminder(text)) return;
+    event.preventDefault();
+    const payload = pastedLithPayload(text);
+    if (!payload) {
+      mountError = copy.status.payloadFailed;
+      clearStatus();
+      return;
+    }
+    pendingImports = payload;
+    report(copy.pending.sharedReady(payload.length));
+    await blankLith();
+  }
+
   async function processUrlPayload() {
     const params = new URLSearchParams(window.location.search);
     const b64Json = params.get('json') ?? params.get('lith');
@@ -6049,6 +6074,10 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     window.addEventListener('dragenter', onDragEnter);
     window.addEventListener('dragleave', onDragLeave);
     window.addEventListener('drop', onDrop);
+    const onPaste = (event: ClipboardEvent) => {
+      void handlePaste(event);
+    };
+    window.addEventListener('paste', onPaste);
 
     // --- URL payload injection (?json= / ?lith= / ?url=) ---
     void processUrlPayload();
@@ -6104,6 +6133,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
       window.removeEventListener('dragenter', onDragEnter);
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
+      window.removeEventListener('paste', onPaste);
       // Leaving the launcher screen entirely: drop the presence lock so the
       // wiki is not held for the full staleness window.
       stopLockHeartbeat();

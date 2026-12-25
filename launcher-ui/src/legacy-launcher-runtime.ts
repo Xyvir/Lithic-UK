@@ -1,5 +1,5 @@
 import { copy } from './copy.ts';
-import { parseLithToJSON } from './lithic-format.ts';
+import { LITH_REMINDER, parseLithToJSON } from './lithic-format.ts';
 import { resolveScratchKind, resolveScratchPlan, parseScratchSource, parseTidFile } from './scratch-editor.ts';
 import { tagRootDogear } from './pending-imports.ts';
 import { JSON_PATCH_RUNTIME } from './json-patch.ts';
@@ -244,6 +244,7 @@ function injectSaverBootstrap(
   const documentFormatJson = JSON.stringify(DOCUMENT_FORMAT);
   const jsonPatchRuntime = JSON_PATCH_RUNTIME;
   const baseFilterStr = JSON.stringify(LITHIC_BASE_FILTER);
+  const lithReminderJson = JSON.stringify(LITH_REMINDER);
   // The name chosen in the launcher prompt becomes the picker's suggested
   // filename. Escape "<" so a hostile name cannot break out of the script tag.
   // A monolith mount keeps the page's own name; every other mount takes the name the build's
@@ -658,7 +659,7 @@ ${BASE_DOCUMENT_FILTER_READER}
           if (!aBulky && bBulky) return -1;
           return (a.title || '').localeCompare(b.title || '');
         });
-        return tiddlers.map(function(t) {
+        var blocks = tiddlers.map(function(t) {
           var text = '';
           var fields = Object.keys(t).filter(function(k){ return k !== 'text'; }).sort();
           for (var i = 0; i < fields.length; i++) {
@@ -671,7 +672,9 @@ ${BASE_DOCUMENT_FILTER_READER}
             text += '\\n' + t.text;
           }
           return text;
-        }).join('\\n⁂⁂⁂\\n');
+        });
+        blocks.unshift(${lithReminderJson});
+        return blocks.join('\\n⁂⁂⁂\\n');
       } catch (e) {
         return '';
       }
