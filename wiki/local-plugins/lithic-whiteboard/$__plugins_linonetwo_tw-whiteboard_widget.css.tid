@@ -98,12 +98,13 @@ tags: $:/tags/Stylesheet
     .tw-whiteboard-layout-top-bar {
         box-sizing: border-box !important;
         left: 124px !important;
+        transform: none !important;
         width: auto !important;
         max-width: calc(100% - 356px) !important;
         justify-content: flex-start !important;
     }
 
-    .tw-whiteboard-layout-top-bar > span:first-child {
+    .tw-whiteboard-layout-top-bar > .lithic-wb-picker-wrap {
         flex: 0 1 auto;
         min-width: 0;
     }
