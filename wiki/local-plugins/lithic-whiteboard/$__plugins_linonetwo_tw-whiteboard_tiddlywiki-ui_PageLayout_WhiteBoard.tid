@@ -9,6 +9,23 @@ tc-page-container tc-page-view-$(storyviewTitle)$ tc-language-$(languageTitle)$ 
 \end
 \import [[$:/core/ui/PageMacros]] [all[shadows+tiddlers]tag[$:/tags/Macro]!has[draft.of]]
 
+\procedure do-create-whiteboard()
+<$set name="rawName" value={{{ [[$:/state/lithic/new-whiteboard-name]get[text]] }}}>
+<$set name="ts" value={{{ [<now>format[YYYY0MM0DD0hh0mm0ss]] }}}>
+<$set name="finalTitle" value={{{ [<rawName>!is[blank]then<rawName>] ~[<ts>addsuffix[-whiteboard]] }}}>
+  <$action-createtiddler
+    $basetitle=<<finalTitle>>
+    $template="$:/DefaultCanvas"
+    type="application/tldr"
+    $savetitle="$:/state/Whiteboard/PageLayout/tiddler"
+  />
+  <$action-setfield $tiddler="$:/state/lithic/new-whiteboard-name" text=""/>
+  <$action-setfield $tiddler="$:/state/Whiteboard/PageLayout/new-board-open" text="closed"/>
+</$set>
+</$set>
+</$set>
+\end
+
 <$vars
 	tv-config-toolbar-icons={{$:/config/Toolbar/Icons}}
 	tv-config-toolbar-text={{$:/config/Toolbar/Text}}
@@ -29,12 +46,12 @@ body { overflow-x: hidden; }
 
 <main class="tw-whiteboard-layout-main-area">
 	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="nomatch" text="">
-		<$whiteboard tiddler={{$:/state/Whiteboard/PageLayout/tiddler}} height="100vh" showSave="yes" showPrint="yes" />
+		<$whiteboard tiddler={{$:/state/Whiteboard/PageLayout/tiddler}} height="100vh" showSave="yes" showPrint="yes" showHome="yes" />
 	</$reveal>
 	<!-- default value, when first opened, select widget's state tiddler is empty, but default value filter gives a value, we show that tiddler -->
 	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="match" text="">
 		<$list filter='[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]'>
-			<$whiteboard tiddler={{{[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]}}} height="100vh" showSave="yes" showPrint="yes" />
+			<$whiteboard tiddler={{{[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]}}} height="100vh" showSave="yes" showPrint="yes" showHome="yes" />
 		</$list>
 	</$reveal>
 	<!-- Floating Comptext UI -->
@@ -85,8 +102,35 @@ body { overflow-x: hidden; }
 
 <!-- put this below main, so nav bar is layered on top of the main. In UI, this nav in on the top of the page. -->
 <nav class="tw-whiteboard-layout-top-bar">
-	<!-- Searchable combobox replacing standard select -->
-	<span style="position:relative; display:inline-flex; align-items:center;" onmousedown="event.stopPropagation();" onpointerdown="event.stopPropagation();" onclick="event.stopPropagation();">
+	<$button tooltip="New Whiteboard" aria-label="New Whiteboard" class="lithic-wb-new-board-plus">
+		{{$:/core/images/new-button}}
+		<$action-setfield $tiddler="$:/state/lithic/new-whiteboard-name" text=""/>
+		<$action-setfield $tiddler="$:/state/Whiteboard/PageLayout/new-board-open" text="open"/>
+	</$button>
+
+	<span class="lithic-wb-picker-wrap" onmousedown="event.stopPropagation();" onpointerdown="event.stopPropagation();" onclick="event.stopPropagation();">
+		<$reveal state="$:/state/Whiteboard/PageLayout/new-board-open" type="match" text="open">
+			<div class="lithic-wb-new-board">
+				<$keyboard key="Escape" actions="<$action-setfield $tiddler='$:/state/Whiteboard/PageLayout/new-board-open' text='closed'/><$action-setfield $tiddler='$:/state/lithic/new-whiteboard-name' text=''/>">
+					<$keyboard key="Enter" actions=<<do-create-whiteboard>>>
+						<$edit-text
+							tiddler="$:/state/lithic/new-whiteboard-name"
+							field="text"
+							tag="input"
+							placeholder="New whiteboard title"
+							class="tc-edit-texteditor lithic-wb-search-input lithic-wb-new-board-input"
+							focus="true"
+						/>
+					</$keyboard>
+				</$keyboard>
+				<$button class="lithic-wb-new-board-check" tooltip="Create whiteboard" aria-label="Create whiteboard">
+					{{$:/core/images/done-button}}
+					<<do-create-whiteboard>>
+				</$button>
+			</div>
+		</$reveal>
+		<$reveal state="$:/state/Whiteboard/PageLayout/new-board-open" type="nomatch" text="open">
+		<!-- Searchable combobox replacing standard select -->
 		
 
 
@@ -96,11 +140,7 @@ body { overflow-x: hidden; }
 			currentBoard={{{ [[$:/state/Whiteboard/PageLayout/tiddler]get[text]] ~[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]] }}}
 		>
 			<$keyboard key="Escape" actions="<$action-deletetiddler $tiddler=<<dropdownState>>/><$action-setfield $tiddler=<<searchState>> text=''/>">
-				<style>
-				.lithic-wb-search-input { color: <<colour muted-foreground>> !important; }
-				.lithic-wb-search-input::placeholder { color: <<colour foreground>> !important; opacity: 1; }
-				</style>
-				<div style="display:flex; border: 1px solid <<colour table-border>>; background: <<colour page-background>>; align-items: stretch; border-radius: 3px;">
+				<div class="lithic-wb-picker-box">
 					<$keyboard key="Enter" actions="""
 						<$let searchTerm={{{ [<searchState>get[text]] }}}>
 							<$list filter="[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]search:title<searchTerm>!sort[modified]limit[1]]">
@@ -115,11 +155,10 @@ body { overflow-x: hidden; }
 							tag="input" 
 							placeholder={{{ [<currentBoard>!is[blank]then<currentBoard>] ~[[Search boards...]] }}}
 							default="" 
-							class="tc-edit-texteditor lithic-wb-search-input" 
-							style="width: 230px; padding: 4px 6px; border: none; outline: none; background: transparent; box-shadow: none;"
+							class="tc-edit-texteditor lithic-wb-search-input"
 						/>
 					</$keyboard>
-					<$button class="tc-btn-invisible" style="padding: 2px 8px; border-left: 1px solid <<colour table-border>>; cursor: pointer; display: flex; align-items: center; justify-content: center; fill: currentColor;">
+					<$button class="tc-btn-invisible lithic-wb-picker-toggle">
 						<$list filter="[<dropdownState>get[text]match[open]]" emptyMessage="<$action-setfield $tiddler=<<dropdownState>> text='open'/><span style='width:1em; height:1em;'>{{$:/core/images/down-arrow}}</span>">
 							<$action-deletetiddler $tiddler=<<dropdownState>>/>
 							<span style="width:1em; height:1em;">{{$:/core/images/up-arrow}}</span>
@@ -129,10 +168,10 @@ body { overflow-x: hidden; }
 
 				<$list filter="[<dropdownState>get[text]match[open]] [<searchState>get[text]!is[blank]] +[limit[1]then[show]]" variable="ignore">
 					<div style="position:absolute; top:100%; left:0; z-index:9999; margin-top: 2px;">
-						<div class="tc-drop-down" style="min-width: 250px; max-height: 400px; overflow-y: auto;">
+						<div class="tc-drop-down lithic-wb-picker-menu">
 							<$let searchTerm={{{ [<searchState>get[text]] }}}>
 								<$list filter="[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]search:title<searchTerm>!sort[modified]limit[10]]">
-									<$button class="tc-btn-invisible" style="display:block; width:100%; text-align:left; padding: 4px 8px;">
+									<$button class="tc-btn-invisible lithic-wb-picker-item">
 										<$action-setfield $tiddler="$:/state/Whiteboard/PageLayout/tiddler" text=<<currentTiddler>>/>
 										<$action-deletetiddler $tiddler=<<dropdownState>>/>
 										<$action-setfield $tiddler=<<searchState>> text=""/>
@@ -145,33 +184,8 @@ body { overflow-x: hidden; }
 				</$list>
 			</$keyboard>
 		</$let>
+		</$reveal>
 	</span>
-
-	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="nomatch" text="">
-		<$button tooltip="Open In StoryView">
-			{{$:/core/images/home-button}}
-			<$action-setfield $tiddler="$:/layout" text="$:/core/ui/PageTemplate"/>
-		</$button>
-	</$reveal>
-	<!-- default value, when first opened, select widget's state tiddler is empty, but default value filter gives a value, we show that tiddler -->
-	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="match" text="">
-		<$list filter='[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]'>
-			<$button tooltip="Open In StoryView">
-				{{$:/core/images/home-button}}
-				<$action-setfield $tiddler="$:/layout" text="$:/core/ui/PageTemplate"/>
-				<$action-navigate $to={{{[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]}}} />
-			</$button>
-		</$list>
-	</$reveal>
-
-	<$button tooltip="New Whiteboard" popup="$:/state/Whiteboard/PageLayout/CreateNewTiddlerPopup">
-		{{$:/core/images/new-button}}
-	</$button>
-	<$reveal type="popup" state="$:/state/Whiteboard/PageLayout/CreateNewTiddlerPopup">
-		{{$:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/CreateNewTiddlerPopup}}
-	</$reveal>
-
-
 </nav>
 
 {{$:/plugins/tobibeer/preview/popups}}

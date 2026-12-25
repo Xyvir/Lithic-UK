@@ -2,24 +2,142 @@ title: $:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/WhiteBoardLay
 type: text/css
 tags: $:/tags/Stylesheet
 
+/* Middle top bar: whiteboard picker and new-board control. It matches
+   tldraw's fixed light tool panels (panel #fefefe, ink #333333, hover #ececec)
+   instead of the wiki palette, because the whiteboard canvas UI is light in
+   every wiki theme. */
 .tw-whiteboard-layout-top-bar {
+  --lithic-wb-chrome-panel: #fefefe;
+  --lithic-wb-chrome-ink: #333333;
+  --lithic-wb-chrome-muted: #6b6b6b;
+  --lithic-wb-chrome-hover: #ececec;
+  --lithic-wb-chrome-line: #e2e2e2;
+  --lithic-wb-chrome-ok: #34a853;
+
   position: absolute;
   z-index: 1;
   top: 0;
-
-  width: 400px;
-  left: calc(50% - 400px / 2);
-  padding: 5px;
-
-  background-color: rgba(var(--lithic-c-surface-rgb), 0.5);
-  backdrop-filter: blur(5px);
+  left: 50%;
+  transform: translateX(-50%);
 
   display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 41px;
+  padding: 0 4px;
+  box-sizing: border-box;
+
+  background-color: var(--lithic-wb-chrome-panel);
+  color: var(--lithic-wb-chrome-ink);
+  border: 1px solid var(--lithic-wb-chrome-line);
+  border-top: 0;
+  border-radius: 0 0 9px 9px;
+  box-shadow: 0 0 16px -1px rgba(0, 0, 0, 0.05), 0 0 16px -8px rgba(0, 0, 0, 0.05), 0 0 16px -12px rgba(0, 0, 0, 0.12), 0 0 2px 0 rgba(0, 0, 0, 0.08);
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-new-board-plus {
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  width: 36px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--lithic-wb-chrome-ink);
+  cursor: pointer;
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-new-board-plus svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-new-board-plus:hover {
+  background: var(--lithic-wb-chrome-hover);
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-picker-wrap {
+  position: relative;
+  display: inline-flex;
   align-items: center;
 }
-.tw-whiteboard-layout-top-bar > select {
-  max-width: 200px;
+
+.tw-whiteboard-layout-top-bar .lithic-wb-picker-box {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--lithic-wb-chrome-line);
+  border-radius: 4px;
+  background: transparent;
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-search-input {
+  width: 210px;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--lithic-wb-chrome-ink);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-search-input::placeholder {
+  color: var(--lithic-wb-chrome-muted);
+  opacity: 1;
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-picker-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 7px;
+  border: none;
+  border-left: 1px solid var(--lithic-wb-chrome-line);
+  background: transparent;
+  color: var(--lithic-wb-chrome-muted);
+  fill: currentColor;
+  cursor: pointer;
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-picker-toggle:hover {
+  background: var(--lithic-wb-chrome-hover);
+  color: var(--lithic-wb-chrome-ink);
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-picker-menu {
+  min-width: 250px;
+  max-height: 400px;
+  overflow-y: auto;
+  border: 1px solid var(--lithic-wb-chrome-line);
+  border-radius: 6px;
+  background: var(--lithic-wb-chrome-panel);
+  color: var(--lithic-wb-chrome-ink);
+  box-shadow: 0 0 16px -1px rgba(0, 0, 0, 0.05), 0 0 16px -8px rgba(0, 0, 0, 0.05), 0 0 16px -12px rgba(0, 0, 0, 0.12), 0 0 2px 0 rgba(0, 0, 0, 0.08);
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-picker-item {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--lithic-wb-chrome-ink);
+  text-align: left;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.tw-whiteboard-layout-top-bar .lithic-wb-picker-item:hover {
+  background: var(--lithic-wb-chrome-hover);
+  color: var(--lithic-wb-chrome-ink);
 }
 
 .tw-whiteboard-layout-main-area {
@@ -30,20 +148,6 @@ div.tw-whiteboard-layout-container {
 }
 .tw-whiteboard-layout-container p {
   margin: 0;
-}
-
-.tw-whiteboard-layout-create-new-tiddler-popup {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  width: 200px;
-}
-.tw-whiteboard-layout-create-new-tiddler-popup button {
-  width: 100%;
-}
-.tw-whiteboard-layout-create-new-tiddler-popup textarea {
-  width: 100%;
 }
 
 /* The whiteboard layout is built for a wide screen: the board is a tldraw
@@ -131,6 +235,58 @@ div.tw-whiteboard-layout-container {
 
 .lithic-wb-rotate-gate-exit:hover {
     background: color-mix(in srgb, var(--lithic-c-menu-fg) 10%, var(--lithic-c-menu-bg));
+}
+
+/* Inline new-board entry in the whiteboard picker area. The plus to the left
+   of the picker opens this field; accept is the green check inside the box. */
+.lithic-wb-new-board {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--lithic-wb-chrome-line);
+    border-radius: 4px;
+    background: var(--lithic-wb-chrome-panel);
+}
+
+.lithic-wb-new-board .lithic-wb-new-board-input {
+    width: 210px;
+    height: 30px;
+    padding: 0 8px;
+    border: none;
+    outline: none;
+    background: transparent;
+    box-shadow: none;
+    color: var(--lithic-wb-chrome-ink);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 13px;
+}
+
+.lithic-wb-new-board .lithic-wb-new-board-input::placeholder {
+    color: var(--lithic-wb-chrome-muted);
+    opacity: 1;
+}
+
+.lithic-wb-new-board .lithic-wb-new-board-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+    border: none;
+    border-left: 1px solid var(--lithic-wb-chrome-line);
+    border-radius: 0 4px 4px 0;
+    background: transparent;
+    color: var(--lithic-wb-chrome-ok);
+    cursor: pointer;
+}
+
+.lithic-wb-new-board .lithic-wb-new-board-check svg {
+    width: 16px;
+    height: 16px;
+    fill: currentColor;
+}
+
+.lithic-wb-new-board .lithic-wb-new-board-check:hover {
+    background: color-mix(in srgb, var(--lithic-wb-chrome-ok) 14%, transparent);
 }
 
 /* In-layout print preview and print-only page sequence. Opening the preview
