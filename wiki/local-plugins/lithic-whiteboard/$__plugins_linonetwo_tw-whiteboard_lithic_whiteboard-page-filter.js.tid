@@ -5,6 +5,48 @@ module-type: filteroperator
 (function(){
 "use strict";
 
+function splitPage(options, title, sourceTiddler, data, root, pages, pageIds, index, targetId) {
+    var originalPage = pages[targetId];
+
+    // CRITICAL TRICK: Rename this page to "page" so the widget defaults to it
+    var newPages = { "page": JSON.parse(JSON.stringify(originalPage)) };
+    newPages["page"].id = "page";
+    newPages["page"].name = "Isolated Page " + (index + 1);
+
+    // Clone the page state if it exists, also renaming it to "page".
+    // The print view always fits the whole page, so the saved camera of the
+    // live board must not leak into the preview.
+    var newPageStates = {};
+    if(root.pageStates && root.pageStates[targetId]) {
+        newPageStates["page"] = JSON.parse(JSON.stringify(root.pageStates[targetId]));
+        newPageStates["page"].id = "page";
+        newPageStates["page"].selectedIds = [];
+        newPageStates["page"].camera = { point: [0, 0], zoom: 1 };
+    }
+
+    // Construct the single-page document
+    var snapshotData = JSON.parse(JSON.stringify(data));
+    var snapRoot = snapshotData.document || snapshotData;
+    snapRoot.pages = newPages;
+    snapRoot.pageStates = newPageStates;
+
+    var targetTitle = "$:/temp/lithic/split/" + title + "/p" + index;
+    var jsonString = JSON.stringify(snapshotData);
+
+    if(options.wiki.getTiddlerText(targetTitle) !== jsonString) {
+        options.wiki.addTiddler(new $tw.Tiddler({
+            title: targetTitle, text: jsonString, type: "application/tldr", "hide-body": "yes"
+        }));
+    }
+    return targetTitle;
+}
+
+function orderedPageIds(pages) {
+    return Object.keys(pages).sort(function(a,b) {
+        return (pages[a].childIndex || 0) - (pages[b].childIndex || 0);
+    });
+}
+
 exports["whiteboard-page"] = function(source,operator,options) {
     var results = [];
     source(function(tiddler,title) {
@@ -19,43 +61,46 @@ exports["whiteboard-page"] = function(source,operator,options) {
             var pages = root.pages;
             if(!pages) { results.push(title); return; }
 
-            // Sort existing page IDs by childIndex
-            var pageIds = Object.keys(pages).sort((a,b) => (pages[a].childIndex || 0) - (pages[b].childIndex || 0));
-            
+            var pageIds = orderedPageIds(pages);
+
             // Boundary check
             if(index < 0 || index >= pageIds.length) { results.push(title); return; }
-            
-            var targetId = pageIds[index];
-            var originalPage = pages[targetId];
 
-            // CRITICAL TRICK: Rename this page to "page" so the widget defaults to it
-            var newPages = { "page": JSON.parse(JSON.stringify(originalPage)) };
-            newPages["page"].id = "page";
-            newPages["page"].name = "Isolated Page " + (index + 1);
-
-            // Clone the page state if it exists, also renaming it to "page"
-            var newPageStates = {};
-            if(root.pageStates && root.pageStates[targetId]) {
-                newPageStates["page"] = JSON.parse(JSON.stringify(root.pageStates[targetId]));
-                newPageStates["page"].id = "page";
-            }
-
-            // Construct the single-page document
-            var snapshotData = JSON.parse(JSON.stringify(data));
-            var snapRoot = snapshotData.document || snapshotData;
-            snapRoot.pages = newPages;
-            snapRoot.pageStates = newPageStates;
-
-            var targetTitle = "$:/temp/lithic/split/" + title + "/p" + index;
-            var jsonString = JSON.stringify(snapshotData);
-
-            if(options.wiki.getTiddlerText(targetTitle) !== jsonString) {
-                options.wiki.addTiddler(new $tw.Tiddler({
-                    title: targetTitle, text: jsonString, type: "application/tldr", "hide-body": "yes"
-                }));
-            }
-            results.push(targetTitle);
+            results.push(splitPage(options, title, sourceTiddler, data, root, pages, pageIds, index, pageIds[index]));
         } catch(e) { results.push(title); }
+    });
+    return results;
+};
+
+/*
+Returns one split tiddler per page, in page order. Always returns every page,
+whether the document has a `document` wrapper or a legacy root layout, and
+falls back to the source title when no page can be read.
+*/
+exports["whiteboard-pages"] = function(source,operator,options) {
+    var results = [];
+    source(function(tiddler,title) {
+        var sourceTiddler = options.wiki.getTiddler(title);
+        if(!sourceTiddler || sourceTiddler.fields.type !== "application/tldr") {
+            results.push(title); return;
+        }
+        var data, root, pages, pageIds;
+        try {
+            data = JSON.parse(sourceTiddler.fields.text);
+            root = data.document || data;
+            pages = root.pages;
+            pageIds = pages && typeof pages === "object" ? orderedPageIds(pages) : [];
+        } catch(e) {
+            results.push(title); return;
+        }
+        if(pageIds.length === 0) { results.push(title); return; }
+        for(var index = 0; index < pageIds.length; index++) {
+            try {
+                results.push(splitPage(options, title, sourceTiddler, data, root, pages, pageIds, index, pageIds[index]));
+            } catch(e) {
+                results.push(title);
+            }
+        }
     });
     return results;
 };

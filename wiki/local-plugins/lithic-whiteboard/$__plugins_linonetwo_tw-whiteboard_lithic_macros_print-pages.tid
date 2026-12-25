@@ -8,15 +8,11 @@ tags: $:/tags/Macro
   clean={{{ [<source>removeprefix<left>removesuffix<right>] ~[<source>] }}}
 >
 <div class="lithic-print-pages">
-<$let pageCount={{{ [<clean>get[text]jsonindexes[document],[pages]count[]] }}}>
-<$list filter="[range[0],<pageCount>!match<pageCount>]" variable="targetIndex">
+<$list filter="[<clean>whiteboard-pages[]]" variable="pageTiddler">
 <div class="lithic-print-page">
-<$let pageTiddler={{{ [<clean>whiteboard-page<targetIndex>] }}}>
-<$whiteboard tiddler=<<pageTiddler>> height=<<height>> readonly="yes" />
-</$let>
+<$whiteboard tiddler=<<pageTiddler>> height=<<height>> readonly="yes" showUI="no" zoomToFit="yes" />
 </div>
 </$list>
-</$let>
 </div>
 </$let>
 \end

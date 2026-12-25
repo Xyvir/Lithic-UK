@@ -29,12 +29,12 @@ body { overflow-x: hidden; }
 
 <main class="tw-whiteboard-layout-main-area">
 	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="nomatch" text="">
-		<$whiteboard tiddler={{$:/state/Whiteboard/PageLayout/tiddler}} height="100vh" showSave="yes" />
+		<$whiteboard tiddler={{$:/state/Whiteboard/PageLayout/tiddler}} height="100vh" showSave="yes" showPrint="yes" />
 	</$reveal>
 	<!-- default value, when first opened, select widget's state tiddler is empty, but default value filter gives a value, we show that tiddler -->
 	<$reveal state="$:/state/Whiteboard/PageLayout/tiddler" type="match" text="">
 		<$list filter='[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]'>
-			<$whiteboard tiddler={{{[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]}}} height="100vh" showSave="yes" />
+			<$whiteboard tiddler={{{[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]]}}} height="100vh" showSave="yes" showPrint="yes" />
 		</$list>
 	</$reveal>
 	<!-- Floating Comptext UI -->
@@ -171,14 +171,6 @@ body { overflow-x: hidden; }
 		{{$:/plugins/linonetwo/tw-whiteboard/tiddlywiki-ui/PageLayout/CreateNewTiddlerPopup}}
 	</$reveal>
 
-	<span class="lithic-wb-print-btn">
-		<$button tooltip="Print whiteboard" class="tc-btn-invisible">
-			{{$:/core/images/print-button}}
-			<$vars currentBoard={{{ [[$:/state/Whiteboard/PageLayout/tiddler]get[text]] ~[all[shadows+tiddlers]field:type[application/tldr]!prefix[$:/temp]!sort[modified]first[]] }}}>
-				<$action-setfield $tiddler="$:/temp/Whiteboard/PageLayout/print" text=<<currentBoard>>/>
-			</$vars>
-		</$button>
-	</span>
 
 </nav>
 

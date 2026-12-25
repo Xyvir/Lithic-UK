@@ -19643,7 +19643,16 @@ function SaveIcon(props) {
     React47.createElement("polyline", { points: "7 3 7 8 15 8" })
   );
 }
-function _TopPanel({ readOnly, showPages, showMenu, showStyles, showZoom, showSave }) {
+function PrintIcon(props) {
+  return React47.createElement(
+    "svg",
+    { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", xmlns: "http://www.w3.org/2000/svg", ...props },
+    React47.createElement("path", { d: "M6 9V2h12v7" }),
+    React47.createElement("path", { d: "M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" }),
+    React47.createElement("rect", { x: 6, y: 14, width: 12, height: 8 })
+  );
+}
+function _TopPanel({ readOnly, showPages, showMenu, showStyles, showZoom, showSave, showPrint, tiddler }) {
   const app = useTldrawApp();
   return /* @__PURE__ */ (0, import_jsx_runtime66.jsxs)(StyledTopPanel, { children: [
     (showMenu || showPages) && /* @__PURE__ */ (0, import_jsx_runtime66.jsxs)(Panel, { side: "left", id: "TD-MenuPanel", children: [
@@ -19659,7 +19668,12 @@ function _TopPanel({ readOnly, showPages, showMenu, showStyles, showZoom, showSa
           if (typeof $tw !== "undefined" && $tw.rootWidget) {
             $tw.rootWidget.dispatchEvent({ type: "tm-save-wiki" });
           }
-        }, children: /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(SaveIcon, {}) })
+        }, children: /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(SaveIcon, {}) }),
+        showPrint && /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(ToolButton, { id: "TD-Print", title: "Print whiteboard", "aria-label": "Print whiteboard", onClick: () => {
+          if (typeof $tw !== "undefined" && $tw.wiki) {
+            $tw.wiki.setText("$:/temp/Whiteboard/PageLayout/print", "text", null, tiddler || "");
+          }
+        }, children: /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(PrintIcon, {}) })
       ] }),
       showZoom && /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(ZoomMenu, {}),
       showStyles && !readOnly && /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(StyleMenu, {})
@@ -28573,6 +28587,8 @@ function Tldraw({
   showZoom = true,
   showStyles = true,
   showSave = false,
+  showPrint = false,
+  currentTiddler,
   showUI = true,
   readOnly = false,
   disableAssets = false,
@@ -28734,6 +28750,8 @@ function Tldraw({
       showStyles,
       showZoom,
       showSave,
+      showPrint,
+      currentTiddler,
       showTools,
       showUI,
       readOnly,
@@ -28751,6 +28769,8 @@ var InnerTldraw = React49.memo(function InnerTldraw2({
   showZoom,
   showStyles,
   showSave,
+  showPrint,
+  currentTiddler,
   showTools,
   readOnly,
   showUI,
@@ -28876,7 +28896,7 @@ var InnerTldraw = React49.memo(function InnerTldraw2({
         }
       ) }),
       showUI && /* @__PURE__ */ (0, import_jsx_runtime67.jsx)(StyledUI, { ref: setDialogContainer, children: settings.isFocusMode ? /* @__PURE__ */ (0, import_jsx_runtime67.jsx)(FocusButton, { onSelect: app.toggleFocusMode }) : /* @__PURE__ */ (0, import_jsx_runtime67.jsxs)(import_jsx_runtime67.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime67.jsx)(TopPanel, { readOnly, showPages, showMenu, showStyles, showZoom, showSave }),
+        /* @__PURE__ */ (0, import_jsx_runtime67.jsx)(TopPanel, { readOnly, showPages, showMenu, showStyles, showZoom, showSave, showPrint, tiddler: currentTiddler }),
         /* @__PURE__ */ (0, import_jsx_runtime67.jsx)(StyledSpacer2, {}),
         showTools && !readOnly && /* @__PURE__ */ (0, import_jsx_runtime67.jsx)(ToolsPanel, {})
       ] }) })
@@ -29194,12 +29214,15 @@ function App(props) {
     isDraft,
     readonly,
     showSave,
+    showPrint,
+    showUI,
     zoomToFit,
     zoom,
     saver: { onSave, lock },
     parentWidget
   } = props;
   const updatedCountReference = (0, import_react42.useRef)(0);
+  const fitToContentReference = (0, import_react42.useRef)(zoomToFit === true);
   const containerRef = (0, import_react42.useRef)(null);
   const [appInstance, setAppInstance] = (0, import_react42.useState)(null);
   const getTiddlerJSONContent = (0, import_react42.useCallback)(() => {
@@ -29226,6 +29249,7 @@ ${error.message}`);
         lithicResolveDocumentAssets(latestUpdatedDocument).then((resolvedDocument) => {
           if (!cancelled) {
             tldrawDocumentSetter(resolvedDocument);
+            fitToContentReference.current = true;
           }
         });
         return () => {
@@ -29289,6 +29313,40 @@ ${error.message}`);
       app.zoomToFit();
     }
   }, [zoom, zoomToFit]);
+  (0, import_react42.useEffect)(() => {
+    if (!appInstance || zoomToFit !== true) return;
+    var container = containerRef.current;
+    if (!container) return;
+    var cancelled = false;
+    var frameHandle = null;
+    var lastSize = null;
+    var step = function() {
+      frameHandle = null;
+      if (cancelled || !container.isConnected) return;
+      if (fitToContentReference.current) {
+        var bounds = appInstance.rendererBounds;
+        if (bounds && bounds.width && bounds.height && Math.abs(bounds.width - container.clientWidth) <= 2 && Math.abs(bounds.height - container.clientHeight) <= 2) {
+          var size = container.clientWidth + "x" + container.clientHeight;
+          if (lastSize === size) {
+            try {
+              appInstance.zoomToFit();
+            } catch (error) {
+            }
+            fitToContentReference.current = false;
+            lastSize = null;
+          } else {
+            lastSize = size;
+          }
+        }
+      }
+      frameHandle = requestAnimationFrame(step);
+    };
+    frameHandle = requestAnimationFrame(step);
+    return function() {
+      cancelled = true;
+      if (frameHandle !== null) cancelAnimationFrame(frameHandle);
+    };
+  }, [appInstance, zoomToFit]);
   (0, import_react42.useEffect)(() => {
     installLithicLongPressGuard();
   }, []);
@@ -29447,7 +29505,7 @@ ${error.message}`);
       if (frameHandle !== null) cancelAnimationFrame(frameHandle);
     };
   }, [appInstance, currentTiddler]);
-  return /* @__PURE__ */ (0, import_jsx_runtime68.jsx)(import_tw_react2.ParentWidgetContext.Provider, { value: parentWidget, children: /* @__PURE__ */ (0, import_jsx_runtime68.jsx)("div", { ref: containerRef, className: "tw-whiteboard-tldraw-container", style: { height, width }, onDoubleClick: (event) => event.stopPropagation(), children: /* @__PURE__ */ (0, import_jsx_runtime68.jsx)(Tldraw, { onPersist: onChange, onLoaded: onMount, document: tldrawDocument, autofocus: false, readOnly: readonly, showSave }) }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime68.jsx)(import_tw_react2.ParentWidgetContext.Provider, { value: parentWidget, children: /* @__PURE__ */ (0, import_jsx_runtime68.jsx)("div", { ref: containerRef, className: "tw-whiteboard-tldraw-container", style: { height, width }, onDoubleClick: (event) => event.stopPropagation(), children: /* @__PURE__ */ (0, import_jsx_runtime68.jsx)(Tldraw, { onPersist: onChange, onLoaded: onMount, document: tldrawDocument, autofocus: false, readOnly: readonly, showSave, showPrint, showUI, currentTiddler }) }) });
 }
 
 // src/widget.ts
@@ -29463,6 +29521,8 @@ var TldrawWhiteBoardWidget = class extends Widget {
       width: this.getAttribute("width"),
       readonly: this.getAttribute("readonly") === "yes" || this.getAttribute("readonly") === "true",
       showSave: this.getAttribute("showSave") === "yes",
+      showPrint: this.getAttribute("showPrint") === "yes",
+      showUI: this.getAttribute("showUI") !== "no",
       zoomToFit: this.getAttribute("zoomToFit") === "yes" || this.getAttribute("zoomToFit") === "true",
       zoom: this.getAttribute("zoom"),
       isDraft: this.editTitle === void 0 ? false : Boolean(this.getAttribute("draftTitle")),

@@ -181,7 +181,7 @@ async function main() {
       $tw.wiki.setText("$:/state/Whiteboard/PageLayout/tiddler", undefined, undefined, "Print Board");
       $tw.wiki.setText("$:/layout", undefined, undefined, LAYOUT);
     }, LAYOUT);
-    await page.waitForSelector(".lithic-wb-print-btn button", { timeout: 60000 });
+    await page.waitForSelector("#TD-Print", { timeout: 60000 });
     await page.waitForSelector(".tw-whiteboard-layout-main-area .tw-whiteboard-tldraw-container", { timeout: 60000 });
 
     await page.evaluate(() => {
@@ -224,7 +224,7 @@ async function main() {
       story: JSON.stringify(($tw.wiki.getTiddler("$:/StoryList") || {}).fields.list || []),
       printTiddler: !!$tw.wiki.getTiddler("Print Sequential Whiteboard")
     }));
-    await page.click(".lithic-wb-print-btn button");
+    await page.click("#TD-Print");
     await page.waitForSelector(".lithic-wb-print-view", { timeout: 10000 });
     await page.waitForFunction(() => document.querySelectorAll(".lithic-print-page").length === 2, { timeout: 30000 });
 
@@ -237,6 +237,14 @@ async function main() {
         title: (document.querySelector(".lithic-wb-print-title") || {}).textContent,
         pages: pages.length,
         canvases: pages.filter(p => p.querySelector(".tw-whiteboard-tldraw-container, .tl-canvas")).length,
+        pageUI: pages.reduce((n, p) => n + p.querySelectorAll('[id^="TD-"]').length, 0),
+        splitCameras: [0, 1].map(i => {
+          try {
+            const doc = JSON.parse($tw.wiki.getTiddlerText("$:/temp/lithic/split/Print Board/p" + i));
+            const cam = doc.document.pageStates.page.camera;
+            return JSON.stringify(cam.point) + ":" + cam.zoom;
+          } catch (e) { return "missing"; }
+        }),
         mainHidden: getComputedStyle(main).visibility === "hidden",
         topHidden: getComputedStyle(top).visibility === "hidden",
         layout: $tw.wiki.getTiddlerText("$:/layout"),
@@ -248,6 +256,8 @@ async function main() {
     });
     check("print preview opens in layout", opened.viewVisible && opened.pages === 2 && opened.canvases === 2,
       `pages=${opened.pages} canvases=${opened.canvases}`);
+    check("print preview hides whiteboard UI", opened.pageUI === 0, "TD elements=" + opened.pageUI);
+    check("print pages ignore saved camera", opened.splitCameras.every(c => c === "[0,0]:1"), opened.splitCameras.join(","));
     check("print preview shows board title", opened.title === "Print Board", "title=" + opened.title);
     check("print preview hides board chrome on screen", opened.mainHidden && opened.topHidden);
     check("print starts without changing layout", opened.layout === LAYOUT, "layout=" + opened.layout);
