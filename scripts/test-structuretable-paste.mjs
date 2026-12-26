@@ -450,6 +450,68 @@ test('new rows use two-character Base58 table-local shortcodes with collision ch
   assert.notEqual(schemaLib.createRowTitle(probeWiki, 'Probe', SCHEMA_TITLE, { [candidate]: true }, seed), candidate);
 });
 
+test('row codes are read from row titles and the id toggle keeps per-table state', () => {
+  const { wiki, schemaLib, widget } = setupWidget();
+  assert.equal(schemaLib.rowCodeFromTitle('Table', 'Table-k7'), 'k7');
+  assert.equal(schemaLib.rowCodeFromTitle('Table', 'Table-1A'), '1A');
+  assert.equal(schemaLib.rowCodeFromTitle('Table', 'Other-k7'), '');
+  assert.equal(schemaLib.rowCodeFromTitle('Table', 'Table-k'), '');
+  assert.equal(schemaLib.rowCodeFromTitle('Table', 'Table-0O'), '');
+  assert.equal(schemaLib.rowCodeFromTitle('Table', 'Table-k77'), '');
+
+  assert.equal(widget.getRowCodeStateTitle(), '$:/state/lithic/structuretable/rowcode/Table');
+  assert.equal(widget.isRowCodeVisible(), false);
+  widget.setShowRowCodes(true);
+  assert.equal(widget.showRowCodes, true);
+  assert.equal(widget.isRowCodeVisible(), true);
+  assert.equal(wiki.getTiddlerText('$:/state/lithic/structuretable/rowcode/Table', ''), 'yes');
+  widget.setShowRowCodes(false);
+  assert.equal(widget.showRowCodes, false);
+  assert.equal(widget.isRowCodeVisible(), false);
+  assert.equal(wiki.getTiddler('$:/state/lithic/structuretable/rowcode/Table'), undefined);
+
+  const spaced = setupWidget();
+  spaced.widget.tableTitle = 'My Table/A';
+  assert.equal(spaced.widget.getRowCodeStateTitle(), '$:/state/lithic/structuretable/rowcode/My%20Table%2FA');
+});
+
+test('long cell text is truncated with a trailing tilde and keeps the full value in its title', () => {
+  const long = 'This is a very long note that should stay on one line in the table';
+  const attrs = [{ type: 'Entry', name: 'Note', mask: '' }];
+  const { wiki, schemaLib, widget } = setupWidget({ attrs, rows: [{ title: 'Projects-k7', Note: long }] });
+  assert.equal(schemaLib.truncateCellText('short'), 'short');
+  assert.equal(schemaLib.truncateCellText('x'.repeat(schemaLib.CELL_TEXT_MAX_CHARS)), 'x'.repeat(schemaLib.CELL_TEXT_MAX_CHARS));
+  assert.equal(
+    schemaLib.truncateCellText('x'.repeat(schemaLib.CELL_TEXT_MAX_CHARS + 1)),
+    'x'.repeat(schemaLib.CELL_TEXT_MAX_CHARS - 1) + '~',
+  );
+
+  function fakeElement(tag) {
+    return {
+      tagName: tag.toUpperCase(),
+      children: [],
+      className: '',
+      textContent: '',
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      addEventListener() {},
+      setAttribute() {},
+    };
+  }
+  widget.index = schemaLib.createRowIndex(wiki);
+  widget.document = {
+    createElement: fakeElement,
+    createTextNode: (text) => ({ textContent: text, children: [] }),
+  };
+  const td = fakeElement('td');
+  widget.renderCell(td, 'Projects-k7', attrs[0]);
+  const cell = td.children[0];
+  assert.equal(cell.textContent, long.slice(0, schemaLib.CELL_TEXT_MAX_CHARS - 1) + '~');
+  assert.equal(cell.title, long);
+});
+
 test('full tables report a clear message and stop adding rows', () => {
   const { wiki, widget } = setupWidget();
   const originalGetTiddler = wiki.getTiddler.bind(wiki);

@@ -72,6 +72,14 @@ test('a save keeps story-river fold state only for home/default tiddlers and the
   assert.match(filter, /!prefix\[\$:\/state\]/, 'the general state exclusion stays in place');
 });
 
+// Each StructureTable's row-code column choice is per-table view state that belongs to
+// the Lith, narrowed to that table family through the shared filter.
+test('a save keeps StructureTable row-code column state through the shared filter', () => {
+  const filter = getLithicUserFilter();
+  assert.match(filter, /\[subfilter\{\$:\/lithic\/config\/StructureTableStateFilter\}\]/);
+  assert.match(filter, /!prefix\[\$:\/state\]/, 'the general state exclusion stays in place');
+});
+
 // The list is hand-maintained while the engine's plugin set is whatever the wiki
 // build produced, so they drift silently. Lithic-patch-mermaid and lithic-save
 // were both shipped in lithic.html and both absent here, which is how two plugin

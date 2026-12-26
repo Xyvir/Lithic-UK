@@ -769,6 +769,41 @@ function validateRow(schema, fields, context) {
 	return invalid;
 }
 
+function validationHint(reason, attr) {
+	var text = typeof reason === "string" ? reason : "";
+	if (!text) return "Fix this value to clear the warning.";
+	if (text === "Blank value") {
+		if (attr && attr.type === "Relation") return "Blank parent: choose a parent to fix this warning.";
+		return "Blank value: enter a value for this cell to fix this warning.";
+	}
+	if (text === "Does not match mask") {
+		var mask = attr && typeof attr.mask === "string" ? attr.mask.trim() : "";
+		var maskPart = mask ? " \"" + mask + "\"" : "";
+		return "Value does not match the column mask" + maskPart + ": change the value to match the required format to fix this warning.";
+	}
+	if (text === "Not an allowed choice") return "Not an allowed choice: pick one of the column's choices to fix this warning.";
+	if (text === "No matching row") return "Parent does not exist: double check the spelling or create a matching parent to fix this warning.";
+	if (text === "Mask is empty.") return "Mask is empty: edit the schema and add a mask for this column to fix this warning.";
+	if (text === "Each token needs a mask.") return "Mask has an empty token: add a mask to each token separated by ~ in the schema to fix this warning.";
+	if (text === "Tilde is always a token separator and cannot be escaped.") return "Mask contains an escaped tilde: remove the backslash because ~ always separates tokens, then update the schema to fix this warning.";
+	if (/ does not contain a choice list$/.test(text)) {
+		var choiceTitle = text.replace(/ does not contain a choice list$/, "");
+		return "Choice list \"" + choiceTitle + "\" is missing or empty: check the spelling or create that tiddler with choices separated by semicolons to fix this warning.";
+	}
+	if (text === "Not a Parent attribute") return "This column is not a Parent column: set its type to Parent in the schema to fix this warning.";
+	if (text === "Target schema is unavailable") return "Parent target schema is unavailable: open the schema and choose a valid target schema to fix this warning.";
+	if (text === "Target schema was not found") return "Parent target schema does not exist: check the schema title or create that schema to fix this warning.";
+	if (text === "Target schema is not valid JSON") return "Parent target schema is not valid JSON: fix the schema's JSON to fix this warning.";
+	if (text === "Schema is unavailable") return "Schema is unavailable: open the table and choose a valid schema to fix this warning.";
+	if (text === "No target attribute") return "Parent target column is not set: choose the target column in the schema to fix this warning.";
+	if (/^Target attribute \"[^\"]+\" was not found/.test(text)) return "Parent target column does not exist: check the spelling or create that column in the target schema to fix this warning.";
+	if (text === "Cannot target itself") return "Parent target cannot be the same column: choose a different target column in the schema to fix this warning.";
+	if (/^Target attribute \"[^\"]+\" is a Parent$/.test(text)) return "Parent target column is itself a Parent: choose an Entry or Choice column as the target to fix this warning.";
+	if (text === "Unknown attribute type") return "Unknown column type: set the column type to Entry, Choice, or Parent in the schema to fix this warning.";
+	if (text === "Unknown schema") return "Unknown schema: choose a valid schema for this row to fix this warning.";
+	return text + ": check the value and schema to fix this warning.";
+}
+
 function parseSchemaText(text) {
 	try {
 		var data = JSON.parse(text || "{}");
@@ -975,6 +1010,83 @@ function registerRowsInTableOrder(wiki, schemaTitle, tableTitle, newTitles) {
 	return order;
 }
 
+var CELL_TEXT_MAX_CHARS = 32;
+
+function truncateCellText(text, maxLength) {
+	if (typeof text !== "string") return "";
+	var limit = typeof maxLength === "number" && maxLength > 1 ? Math.floor(maxLength) : CELL_TEXT_MAX_CHARS;
+	if (text.length <= limit) return text;
+	return text.slice(0, limit - 1) + "~";
+}
+
+function parseFilterTerms(query) {
+	if (typeof query !== "string") return [];
+	var trimmed = query.replace(/^\s+|\s+$/g, "");
+	if (!trimmed) return [];
+	var parts = trimmed.split(/\s+/);
+	var terms = [];
+	for (var i = 0; i < parts.length; i++) {
+		var term = parts[i].toLowerCase();
+		if (term && terms.indexOf(term) === -1) terms.push(term);
+	}
+	return terms;
+}
+
+function textMatchesFilter(text, terms) {
+	if (!terms || terms.length === 0) return true;
+	var lower = typeof text === "string" ? text.toLowerCase() : "";
+	for (var i = 0; i < terms.length; i++) {
+		if (!terms[i] || lower.indexOf(terms[i]) === -1) return false;
+	}
+	return true;
+}
+
+function highlightMatchSegments(text, terms) {
+	if (typeof text !== "string" || !text || !terms || terms.length === 0) return null;
+	var ranges = [];
+	for (var t = 0; t < terms.length; t++) {
+		var term = typeof terms[t] === "string" ? terms[t] : "";
+		if (!term) continue;
+		var escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		var re;
+		try {
+			re = new RegExp(escaped, "gi");
+		} catch (e) {
+			continue;
+		}
+		var match;
+		while ((match = re.exec(text)) !== null) {
+			if (!match[0]) {
+				re.lastIndex++;
+				continue;
+			}
+			ranges.push({start: match.index, end: match.index + match[0].length});
+		}
+	}
+	if (ranges.length === 0) return null;
+	ranges.sort(function (a, b) {
+		return a.start - b.start || a.end - b.end;
+	});
+	var merged = [ranges[0]];
+	for (var r = 1; r < ranges.length; r++) {
+		var current = merged[merged.length - 1];
+		if (ranges[r].start <= current.end) {
+			if (ranges[r].end > current.end) current.end = ranges[r].end;
+		} else {
+			merged.push({start: ranges[r].start, end: ranges[r].end});
+		}
+	}
+	var segments = [];
+	var cursor = 0;
+	for (var m = 0; m < merged.length; m++) {
+		if (merged[m].start > cursor) segments.push({text: text.slice(cursor, merged[m].start), match: false});
+		segments.push({text: text.slice(merged[m].start, merged[m].end), match: true});
+		cursor = merged[m].end;
+	}
+	if (cursor < text.length) segments.push({text: text.slice(cursor), match: false});
+	return segments;
+}
+
 var ROW_CODE_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 var ROW_CODE_CAPACITY = ROW_CODE_ALPHABET.length * ROW_CODE_ALPHABET.length;
 
@@ -994,6 +1106,17 @@ function rowCodeSeed(now) {
 
 function makeRowTitle(tableTitle, code) {
 	return tableTitle + "-" + code;
+}
+
+function rowCodeFromTitle(tableTitle, rowTitle) {
+	if (!tableTitle || typeof rowTitle !== "string") return "";
+	var prefix = tableTitle + "-";
+	if (rowTitle.indexOf(prefix) !== 0) return "";
+	var code = rowTitle.slice(prefix.length);
+	if (code.length !== 2) return "";
+	if (ROW_CODE_ALPHABET.indexOf(code.charAt(0)) === -1) return "";
+	if (ROW_CODE_ALPHABET.indexOf(code.charAt(1)) === -1) return "";
+	return code;
 }
 
 function createRowTitles(wiki, tableTitle, schemaTitle, count, usedTitles, now) {
@@ -1486,6 +1609,7 @@ exports.getRelationTarget = getRelationTarget;
 exports.getRelationValues = getRelationValues;
 exports.getRelationMatches = getRelationMatches;
 exports.validateValue = validateValue;
+exports.validationHint = validationHint;
 exports.validateRow = validateRow;
 exports.parseSchemaText = parseSchemaText;
 exports.loadSchema = loadSchema;
@@ -1496,9 +1620,15 @@ exports.rowValueMatchesSlice = rowValueMatchesSlice;
 exports.rowMatchesSlice = rowMatchesSlice;
 exports.sortRowsBySlice = sortRowsBySlice;
 
+exports.CELL_TEXT_MAX_CHARS = CELL_TEXT_MAX_CHARS;
+exports.truncateCellText = truncateCellText;
+exports.parseFilterTerms = parseFilterTerms;
+exports.textMatchesFilter = textMatchesFilter;
+exports.highlightMatchSegments = highlightMatchSegments;
 exports.ROW_CODE_ALPHABET = ROW_CODE_ALPHABET;
 exports.ROW_CODE_CAPACITY = ROW_CODE_CAPACITY;
 exports.encodeRowCode = encodeRowCode;
+exports.rowCodeFromTitle = rowCodeFromTitle;
 exports.createRowTitle = createRowTitle;
 exports.createRowTitles = createRowTitles;
 exports.getAllSchemas = getAllSchemas;

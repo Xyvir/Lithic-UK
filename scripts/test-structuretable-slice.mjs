@@ -317,6 +317,7 @@ function fakeElement(tag) {
     children: [],
     className: '',
     textContent: '',
+    style: {},
     appendChild(child) {
       this.children.push(child);
       return child;
@@ -356,6 +357,144 @@ test('StructureTable widget hides Add Row when a slice is active', () => {
   assert.equal(hasClass(makeWidget('invalid').buildTable(), 'lithic-structure-add'), false);
   assert.equal(hasClass(makeWidget('Status:open').buildTable(), 'lithic-structure-add'), false);
   assert.equal(hasClass(makeWidget('').buildTable(), 'lithic-structure-add'), true);
+});
+
+test('StructureTable widget adds a leftmost id column only when row codes are shown', () => {
+  const wiki = setupWiki();
+  const schemaLib = loadSchemaLib(wiki);
+  const WidgetClass = loadWidget(schemaLib);
+  function makeTableWidget(showRowCodes) {
+    const widget = Object.create(WidgetClass.prototype);
+    delete widget.initialise;
+    Object.assign(widget, {
+      wiki,
+      document: {
+        createElement: fakeElement,
+        createTextNode: (text) => ({ textContent: text, children: [] }),
+      },
+      schemaInfo: { title: SCHEMA_TITLE, schema: schemaLib.loadSchema(wiki, SCHEMA_TITLE) },
+      schemaTitle: SCHEMA_TITLE,
+      tableTitle: TABLE_TITLE,
+      sliceSpec: '',
+      showRowCodes,
+      rows: [],
+      allRows: [],
+    });
+    return widget;
+  }
+  const hidden = makeTableWidget(false).buildTable();
+  assert.equal(hasClass(hidden, 'lithic-structure-rowcode-col'), false);
+  const shown = makeTableWidget(true).buildTable();
+  assert.equal(hasClass(shown, 'lithic-structure-rowcode-col'), true);
+  const headRow = shown.children[0].children[0];
+  assert.equal(headRow.children[0].textContent, 'id');
+  const tbody = shown.children[1];
+  const addRow = tbody.children[tbody.children.length - 1];
+  assert.equal(addRow.children[0].colSpan, ATTRS.length + 2);
+});
+
+test('parseFilterTerms splits on whitespace, lowercases, and dedupes terms', () => {
+  const lib = loadSchemaLib(createWiki());
+  assert.deepEqual(plain(lib.parseFilterTerms('  Alpha   beta  ALPHA ')), ['alpha', 'beta']);
+  assert.deepEqual(plain(lib.parseFilterTerms('   ')), []);
+  assert.deepEqual(plain(lib.parseFilterTerms(null)), []);
+});
+
+test('textMatchesFilter requires every term as a case-insensitive substring', () => {
+  const lib = loadSchemaLib(createWiki());
+  assert.equal(lib.textMatchesFilter('Alpha\nOpen', lib.parseFilterTerms('alp pen')), true);
+  assert.equal(lib.textMatchesFilter('gAMMA 123', lib.parseFilterTerms('amm 12')), true);
+  assert.equal(lib.textMatchesFilter('Alpha\nClosed', lib.parseFilterTerms('alp pen')), false);
+  assert.equal(lib.textMatchesFilter('anything', []), true);
+});
+
+test('highlightMatchSegments marks midword matches and merges overlaps', () => {
+  const lib = loadSchemaLib(createWiki());
+  assert.deepEqual(plain(lib.highlightMatchSegments('Gamma 123', lib.parseFilterTerms('amm 23'))), [
+    { text: 'G', match: false },
+    { text: 'amm', match: true },
+    { text: 'a 1', match: false },
+    { text: '23', match: true },
+  ]);
+  assert.deepEqual(plain(lib.highlightMatchSegments('Alpha', lib.parseFilterTerms('alp pha'))), [
+    { text: 'Alpha', match: true },
+  ]);
+  assert.equal(lib.highlightMatchSegments('Alpha', lib.parseFilterTerms('zzz')), null);
+  assert.equal(lib.highlightMatchSegments('', lib.parseFilterTerms('a')), null);
+});
+
+test('StructureTable widget filters rows with AND terms and hides Add Row', () => {
+  const wiki = setupWiki();
+  const schemaLib = loadSchemaLib(wiki);
+  const WidgetClass = loadWidget(schemaLib);
+  function makeFilterWidget(query) {
+    const widget = Object.create(WidgetClass.prototype);
+    delete widget.initialise;
+    Object.assign(widget, {
+      wiki,
+      document: {
+        createElement: fakeElement,
+        createTextNode: (text) => ({ textContent: text, children: [] }),
+      },
+      schemaInfo: { title: SCHEMA_TITLE, schema: schemaLib.loadSchema(wiki, SCHEMA_TITLE) },
+      schemaTitle: SCHEMA_TITLE,
+      tableTitle: TABLE_TITLE,
+      sliceSpec: '',
+      showRowCodes: false,
+      _filterQuery: query,
+      filterTerms: schemaLib.parseFilterTerms(query),
+    });
+    widget.index = schemaLib.createRowIndex(wiki);
+    widget.allRows = rowTitlesFor(wiki, TABLE_TITLE);
+    widget.rows = widget.getFilteredRows(widget.allRows, widget.filterTerms);
+    return widget;
+  }
+
+  const alphaOpen = makeFilterWidget('alp open');
+  assert.deepEqual(plain(alphaOpen.rows), ['Row Alpha']);
+  wiki.addTiddler(new FakeTiddler({ title: `$:/state/lithic/structuretable/${encodeURIComponent(TABLE_TITLE)}/0`, text: '1' }));
+  const alphaTable = alphaOpen.buildTable();
+  const alphaBody = alphaTable.children[1];
+  assert.equal(alphaBody.children.length, 1);
+  assert.equal(alphaBody.children[0]._lithicRowTitle, 'Row Alpha');
+  assert.equal(hasClass(alphaTable, 'lithic-structure-add'), false);
+
+  const midword = makeFilterWidget('amm 12');
+  assert.deepEqual(plain(midword.rows), ['Row Broken']);
+
+  const none = makeFilterWidget('zzzz');
+  assert.deepEqual(plain(none.rows), []);
+  const noneTable = none.buildTable();
+  assert.equal(hasClass(noneTable, 'lithic-structure-add'), false);
+  assert.equal(hasClass(noneTable, 'lithic-structure-empty-row'), true);
+  const noneBody = noneTable.children[1];
+  assert.equal(noneBody.children.length, 1);
+  assert.equal(noneBody.children[0].children[0].textContent, 'No rows match the filter.');
+});
+
+test('StructureTable subtitle shows filtered row counts', () => {
+  const wiki = setupWiki();
+  const schemaLib = loadSchemaLib(wiki);
+  const WidgetClass = loadWidget(schemaLib);
+  const widget = Object.create(WidgetClass.prototype);
+  delete widget.initialise;
+  Object.assign(widget, {
+    wiki,
+    schemaInfo: { title: SCHEMA_TITLE, schema: schemaLib.loadSchema(wiki, SCHEMA_TITLE) },
+    schemaTitle: SCHEMA_TITLE,
+    tableTitle: TABLE_TITLE,
+    sliceSpec: '',
+    _subtitleNode: { textContent: '' },
+  });
+  widget.allRows = rowTitlesFor(wiki, TABLE_TITLE);
+  widget.filterTerms = schemaLib.parseFilterTerms('alp open');
+  widget.rows = widget.getFilteredRows(widget.allRows, widget.filterTerms);
+  widget.updateSubtitle();
+  assert.equal(widget._subtitleNode.textContent, '1 of 4 rows');
+  widget.filterTerms = schemaLib.parseFilterTerms('');
+  widget.rows = widget.allRows;
+  widget.updateSubtitle();
+  assert.equal(widget._subtitleNode.textContent, '4 rows');
 });
 
 test('Invalid StructureTables saved filter chains structuretable-slice', () => {

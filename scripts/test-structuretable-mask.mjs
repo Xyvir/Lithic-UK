@@ -302,6 +302,14 @@ test('Choice masks accept a tiddler reference or a literal list, never both', ()
     valid: false,
     reason: 'Missing does not contain a choice list',
   });
+  assert.equal(
+    lib.validationHint('Does not match mask', { mask: 'INV-*' }),
+    'Value does not match the column mask "INV-*": change the value to match the required format to fix this warning.',
+  );
+  assert.equal(
+    lib.validationHint('Missing does not contain a choice list'),
+    'Choice list "Missing" is missing or empty: check the spelling or create that tiddler with choices separated by semicolons to fix this warning.',
+  );
 });
 
 test('schema save keeps a Choice tiddler reference verbatim and reports an invalid list', () => {

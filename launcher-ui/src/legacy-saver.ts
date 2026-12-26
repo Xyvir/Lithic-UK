@@ -120,16 +120,18 @@ export const LITHIC_INJECTED_EXCLUSIONS =
  * part of the document. The same name is subtracted in the wiki's own save filters, so both
  * halves of a mount agree (`$:/core/save/all` and the two exporters).
  *
- * `$:/state` is view state and stays out, with two carve-outs. Streams keeps each node's
- * collapsed flag in `$:/state/sq/streams/visibility/<node title>`, and a story-river
- * tiddler keeps its folded flag in `$:/state/folded/<title>`; both should travel with
- * the Lith so a collapsed node or folded home tiddler is still collapsed after close
- * and reopen. The fold carve-out is narrowed by `$:/lithic/config/FoldedStateFilter`
- * to the default home tiddlers and the top Favorite, so unrelated story state stays out.
- * Both names match `$:/config/SaverFilter` and `$:/lithic/config/PublishFilterPatch`.
+ * `$:/state` is view state and stays out, with three carve-outs. Streams keeps each node's
+ * collapsed flag in `$:/state/sq/streams/visibility/<node title>`, a story-river tiddler
+ * keeps its folded flag in `$:/state/folded/<title>`, and each StructureTable keeps its
+ * row-code column choice in `$:/state/lithic/structuretable/rowcode/<table title>`; all
+ * three should travel with the Lith so a collapsed node, folded home tiddler or table
+ * column choice survives close and reopen. The fold and table carve-outs are narrowed by
+ * `$:/lithic/config/FoldedStateFilter` and `$:/lithic/config/StructureTableStateFilter`,
+ * so unrelated story and table state stays out. All of these match `$:/config/SaverFilter`
+ * and `$:/lithic/config/PublishFilterPatch`.
  */
 export const LITHIC_BASE_FILTER =
-  `[all[tiddlers]!is[system]] [all[tiddlers]is[system]!prefix[$:/core]!prefix[$:/themes]!prefix[$:/temp]!prefix[$:/state]!prefix[$:/HistoryList]] [all[tiddlers]prefix[$:/state/sq/streams/visibility/]] [subfilter{$:/lithic/config/FoldedStateFilter}] [is[shadow]] -[prefix[$:/boot/]] -[[$:/isEncrypted]] -[[$:/library/sjcl.js]] -[[$:/status/RequireReloadDueToPluginChange]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/config/PageControlButtons/Visibility/$:/core/ui/Buttons/new-journal]] -[[$:/lithic/startup/webdav-utils.js]] ${LITHIC_INJECTED_EXCLUSIONS}`;
+  `[all[tiddlers]!is[system]] [all[tiddlers]is[system]!prefix[$:/core]!prefix[$:/themes]!prefix[$:/temp]!prefix[$:/state]!prefix[$:/HistoryList]] [all[tiddlers]prefix[$:/state/sq/streams/visibility/]] [subfilter{$:/lithic/config/FoldedStateFilter}] [subfilter{$:/lithic/config/StructureTableStateFilter}] [is[shadow]] -[prefix[$:/boot/]] -[[$:/isEncrypted]] -[[$:/library/sjcl.js]] -[[$:/status/RequireReloadDueToPluginChange]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/config/PageControlButtons/Visibility/$:/core/ui/Buttons/new-journal]] -[[$:/lithic/startup/webdav-utils.js]] ${LITHIC_INJECTED_EXCLUSIONS}`;
 
 /**
  * The filter a save runs over the wiki: what is the user's document and what is the base's.

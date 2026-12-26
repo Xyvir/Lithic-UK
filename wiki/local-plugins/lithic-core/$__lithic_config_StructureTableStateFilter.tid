@@ -1,0 +1,4 @@
+title: $:/lithic/config/StructureTableStateFilter
+description: Per-table StructureTable view state that travels in a saved or exported Lith.
+
+[all[tiddlers]prefix[$:/state/lithic/structuretable/rowcode/]]

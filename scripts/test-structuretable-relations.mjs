@@ -127,6 +127,10 @@ test('Parent matching and validation ignore case but keep exact spacing', () => 
   const context = { wiki, schema, schemaTitle: CHILD_SCHEMA, rowTitle: 'Child 1' };
   assert.deepEqual(plain(lib.validateValue(attr, 'beta', context)), { valid: true });
   assert.deepEqual(plain(lib.validateValue(attr, 'Gamma', context)), { valid: false, reason: 'No matching row' });
+  assert.equal(
+    lib.validationHint('No matching row', attr),
+    'Parent does not exist: double check the spelling or create a matching parent to fix this warning.',
+  );
 });
 
 test('relation options dedupe case variants and keep the first spelling', () => {

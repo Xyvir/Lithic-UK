@@ -71,6 +71,19 @@ test('the shared fold-state filter covers the default home stream and the top Fa
   assert.match(helperBody, /\+\[is\[tiddler\]\]/);
 });
 
+// Per-table StructureTable row-code column state travels through the same shared filter.
+test('the export keeps StructureTable row-code column state through the shared filter', () => {
+  assert.match(body, /\[subfilter\{\$:\/lithic\/config\/StructureTableStateFilter\}\]/);
+});
+
+test('the shared table-state filter covers only the row-code state family', () => {
+  const helper = fs
+    .readFileSync(new URL('../../wiki/local-plugins/lithic-core/$__lithic_config_StructureTableStateFilter.tid', import.meta.url), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const helperBody = helper.slice(helper.indexOf('\n\n') + 2);
+  assert.match(helperBody, /\[all\[tiddlers\]prefix\[\$:\/state\/lithic\/structuretable\/rowcode\/\]\]/);
+});
+
 // The layout is view state: which layout a Lith was last looked at in says nothing about
 // what the document holds, and the whiteboard writes `$:/layout` on every press. A separate
 // filter (the engine's `$:/config/SaverFilter`, `$:/core/save/all`, and the launcher's own
