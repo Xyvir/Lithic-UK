@@ -53,7 +53,7 @@ Bypass the prompts by providing the variables inline. This will automatically se
 curl -fsSL sh.lithic.uk | sudo SERVER_BACKEND=caddy LITHIC_FQDN=lithic.example.com LITHIC_USER=your_username LITHIC_AUTOUPDATE=true bash
 ```
 
-> **Note:** To optionally include the **Ephemeral Code Execution Engine**, append `ENABLE_EPHEMERAL=true` to the environment variables before piping to bash.
+> **Note:** To optionally include the **Ephemeral Code Execution Engine**, append `ENABLE_EPHEMERAL=true` to the environment variables before piping to bash. The installer also adds the optional **Ephemeral Runner** plugin to the server's engine, so the run-code button is available in every Lith on the instance (and survives autoupdates).
 
 ### Method D: Manual Install
 

@@ -57,7 +57,24 @@ chmod +x "${INSTALL_DIR}/entrypoint.sh"
 [ -f "${INSTALL_DIR}/scripts/github-sync.sh" ] && chmod +x "${INSTALL_DIR}/scripts/github-sync.sh"
 [ -f "${INSTALL_DIR}/scripts/lithic-sync.sh" ] && chmod +x "${INSTALL_DIR}/scripts/lithic-sync.sh"
 [ -f "${INSTALL_DIR}/pin-launcher-locale.sh" ] && chmod +x "${INSTALL_DIR}/pin-launcher-locale.sh"
+[ -f "${INSTALL_DIR}/install-plugins.sh" ] && chmod +x "${INSTALL_DIR}/install-plugins.sh"
 [ -f "${INSTALL_DIR}/caddy" ] && chmod +x "${INSTALL_DIR}/caddy"
+
+# --- Install optional plugins into the served engine ---
+# The engine is a single HTML file with its TiddlyWiki tiddlers inside it. Plugins that
+# are not part of the base build (the Ephemeral runner) are appended to that file; the
+# copy under /app/plugins survives a reinstall and is re-applied to the new engine.
+mkdir -p "${INSTALL_DIR}/plugins"
+if [ "${ENABLE_EPHEMERAL:-false}" = "true" ]; then
+  if [ -f "${INSTALL_DIR}/plugin-store/ephemeral-runner.json" ]; then
+    cp "${INSTALL_DIR}/plugin-store/ephemeral-runner.json" "${INSTALL_DIR}/plugins/ephemeral-runner.json"
+  else
+    echo "WARNING: this server release carries no ephemeral-runner plugin; install it from the plugin store after setup."
+  fi
+fi
+if [ -f "${INSTALL_DIR}/install-plugins.sh" ] && ls "${INSTALL_DIR}/plugins"/*.json >/dev/null 2>&1; then
+  bash "${INSTALL_DIR}/install-plugins.sh" "${INSTALL_DIR}/public" "${INSTALL_DIR}/plugins"/*.json
+fi
 
 # --- Create data directory ---
 mkdir -p "${DATA_DIR}"
@@ -190,6 +207,7 @@ if [ "${LITHIC_AUTOUPDATE:-false}" = "true" ]; then
 fi
 
 # Enable Ephemeral if requested via environment variable
+# (its Lithic plugin was copied into /app/plugins above and injected into the engine)
 if [ "${ENABLE_EPHEMERAL:-false}" = "true" ]; then
   echo "Installing Ephemeral Code Execution Engine..."
   TMP_EPH_DIR=$(mktemp -d)

@@ -6,9 +6,13 @@ on:
       - main
     paths:
       - 'deploy/install-lxc.sh'
+      - 'deploy/install-plugins.sh'
+      - 'library/recipes/library/tiddlers/%24%3A%2Fplugins%2Fxyvir%2Fephemeral-runner.json'
   pull_request:
     paths:
       - 'deploy/install-lxc.sh'
+      - 'deploy/install-plugins.sh'
+      - 'library/recipes/library/tiddlers/%24%3A%2Fplugins%2Fxyvir%2Fephemeral-runner.json'
   workflow_dispatch:
 
 jobs:

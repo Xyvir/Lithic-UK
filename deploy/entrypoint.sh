@@ -128,6 +128,20 @@ echo "  Purge complete: ${orphaned} orphaned, ${stale} stale lock(s) removed."
 chmod +x "${APP_DIR}/watcher.sh" 2>/dev/null || true
 chmod +x "${SCRIPT_DIR}/github-sync.sh" 2>/dev/null || true
 
+# --- Installed plugins ---
+# ENABLE_EPHEMERAL=true adds the Ephemeral runner, which is an optional store plugin and
+# therefore not in the released engine; it lives as a tiddler in lithic.html. The same
+# pass re-applies anything already in /app/plugins, so a restart heals a fresh engine.
+PLUGIN_DIR="${APP_DIR}/plugins"
+if [ "${ENABLE_EPHEMERAL:-false}" = "true" ] && [ -f "${APP_DIR}/plugin-store/ephemeral-runner.json" ]; then
+  mkdir -p "${PLUGIN_DIR}"
+  cp "${APP_DIR}/plugin-store/ephemeral-runner.json" "${PLUGIN_DIR}/ephemeral-runner.json"
+fi
+if [ -d "${PLUGIN_DIR}" ] && ls "${PLUGIN_DIR}"/*.json >/dev/null 2>&1 && [ -f "${APP_DIR}/install-plugins.sh" ]; then
+  bash "${APP_DIR}/install-plugins.sh" "${PUBLIC_DIR}" "${PLUGIN_DIR}"/*.json ||
+    echo "  WARNING: could not apply plugins to lithic.html"
+fi
+
 # --- Language pin (optional) ---
 # LITHIC_LOCALE pins this instance's launcher to one language, so somebody who never said
 # which they wanted reads it in the instance's own. It rewrites the redirector and the

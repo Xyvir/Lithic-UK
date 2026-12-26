@@ -5,7 +5,7 @@
 FROM alpine:latest
 
 # Basic dependencies
-RUN apk add --no-cache bash sed curl ca-certificates git inotify-tools lighttpd lighttpd-mod_webdav lighttpd-mod_auth
+RUN apk add --no-cache bash sed curl ca-certificates git inotify-tools jq lighttpd lighttpd-mod_webdav lighttpd-mod_auth
 
 # Force Lighttpd as the backend
 ENV SERVER_BACKEND=lighttpd
@@ -20,7 +20,12 @@ COPY deploy/autoupdate.sh /app/autoupdate.sh
 COPY deploy/github-sync.sh /app/scripts/github-sync.sh
 COPY deploy/lithic-sync.sh /app/scripts/lithic-sync.sh
 COPY deploy/pin-launcher-locale.sh /app/pin-launcher-locale.sh
-RUN chmod +x /app/entrypoint.sh /app/watcher.sh /app/autoupdate.sh /app/scripts/github-sync.sh /app/scripts/lithic-sync.sh /app/pin-launcher-locale.sh
+COPY deploy/install-plugins.sh /app/install-plugins.sh
+RUN chmod +x /app/entrypoint.sh /app/watcher.sh /app/autoupdate.sh /app/scripts/github-sync.sh /app/scripts/lithic-sync.sh /app/pin-launcher-locale.sh /app/install-plugins.sh
+
+# Optional store plugins the installer can inject (ENABLE_EPHEMERAL=true).
+RUN mkdir -p /app/plugin-store
+COPY library/recipes/library/tiddlers/%24%3A%2Fplugins%2Fxyvir%2Fephemeral-runner.json /app/plugin-store/ephemeral-runner.json
 
 COPY index.html              /app/public/index.html
 COPY src/launcher.html       /app/public/src/launcher.html

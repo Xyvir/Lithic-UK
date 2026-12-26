@@ -84,6 +84,13 @@ run_update() {
     done
 
     if [ "$updated" -eq 1 ]; then
+        # Re-apply installed plugins: the engine file above is the released one, and a
+        # plugin the instance was set up with is a tiddler inside that file.
+        if [ -d "${APP_DIR}/plugins" ] && ls "${APP_DIR}/plugins"/*.json >/dev/null 2>&1 && [ -f "${APP_DIR}/install-plugins.sh" ]; then
+            if ! bash "${APP_DIR}/install-plugins.sh" "${PUBLIC_DIR}" "${APP_DIR}/plugins"/*.json; then
+                echo "[Autoupdate] WARNING: could not re-apply plugins to lithic.html"
+            fi
+        fi
         echo "[Autoupdate] Bumping local manifest version to invalidate client cache..."
         NEW_VERSION="autoupdate-$(date +%s)"
         

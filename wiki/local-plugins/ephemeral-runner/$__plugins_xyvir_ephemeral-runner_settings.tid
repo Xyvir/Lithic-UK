@@ -1,0 +1,9 @@
+title: $:/plugins/xyvir/ephemeral-runner/settings
+tags: $:/tags/Lithic/SettingsSection
+
+<$reveal type="match" state="$:/state/lithic/ephemeral-runner/mode" text="self-host">
+  <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Private Ephemeral Runner" default:"yes" hint:"(takes effect immediately)">>
+</$reveal>
+<$reveal type="nomatch" state="$:/state/lithic/ephemeral-runner/mode" text="self-host">
+  <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Public Ephemeral Runner" default:"no" hint:"(takes effect immediately)">>
+</$reveal>

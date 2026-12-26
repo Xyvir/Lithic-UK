@@ -86,7 +86,12 @@ jobs:
           cp deploy/github-sync.sh build/app/scripts/github-sync.sh 2>/dev/null || echo "Warning: github-sync.sh missing"
           cp deploy/lithic-sync.sh build/app/scripts/lithic-sync.sh 2>/dev/null || echo "Warning: lithic-sync.sh missing"
           cp deploy/pin-launcher-locale.sh build/app/pin-launcher-locale.sh 2>/dev/null || echo "Warning: pin-launcher-locale.sh missing"
-          chmod +x build/app/entrypoint.sh build/app/watcher.sh build/app/autoupdate.sh build/app/scripts/github-sync.sh build/app/scripts/lithic-sync.sh build/app/pin-launcher-locale.sh 2>/dev/null || true
+          cp deploy/install-plugins.sh build/app/install-plugins.sh 2>/dev/null || echo "Warning: install-plugins.sh missing"
+          chmod +x build/app/entrypoint.sh build/app/watcher.sh build/app/autoupdate.sh build/app/scripts/github-sync.sh build/app/scripts/lithic-sync.sh build/app/pin-launcher-locale.sh build/app/install-plugins.sh 2>/dev/null || true
+
+          # Optional store plugins the installer can inject (ENABLE_EPHEMERAL=true).
+          mkdir -p build/app/plugin-store
+          cp "library/recipes/library/tiddlers/%24%3A%2Fplugins%2Fxyvir%2Fephemeral-runner.json" build/app/plugin-store/ephemeral-runner.json 2>/dev/null || echo "Warning: ephemeral-runner plugin tiddler missing from library"
 
       # --- Create tarball ---
       - name: Create God Artifact tarball

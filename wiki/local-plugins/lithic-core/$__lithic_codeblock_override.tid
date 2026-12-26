@@ -1,4 +1,4 @@
-title: $:/plugins/xyvir/ephemeral-runner/codeblock-override
+title: $:/lithic/codeblock/override
 tags: $:/tags/Global
 
 \widget $codeblock(code, language)
@@ -19,13 +19,13 @@ tags: $:/tags/Global
 			</$button>
 		</$list>
 	</$list>
-	<$set name="ephemeralDefault" filter="[[$:/state/lithic/ephemeral-runner/mode]get[text]match[self-host]]" value="yes" emptyValue="no"><$list filter="[[$:/config/lithic/ephemeral-runner/enabled]get[text]else<ephemeralDefault>match[yes]]" variable="ignore">
-		<$list filter="[<language>!match[jspython]!match[txt]!match[text]!match[plaintext]!match[plain]!match[]]" variable="ignore">
-			<$button tooltip="Run on Ephemeral API" class="tc-btn-invisible run-jspython-btn">&gt;_
-				<$action-ephemeral code=<<code>> language=<<language>> parentTiddler=<<currentTiddler>> />
-			</$button>
+	<$set name="codeblockParent" value=<<currentTiddler>>>
+		<$list filter="[all[tiddlers+shadows]tag[$:/tags/Lithic/CodeBlockToolbar]sort[title]]" variable="codeblockToolbar">
+			<$vars parentTiddler=<<codeblockParent>>>
+				<$transclude $tiddler=<<codeblockToolbar>>/>
+			</$vars>
 		</$list>
-	</$list></$set>
+	</$set>
 	<$button
 	message="tm-copy-to-clipboard"
 	param=<<code>>
