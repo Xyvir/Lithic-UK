@@ -1,4 +1,4 @@
 title: $:/lithic/slashcommands/wb-animate
 caret-pos: 20
 
-<<wb-animate board="" time="6s">>
+<<wb-animate board="" page="" time="6s">>

@@ -1,12 +1,12 @@
 title: $:/plugins/linonetwo/tw-whiteboard/lithic/macros/wb-animate
 tags: $:/tags/Macro
 
-\procedure wb-animate(board, time:"6s")
+\procedure wb-animate(board, page:"", time:"6s")
 <$let
   left="[["
   right="]]"
   clean={{{ [<board>removeprefix<left>removesuffix<right>] ~[<board>] }}}
 >
-<$wb-animate board=<<clean>> time=<<time>> />
+<$wb-animate board=<<clean>> page=<<page>> time=<<time>> />
 </$let>
 \end
