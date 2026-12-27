@@ -1231,6 +1231,37 @@ const MOUNTED_LINK_BOOTSTRAP = `(function(){
       return candidate;
     }
 
+    // A local file in a folder crawl's search index is written relative to the index, which sits
+    // in the folder the crawl read. The mounted document's own path is the index's path, so its
+    // folder is what the relative address resolves against. No backslash appears in this script:
+    // the separator is a character code and paths are split on strings, not regular expressions.
+    function localPathFromHref(href) {
+      if (typeof href !== 'string') return null;
+      href = href.trim();
+      if (!href || href.indexOf('://') !== -1 || href.charAt(0) === '#') return null;
+      var base = root.__LITHIC_LITH_PATH__ || '';
+      if (!base) return null;
+      var windows = base.indexOf(SEP) !== -1 || new RegExp('^[A-Za-z]:').test(base);
+      var separator = windows ? SEP : '/';
+      if (windows && base.indexOf(SEP) === -1) base = base.split('/').join(SEP);
+      var parts = base.split(separator);
+      parts.pop();
+      var decoded;
+      try { decoded = decodeURIComponent(href); } catch (e) { return null; }
+      var raw = decoded.split('/');
+      for (var i = 0; i < raw.length; i++) {
+        var part = raw[i];
+        if (!part || part === '.') continue;
+        if (part === '..') return null;
+        if (part.indexOf(SEP) !== -1) return null;
+        if (windows && part.indexOf(':') !== -1) return null;
+        parts.push(part);
+      }
+      var joined = parts.join(separator);
+      if (!joined || joined === separator) return null;
+      return joined;
+    }
+
     // Capture phase, so the click is claimed before anything in the document acts on it. Only a
     // plain left click is: the middle click, the context menu, "Copy link" and the modifier keys
     // all stay the document's own, which is what they are in a browser too.
@@ -1240,23 +1271,36 @@ const MOUNTED_LINK_BOOTSTRAP = `(function(){
       var anchor = target && target.closest ? target.closest('a[href]') : null;
       if (!anchor) return;
       var rawHref = anchor.getAttribute ? anchor.getAttribute('href') : anchor.href;
+      // A network path opens in the file manager, from either the UNC or the file:// form.
+      var uncPath = uncPathFromHref(rawHref);
       // A markdown link to another Lithic document (.lith or an HTML monolith) opens in a
       // second instance of the app, through the same startup-file route a double-click takes.
-      // The wiki tags a local target anchor with lithic-lith-link in the app only, and leaves
-      // resolving a relative target to Rust, since only the process knows where the open
-      // document sits and which files exist beside it.
+      // The wiki tags a local target anchor with lithic-lith-link in the app only, and renders
+      // a network target as an encoded file:// URL; the UNC path read from it is the targets
+      // canonical form, and Rust resolves a relative target against the open document.
       if (anchor.classList && anchor.classList.contains('lithic-lith-link')) {
         event.preventDefault();
         try {
           tauriInvoke('open_lith_instance', {
-            target: rawHref || '',
+            target: uncPath || rawHref || '',
             base: root.__LITHIC_LITH_PATH__ || ''
           });
         } catch (e) { /* refused, and the path is still in the href */ }
         return;
       }
-      // A network path opens in the file manager, from either the UNC or the file:// form.
-      var uncPath = uncPathFromHref(rawHref);
+      // A local file in the folder crawl's search index is written relative to the index, and
+      // is tagged so only the index's own links reach the open command. The app resolves it
+      // against the index's folder and hands the system the absolute path to open.
+      if (anchor.classList && anchor.classList.contains('lithic-crawl-file')) {
+        event.preventDefault();
+        var localPath = localPathFromHref(rawHref);
+        if (localPath) {
+          try {
+            tauriInvoke('open_path', { path: localPath });
+          } catch (e) { /* refused, and the path is still in the href */ }
+        }
+        return;
+      }
       if (uncPath) {
         event.preventDefault();
         try {
@@ -1264,9 +1308,9 @@ const MOUNTED_LINK_BOOTSTRAP = `(function(){
         } catch (e) { /* refused, and the path is still in the href */ }
         return;
       }
-      // http and https only, the same limit Rust's open_external enforces, so an anchor in a page
-      // cannot reach a local file or a shell scheme through this. A tiddler link, a fragment, a
-      // relative address and a mailto are each left to the document that produced them.
+      // http and https only, the same limit Rust's open_external enforces, so an ordinary anchor
+      // in a page cannot reach a file or a shell scheme through this. A tiddler link, a fragment,
+      // a relative address and a mailto are each left to the document that produced them.
       if (!/^https?:$/i.test(anchor.protocol || '')) return;
       // An address on this page's own origin is the page's own business: it is the one click a
       // wiki can serve from where it already is.

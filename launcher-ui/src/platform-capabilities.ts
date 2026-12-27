@@ -62,6 +62,14 @@ export interface PlatformCapabilities {
    * behaviour for it to keep.
    */
   flash_browser?: boolean;
+  /**
+   * This build can pick a folder and list its files for a search index.
+   *
+   * True on the three desktops, false on Android, where the dialog plugin carries no folder
+   * picker. A missing answer reads as false: there is no older behaviour to keep, and the
+   * button is only drawn where the picker behind it exists.
+   */
+  folder_crawl?: boolean;
 }
 
 /**

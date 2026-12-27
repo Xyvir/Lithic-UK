@@ -65,6 +65,7 @@
   import CredentialOfferDialog from './CredentialOfferDialog.svelte';
   import { deleteRemoteFile, fetchRemoteFiles, fetchRemoteWiki, fetchRemoteWikiMeta, probeAppliance, probePatchApi, createLockHeartbeat, readRemoteLock, uploadRemoteFile, webdavUrl, resolveSessionId, lithUploadName, type WebdavFile } from './webdav';
   import { normalizeLithName } from './legacy-saver';
+  import { crawlFolderName, crawlIndexPath } from './folder-crawl';
   import { serialFlashSupported } from './esp32-flash';
   import { clipFilename, documentStem, runsInWebView, typedDocumentName } from './document-format';
   import { searchCachedWikis, type CacheSearchEntry } from './cache-search';
@@ -246,6 +247,9 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
    * `isIosDevice` is for, and it is the reason this is written as a platform question.
    */
   $: showBookmarks = branchShowBookmarks(mode, iosDevice);
+  // The search-a-folder button exists where the desktop folder picker and the crawl's walk do.
+  let crawlSupported = false;
+  $: crawlSupported = mode === 'tauri' && platformCapabilities?.folder_crawl === true;
   /**
    * The instance's own mark, or null where there is no instance to read one from (see
    * `instanceMarkUrl`). Settled at boot like the storage mode, and for the same reason:
@@ -3452,6 +3456,34 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     pendingFiles = [];
     skippedImports = [];
     intentionalImports = [];
+  }
+
+  /**
+   * Crawl one folder into a search index. The picker names the folder; the index is written right
+   * away as `search.html` inside it, and the mounted page shows the crawl's progress (with a
+   * Cancel control) and becomes the search page when the crawl ends. The mount's first save
+   * creates the file before any source file is read, so the index exists from the start.
+   */
+  async function startFolderCrawl() {
+    if (busy) return;
+    busy = true;
+    mountError = '';
+    report(copy.status.readingFolder);
+    try {
+      const folder = await tauriInvoke<string | null>('pick_crawl_folder', {});
+      if (!folder) { clearStatus(); busy = false; return; }
+      const path = crawlIndexPath(folder);
+      await bootLegacyWiki(
+        { name: 'search.html', path, text: '', unwritten: true },
+        [],
+        { __LITHIC_CRAWL__: JSON.stringify({ folder: crawlFolderName(folder), path: folder }) },
+        { isHtmlMode: true }
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      reportHeld(copy.status.searchFolderFailed(detail));
+      busy = false;
+    }
   }
 
   async function blankLith() {
@@ -7835,6 +7867,9 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
         <a class="action-button mount-button" href={mountHandoff()}><span class="mount-label">{mode === 'self-host' ? copy.actions.upload : copy.actions.mount}</span></a>
       {:else}
         <button class="action-button mount-button" on:click={mountFromDisk} disabled={busy}><span class="mount-label">{mode === 'self-host' ? copy.actions.upload : copy.actions.mount}</span></button>
+      {/if}
+      {#if crawlSupported}
+      <button class="crawl-button" aria-label={copy.actions.searchFolderAria} title={copy.actions.searchFolderTitle} on:click={startFolderCrawl} disabled={busy}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2h7.5A2.5 2.5 0 0 1 21 9.5v2.5" /><path d="M3 7.5V18a2.5 2.5 0 0 0 2.5 2.5H11" /><circle cx="15.5" cy="15.5" r="3.5" /><path d="m18.2 18.2 2.8 2.8" /></svg></button>
       {/if}
       {#if showBookmarks}
       <button class="bookmark-button" aria-label={copy.actions.bookmarkAria} title={copy.actions.bookmarkTitle} on:click={openBookmarkModal}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16l-6-4z" /></svg></button>

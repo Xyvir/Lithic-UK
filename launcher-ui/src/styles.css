@@ -517,7 +517,8 @@ h1 { flex: none; min-width: 0; margin: 0; color: var(--lithic-ink-strong); font-
 .action-pair { align-items: stretch; }
 .action-pair .action-button { min-width: max-content; }
 .action-pair .mount-button { flex: 1 1 auto; }
-.action-pair .bookmark-button {
+.action-pair .bookmark-button,
+.action-pair .crawl-button {
   align-self: stretch;
   min-height: 60px;
   margin: 0;
@@ -526,7 +527,8 @@ h1 { flex: none; min-width: 0; margin: 0; color: var(--lithic-ink-strong); font-
   border-radius: 7px;
   background: var(--lithic-surface-control);
 }
-.action-pair .bookmark-button svg { width: 20px; height: 24px; overflow: visible; }
+.action-pair .bookmark-button svg,
+.action-pair .crawl-button svg { width: 20px; height: 24px; overflow: visible; }
 .action-button:disabled { cursor: wait; opacity: 0.55; }
 /*
  * The mount control once a chooser has been refused: an anchor wearing the button's face, because
@@ -540,7 +542,8 @@ a.action-button {
   text-align: center;
   text-decoration: none;
 }
-.bookmark-button {
+.bookmark-button,
+.crawl-button {
   display: grid;
   place-items: center;
   flex: 0 0 48px;
@@ -553,8 +556,11 @@ a.action-button {
   color: var(--lithic-accent);
   cursor: pointer;
 }
-.bookmark-button svg { width: 22px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; overflow: visible; }
-.bookmark-button:hover { background: var(--lithic-surface-raise); }
+.bookmark-button svg,
+.crawl-button svg { width: 22px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; overflow: visible; }
+.bookmark-button:hover,
+.crawl-button:hover { background: var(--lithic-surface-raise); }
+.crawl-button:disabled { cursor: wait; opacity: 0.55; }
 .mount-card { gap: 0; }
 .mount-card .action-button { border-right: 0; border-radius: 7px 0 0 7px; }
 .mount-card .bookmark-button { flex-basis: 48px; border-left: 0; border-radius: 0 7px 7px 0; }
@@ -1492,7 +1498,8 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
   .action-button { font-size: 0.95rem; }
   .action-pair { flex-wrap: nowrap; }
   .action-pair .action-button { flex: 1 1 auto; }
-  .action-pair .bookmark-button { flex: 0 0 44px; width: 44px; }
+  .action-pair .bookmark-button,
+  .action-pair .crawl-button { flex: 0 0 44px; width: 44px; }
   .action-pair .mount-button { flex: 1 1 0; min-width: 0; padding-right: 6px; padding-left: 6px; font-size: 0.82rem; }
   /* The two text buttons are one pair, so both labels are set at the size the mount button
    * already uses here: this row is at its narrowest, and a label a step larger than its
@@ -1510,7 +1517,8 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
    * reaches is never more than that one dismiss away.
    */
   .action-pair.new-lith-open .mount-button,
-  .action-pair.new-lith-open .bookmark-button { display: none; }
+  .action-pair.new-lith-open .bookmark-button,
+  .action-pair.new-lith-open .crawl-button { display: none; }
   /* The mark above carries the same link, so on a phone the footer copy is the
    * one that goes. Webapp mode only: the desktop app has never had this
    * button, it syncs from the header instead. */
@@ -1581,7 +1589,8 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
  */
 @media (max-width: 350px) {
   .action-pair { flex-wrap: wrap; }
-  .action-pair .bookmark-button { flex: 1 1 100%; width: auto; }
+  .action-pair .bookmark-button,
+  .action-pair .crawl-button { flex: 1 1 100%; width: auto; }
 }
 
 /*
@@ -1801,14 +1810,16 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
   main.container .action-pair .new-blank-button { text-align: left; }
   main.container .action-pair .new-blank-label { display: block; width: 100%; box-sizing: border-box; padding-left: var(--mount-label-offset, 0px); }
   main.container .action-pair .mount-label { display: inline-block; }
-  main.container .action-pair .bookmark-button {
+  main.container .action-pair .bookmark-button,
+  main.container .action-pair .crawl-button {
     flex: 0 0 32px;
     width: 32px;
     align-self: stretch;
     height: auto;
     min-height: var(--landscape-row);
   }
-  main.container .action-pair .bookmark-button svg { width: 14px; height: 16px; }
+  main.container .action-pair .bookmark-button svg,
+  main.container .action-pair .crawl-button svg { width: 14px; height: 16px; }
   /*
    * A title being typed takes the card's rows here, and on this layout that is not only about
    * width. The card is stretched over the foot control (see `.recent-foot`), and the foot's own
@@ -1826,7 +1837,8 @@ a.modal-action { text-decoration: none; text-align: center; color: var(--lithic-
    * following the row up.
    */
   main.container .action-pair.new-lith-open .mount-button,
-  main.container .action-pair.new-lith-open .bookmark-button { display: none; }
+  main.container .action-pair.new-lith-open .bookmark-button,
+  main.container .action-pair.new-lith-open .crawl-button { display: none; }
 
   /*
    * The panel is dissolved into the two columns. Everything it drew as a box is gone with it,

@@ -152,8 +152,13 @@ test('file URL and UNC HTML monolith links become file URLs in the browser fallb
   const app = loadMarkdown({ desktop: true });
   const appLink = linkToken({ href: 'file://files/share/my%20guide.html', class: 'tc-tiddlylink-external _codified_' });
   app.run([appLink, { type: 'text', content: 'guide' }, { type: 'link_close' }]);
-  assert.equal(appLink.attrGet('href'), '\\\\files\\share\\my guide.html', 'the app still gets the canonical UNC path');
+  assert.equal(appLink.attrGet('href'), 'file://files/share/my%20guide.html', 'the app anchor carries the encoded file URL');
   assert.match(appLink.attrGet('class'), /\blithic-lith-link\b/);
+
+  const appUnc = linkToken({ href: '\\\\files\\share\\my guide.html', class: 'tc-tiddlylink-external _codified_' });
+  app.run([appUnc, { type: 'text', content: 'guide' }, { type: 'link_close' }]);
+  assert.equal(appUnc.attrGet('href'), 'file://files/share/my%20guide.html', 'a UNC target becomes the same encoded file URL in the app');
+  assert.match(appUnc.attrGet('class'), /\blithic-lith-link\b/);
 });
 
 test('a relative Lithic link falls back to a code block in the app when no Lith path exists', () => {
@@ -174,7 +179,7 @@ test('a UNC .lith link is tagged in the app and a code block elsewhere', () => {
   const appLink = linkToken({ href: shared });
   const appOut = app.run([appLink, { type: 'text', content: 'shared' }, { type: 'link_close' }]);
   assert.equal(appOut[0], appLink);
-  assert.equal(appLink.attrGet('href'), shared);
+  assert.equal(appLink.attrGet('href'), 'file://files/share/other.lith');
   assert.match(appLink.attrGet('class'), /\blithic-lith-link\b/);
 
   const browser = loadMarkdown({ desktop: false });
@@ -182,17 +187,46 @@ test('a UNC .lith link is tagged in the app and a code block elsewhere', () => {
   assert.equal(JSON.stringify(browserOut), JSON.stringify([{ type: 'lithic_lith', content: shared }]));
 });
 
-test('a UNC link that is not a .lith keeps the file manager path and its fallback', () => {
+test('a UNC link to a local file renders as an encoded file:// anchor everywhere', () => {
   const shared = '\\\\files\\share\\paper.pdf';
   const app = loadMarkdown({ desktop: true });
   const appLink = linkToken({ href: shared });
-  app.run([appLink, { type: 'text', content: 'paper' }, { type: 'link_close' }]);
+  const appLabel = { type: 'text', content: 'paper' };
+  const appClose = { type: 'link_close' };
+  const appOut = app.run([appLink, appLabel, appClose]);
+  assert.equal(appOut[0], appLink, 'the app keeps the anchor');
   assert.equal(appLink.attrGet('class'), 'tc-tiddlylink-external _codified_', 'no Lith tag');
-  assert.equal(appLink.attrGet('href'), shared);
+  assert.equal(appLink.attrGet('href'), 'file://files/share/paper.pdf');
+  assert.equal(appLink.attrGet('target'), '_blank');
+  assert.equal(appLink.attrGet('rel'), 'noopener noreferrer');
 
   const browser = loadMarkdown({ desktop: false });
-  const browserOut = browser.run([linkToken({ href: shared }), { type: 'text', content: 'paper' }, { type: 'link_close' }]);
-  assert.equal(JSON.stringify(browserOut), JSON.stringify([{ type: 'lithic_unc', content: shared }]));
+  const browserLink = linkToken({ href: shared });
+  const browserLabel = { type: 'text', content: 'paper' };
+  const browserClose = { type: 'link_close' };
+  const browserOut = browser.run([browserLink, browserLabel, browserClose]);
+  assert.equal(browserOut.length, 3, 'the browser keeps the anchor instead of a code block');
+  assert.equal(browserOut[0], browserLink);
+  assert.equal(browserOut[1], browserLabel);
+  assert.equal(browserOut[2], browserClose);
+  assert.equal(browserLink.attrGet('href'), 'file://files/share/paper.pdf');
+  assert.equal(browserLink.attrGet('target'), '_blank');
+  assert.equal(browserLink.attrGet('rel'), 'noopener noreferrer');
+});
+
+test('a UNC link renders as a percent-encoded file:// URL', () => {
+  const { run } = loadMarkdown({ desktop: false });
+  const cases = [
+    ['\\\\foobar\\file\\foobar', 'file://foobar/file/foobar'],
+    ['\\\\files\\share\\Reports 2026\\Q#1\\café.pdf', 'file://files/share/Reports%202026/Q%231/caf%C3%A9.pdf'],
+    ['\\\\files\\share\\a?b\\100%.png', 'file://files/share/a%3Fb/100%25.png'],
+    ['file://files/share/Reports%202026/Q%231/caf%C3%A9.pdf', 'file://files/share/Reports%202026/Q%231/caf%C3%A9.pdf'],
+  ];
+  for (const [href, expected] of cases) {
+    const link = linkToken({ href });
+    run([link, { type: 'text', content: 'file' }, { type: 'link_close' }]);
+    assert.equal(link.attrGet('href'), expected, `${href} becomes ${expected}`);
+  }
 });
 
 test('links that are not local Lithic document paths are left untouched', () => {
@@ -248,7 +282,7 @@ test('only relative and network Lithic document targets are recognised', () => {
   }
 });
 
-test('the markdown validator accepts network Lith targets and still refuses local file URLs', () => {
+test('the markdown validator accepts network targets and still refuses local file URLs', () => {
   const { md } = loadMarkdown();
   assert.equal(md.__lithicUncLinks, true);
   assert.equal(md.validateLink('file://host/share/notes.lith'), true);

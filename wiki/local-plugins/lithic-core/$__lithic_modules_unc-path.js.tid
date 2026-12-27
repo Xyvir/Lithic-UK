@@ -75,7 +75,7 @@ function uncPathFromHref(href) {
     return null;
 }
 
-// The file URL a canonical UNC path names, for a browser anchor. Each part is
+// The file URL a canonical UNC path names, for a network-path anchor. Each part is
 // percent-encoded so a space or `#` in a folder name stays part of the path. Returns null
 // for anything that is not a UNC path.
 function fileUrlFromUncPath(path) {

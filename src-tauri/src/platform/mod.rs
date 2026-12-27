@@ -195,6 +195,13 @@ pub struct Capabilities {
     /// serial in the window either, nothing is offered at all, because a button whose only
     /// outcome is a failure is worse than no button (the rule the install offer already follows).
     pub flash_browser: bool,
+    /// A folder can be picked and its files listed for a search index: the folder dialog is in
+    /// this build and the crawl's walk has filesystem access.
+    ///
+    /// True on the three desktops, false on Android, where the dialog plugin carries no folder
+    /// picker and a phone has no folder to crawl. The launcher reads this before it draws the
+    /// search-a-folder button.
+    pub folder_crawl: bool,
 }
 
 /// The name `capabilities()` reports, which is the platform and not the enum.
@@ -233,6 +240,8 @@ pub fn capabilities() -> Capabilities {
         // Asked rather than assumed, and asked once per report: the answer is a handful of
         // `is_file` checks, and the launcher reads the flag once at boot.
         flash_browser: flash_browser().is_some(),
+        // The same three platforms that carry `pick_crawl_folder` without a stub.
+        folder_crawl: cfg!(any(windows, target_os = "linux", target_os = "macos")),
     }
 }
 
@@ -1058,6 +1067,12 @@ mod tests {
         // And the flag that no longer stops at the phone: a document can go somewhere on every
         // platform this app ships to, whether it is a path or a granted reference.
         assert!(caps.local_files, "every platform this app ships to can open and save a document");
+        // The crawl's folder picker is the desktop half of the dialog plugin, like `pick_sync_folder`.
+        assert_eq!(
+            caps.folder_crawl,
+            cfg!(any(windows, target_os = "linux", target_os = "macos")),
+            "the folder crawl is offered where the folder picker exists"
+        );
     }
 
     /// The offer exists on the two platforms that install, and loses to a package manager

@@ -522,6 +522,11 @@ const spawned = [
     args: ['--test', 'scripts/test-lith-links.mjs'],
   },
   {
+    name: 'wiki folder crawl tests',
+    cmd: 'node',
+    args: ['--test', 'scripts/test-folder-crawl.mjs'],
+  },
+  {
     name: 'structuretable paste tests',
     cmd: 'node',
     args: ['--test', 'scripts/test-structuretable-paste.mjs'],

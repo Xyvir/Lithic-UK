@@ -580,7 +580,9 @@ const en = {
     upload: 'Upload a Lith',
     mount: 'Mount a Lith',
     bookmarkAria: 'Bookmark a self-hosted instance',
-    bookmarkTitle: 'Bookmark a Remote Instance'
+    bookmarkTitle: 'Bookmark a Remote Instance',
+    searchFolderAria: 'Search the files in a folder',
+    searchFolderTitle: 'Search the files in a folder'
   },
 
   newLith: {
@@ -786,6 +788,7 @@ const en = {
     opening: 'Opening…',
     openingRecent: 'Opening recent Lith…',
     loadingBlank: 'Loading blank Lith…',
+    readingFolder: 'Reading the folder…',
     openFailed: (detail: string) => `Open failed: ${detail}`,
     mounted: (name: string) => `Mounted ${name}`,
     mountedReadOnly: (name: string) => `Mounted ${name} read-only`,
@@ -841,6 +844,7 @@ const en = {
     droppedInvalid: 'Could not read that dropped file.',
     payloadFailed: 'Could not load the shared notes',
     blankLithFailed: 'Could not start this new Lith',
+    searchFolderFailed: (detail: string) => `Could not search the folder: ${detail}`,
     engineUnavailable: (status: string) => `Could not load Lithic (${status})`,
     engineMissing: 'Could not load Lithic on this device or online.'
   },
@@ -1300,7 +1304,9 @@ const es: Copy = {
     upload: 'Subir un Lith',
     mount: 'Montar un Lith',
     bookmarkAria: 'Marcar una instancia autoalojada',
-    bookmarkTitle: 'Marcar una instancia remota'
+    bookmarkTitle: 'Marcar una instancia remota',
+    searchFolderAria: 'Buscar en los archivos de una carpeta',
+    searchFolderTitle: 'Buscar en los archivos de una carpeta'
   },
 
   newLith: {
@@ -1472,6 +1478,7 @@ const es: Copy = {
     opening: 'Abriendo…',
     openingRecent: 'Abriendo un Lith reciente…',
     loadingBlank: 'Cargando un Lith en blanco…',
+    readingFolder: 'Leyendo la carpeta…',
     openFailed: (detail: string) => `No se pudo abrir: ${detail}`,
     mounted: (name: string) => `${name} montado`,
     mountedReadOnly: (name: string) => `${name} montado en solo lectura`,
@@ -1521,6 +1528,7 @@ const es: Copy = {
     droppedInvalid: 'No se pudo leer el archivo soltado.',
     payloadFailed: 'No se pudieron cargar las notas compartidas',
     blankLithFailed: 'No se pudo iniciar este nuevo Lith',
+    searchFolderFailed: (detail: string) => `No se pudo buscar en la carpeta: ${detail}`,
     engineUnavailable: (status: string) => `No se pudo cargar Lithic (${status})`,
     engineMissing: 'No se pudo cargar Lithic en este dispositivo ni en línea.'
   },
@@ -1974,7 +1982,9 @@ const fr: Copy = {
     upload: 'Téléverser un Lith',
     mount: 'Monter un Lith',
     bookmarkAria: 'Marquer une instance auto-hébergée',
-    bookmarkTitle: 'Marquer une instance distante'
+    bookmarkTitle: 'Marquer une instance distante',
+    searchFolderAria: 'Rechercher dans les fichiers d’un dossier',
+    searchFolderTitle: 'Rechercher dans les fichiers d’un dossier'
   },
 
   newLith: {
@@ -2146,6 +2156,7 @@ const fr: Copy = {
     opening: 'Ouverture…',
     openingRecent: 'Ouverture d’un Lith récent…',
     loadingBlank: 'Chargement d’un Lith vierge…',
+    readingFolder: 'Lecture du dossier…',
     openFailed: (detail: string) => `Échec de l’ouverture : ${detail}`,
     mounted: (name: string) => `${name} monté`,
     mountedReadOnly: (name: string) => `${name} monté en lecture seule`,
@@ -2195,6 +2206,7 @@ const fr: Copy = {
     droppedInvalid: 'Impossible de lire le fichier déposé.',
     payloadFailed: 'Impossible de charger les notes partagées',
     blankLithFailed: 'Impossible de démarrer ce nouveau Lith',
+    searchFolderFailed: (detail: string) => `Impossible de rechercher dans le dossier : ${detail}`,
     engineUnavailable: (status: string) => `Impossible de charger Lithic (${status})`,
     engineMissing: 'Impossible de charger Lithic sur cet appareil ou en ligne.'
   },
@@ -2644,7 +2656,9 @@ const de: Copy = {
     upload: 'Lith hochladen',
     mount: 'Lith einbinden',
     bookmarkAria: 'Selbst gehostete Instanz merken',
-    bookmarkTitle: 'Entfernte Instanz als Lesezeichen'
+    bookmarkTitle: 'Entfernte Instanz als Lesezeichen',
+    searchFolderAria: 'Dateien in einem Ordner durchsuchen',
+    searchFolderTitle: 'Dateien in einem Ordner durchsuchen'
   },
 
   newLith: {
@@ -2816,6 +2830,7 @@ const de: Copy = {
     opening: 'Öffnet…',
     openingRecent: 'Ein letzter Lith wird geöffnet…',
     loadingBlank: 'Ein leerer Lith wird geladen…',
+    readingFolder: 'Ordner wird gelesen…',
     openFailed: (detail: string) => `Öffnen fehlgeschlagen: ${detail}`,
     mounted: (name: string) => `${name} eingebunden`,
     mountedReadOnly: (name: string) => `${name} schreibgeschützt eingebunden`,
@@ -2865,6 +2880,7 @@ const de: Copy = {
     droppedInvalid: 'Die abgelegte Datei konnte nicht gelesen werden.',
     payloadFailed: 'Die geteilten Notizen konnten nicht geladen werden',
     blankLithFailed: 'Dieser neue Lith konnte nicht gestartet werden',
+    searchFolderFailed: (detail: string) => `Der Ordner konnte nicht durchsucht werden: ${detail}`,
     engineUnavailable: (status: string) => `Lithic konnte nicht geladen werden (${status})`,
     engineMissing: 'Lithic konnte weder auf diesem Gerät noch online geladen werden.'
   },

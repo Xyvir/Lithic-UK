@@ -3026,6 +3026,155 @@ async fn pick_sync_folder(_app: tauri::AppHandle, _current: Option<String>) -> R
     Ok(None)
 }
 
+// --- Folder crawl -----------------------------------------------------------
+// A search index of one folder: the desktop app picks the folder, lists the files here, and the
+// mounted engine reads their bytes and builds `search.html` in that same folder. The walk lives in
+// Rust because only this side can list a network share's folders reliably; the text readers live
+// in the engine because the parsers are there.
+
+/// The most files one crawl indexes. Over the limit the listing is refused and names the real
+/// count, so the page can say how far over the folder is instead of quietly indexing part of it.
+pub(crate) const CRAWL_FILE_LIMIT: usize = 2000;
+
+/// One file a crawl found: enough to read it and to name it before reading.
+#[derive(serde::Serialize, Debug, Clone)]
+struct CrawlFile {
+    /// The absolute path the filesystem gives: a drive path or a canonical network share path.
+    path: String,
+    /// The path inside the chosen folder, written with forward slashes.
+    relative: String,
+    /// The file's own name, with its extension.
+    name: String,
+    /// Size in bytes.
+    size: u64,
+    /// Last write time in milliseconds since the epoch, or 0 when the filesystem has none.
+    modified: u64,
+}
+
+#[derive(serde::Serialize, Debug)]
+struct CrawlListing {
+    files: Vec<CrawlFile>,
+    total: usize,
+}
+
+/// Ask the OS which folder to index. A crawl reads only, so unlike the backup picker this leaves
+/// the sync folder alone.
+///
+/// Desktop only, for the same reason `pick_sync_folder` is: the folder dialog is the desktop half
+/// of the dialog plugin. The stub below keeps the invoke list the same on every target.
+#[cfg(not(any(target_os = "android", test)))]
+#[tauri::command]
+async fn pick_crawl_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut picker = app.dialog().file();
+    if let Some(dir) = platform::program_dir() {
+        picker = picker.set_directory(dir);
+    }
+    picker.pick_folder(move |folder| {
+        let _ = sender.send(folder);
+    });
+    let Some(folder) = receiver.recv().ok().flatten() else { return Ok(None) };
+    let path = folder.into_path().map_err(|error| error.to_string())?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+#[cfg(any(target_os = "android", test))]
+#[tauri::command]
+async fn pick_crawl_folder(_app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+/// Walk `root` and answer every file a crawl should read, sorted by relative path.
+///
+/// Skipped on purpose: hidden files and folders (a leading dot), `node_modules`, links (so a link
+/// cannot walk out of the folder or loop), and the index this crawl writes at the root. A folder
+/// the walk cannot open is skipped rather than failing the whole crawl. Over `limit` files the
+/// whole listing is refused with the real count in the message.
+fn collect_crawl_files(root: &Path, limit: usize) -> Result<Vec<CrawlFile>, String> {
+    const MAX_DEPTH: usize = 64;
+    let mut files: Vec<CrawlFile> = Vec::new();
+    let mut total = 0usize;
+    let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
+    while let Some((dir, relative_dir, depth)) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else { continue };
+            // `file_type` does not follow links, so a link is skipped in either position.
+            if file_type.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name.eq_ignore_ascii_case("node_modules") {
+                continue;
+            }
+            let relative = if relative_dir.is_empty() {
+                name.clone()
+            } else {
+                format!("{relative_dir}/{name}")
+            };
+            if file_type.is_dir() {
+                if depth < MAX_DEPTH {
+                    stack.push((entry.path(), relative, depth + 1));
+                }
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            // The index itself is never part of what it indexes: a second crawl of the same
+            // folder would otherwise read the previous index's text.
+            if relative_dir.is_empty() && name.eq_ignore_ascii_case("search.html") {
+                continue;
+            }
+            total += 1;
+            if files.len() >= limit {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else { continue };
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|stamp| stamp.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|since| since.as_millis() as u64)
+                .unwrap_or(0);
+            files.push(CrawlFile {
+                path: entry.path().to_string_lossy().into_owned(),
+                relative,
+                name,
+                size: metadata.len(),
+                modified,
+            });
+        }
+    }
+    if total > limit {
+        return Err(format!(
+            "This folder holds {total} files. The limit is {limit} files."
+        ));
+    }
+    files.sort_by(|a, b| {
+        a.relative
+            .to_lowercase()
+            .cmp(&b.relative.to_lowercase())
+            .then_with(|| a.relative.cmp(&b.relative))
+    });
+    Ok(files)
+}
+
+/// List the files a crawl of `path` should read.
+///
+/// The launcher names the folder, the engine reads the bytes, and the limit is the one above, so
+/// the refusal and the page's explanation cannot drift from the walk.
+#[tauri::command]
+fn list_crawl_files(path: String) -> Result<CrawlListing, String> {
+    let root = PathBuf::from(&path);
+    if !root.is_dir() {
+        return Err("That folder cannot be read.".to_string());
+    }
+    let files = collect_crawl_files(&root, CRAWL_FILE_LIMIT)?;
+    Ok(CrawlListing { total: files.len(), files })
+}
+
 /// Go back to the folder Lithic works out for itself. The recents and the install-offer
 /// marker are left alone, and the next read answers with the automatic folder.
 #[tauri::command]
@@ -3205,10 +3354,37 @@ fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
 /// the network location it names.
 #[tauri::command]
 fn open_path(path: String) -> Result<(), String> {
-    if !is_unc_path(&path) {
-        return Err("Only UNC paths can be opened".to_string());
+    if !is_unc_path(&path) && !is_local_absolute_path(&path) {
+        return Err("Only network paths and absolute local paths can be opened".to_string());
     }
     platform::open_path(&path)
+}
+
+/// Whether `path` is an absolute local path: a Windows drive path (`C:\\folder\\file`) or a POSIX
+/// path (`/folder/file`). A relative path, a scheme and a device prefix all stay refused, so a
+/// link can only open a place that names itself completely.
+fn is_local_absolute_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.chars().any(char::is_control)
+        || path.contains('"')
+        || path.contains('<')
+        || path.contains('>')
+    {
+        return false;
+    }
+    let bytes = path.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        return true;
+    }
+    // A POSIX absolute path; `//host/share` is the network form and `/?`/`/.` name devices.
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.starts_with("/?")
+        && !path.starts_with("/.")
 }
 
 /// Whether `path` is a UNC path with a host and a share (`\\host\share...`).
@@ -3900,7 +4076,9 @@ pub fn run() {
             git_sync_reauth,
             git_sync_folder,
             pick_sync_folder,
+            pick_crawl_folder,
             clear_sync_folder_override,
+            list_crawl_files,
             git_sync_coverage,
             list_folder_liths,
             probe_instance,
@@ -3954,6 +4132,67 @@ mod tests {
         assert!(!is_unc_path(r"\\server/share"));
         assert!(!is_unc_path("relative/path"));
         assert!(!is_unc_path(""));
+    }
+
+    /// The crawl opens network files and absolute local files, and refuses everything that does
+    /// not name a complete place: a relative path, a scheme, a device prefix, a control character.
+    #[test]
+    fn a_local_path_is_opened_only_when_it_is_absolute() {
+        assert!(is_local_absolute_path(r"C:\docs\notes.txt"));
+        assert!(is_local_absolute_path("C:/docs/notes.txt"));
+        assert!(is_local_absolute_path("/home/me/docs/notes.txt"));
+        assert!(!is_local_absolute_path(r"C:notes.txt"), "a drive-relative path names no folder");
+        assert!(!is_local_absolute_path("relative/path"));
+        assert!(!is_local_absolute_path(r"\\server\share\file.txt"), "a network path is not local");
+        assert!(!is_local_absolute_path("//server/share/file.txt"));
+        assert!(!is_local_absolute_path("file:///C:/docs/notes.txt"));
+        assert!(!is_local_absolute_path(r"\\.\pipe\name"));
+        assert!(!is_local_absolute_path("/?/C:/docs"));
+        assert!(!is_local_absolute_path(""));
+        assert!(!is_local_absolute_path("C:\\docs\nnotes.txt"));
+    }
+
+    /// A crawl lists the files a person would expect and nothing else: hidden names, `node_modules`,
+    /// the index it writes and unreadable folders are left out, and the relative path uses forward
+    /// slashes on every platform.
+    #[test]
+    fn a_crawl_lists_files_and_skips_hidden_dependencies_and_the_index() {
+        let root = scratch("crawl-walk");
+        write(&root, "notes.txt", "notes\n");
+        write(&root, "papers/one.pdf", "pdf\n");
+        write(&root, "papers/deep/two.md", "two\n");
+        write(&root, ".hidden.md", "hidden\n");
+        write(&root, ".git/config", "git\n");
+        write(&root, "node_modules/pkg/index.js", "dep\n");
+        write(&root, "papers/node_modules/x.js", "dep\n");
+        write(&root, "search.html", "the previous index\n");
+
+        let files = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap();
+        let relative: Vec<&str> = files.iter().map(|file| file.relative.as_str()).collect();
+        assert_eq!(relative, vec!["notes.txt", "papers/deep/two.md", "papers/one.pdf"]);
+        let pdf = files.iter().find(|file| file.name == "one.pdf").unwrap();
+        assert!(pdf.path.ends_with("one.pdf"));
+        assert_eq!(pdf.size, 4);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The limit is one named constant, and its two sides are pinned: the 2000th file is allowed,
+    /// the 2001st is refused, and the refusal names how many files the folder really holds.
+    #[test]
+    fn a_crawl_allows_the_limit_and_refuses_one_more_with_the_real_count() {
+        let root = scratch("crawl-limit");
+        for index in 0..CRAWL_FILE_LIMIT {
+            fs::write(root.join(format!("f{index:04}.txt")), "x").unwrap();
+        }
+        assert_eq!(collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap().len(), CRAWL_FILE_LIMIT);
+
+        fs::write(root.join("one-more.txt"), "x").unwrap();
+        let refused = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap_err();
+        assert!(refused.contains("2001"), "the refusal names the real count: {refused}");
+        assert!(refused.contains("2000"), "and the limit it crossed: {refused}");
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     /// A markdown link to another Lithic document resolves relative to the open document's

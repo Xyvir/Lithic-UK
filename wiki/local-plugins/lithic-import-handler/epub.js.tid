@@ -882,7 +882,38 @@ async function convertEpubToTiddlers(arrayBuffer, fileName, setProgress) {
 }
 
 exports.convertEpubToTiddlers = convertEpubToTiddlers;
+// The whole book as plain text, in reading order, for a search index. One block per
+// paragraph, the same blocks the Streams import builds, with the pictures left out:
+// the index asks what words the book holds, not what document it makes.
+async function readBookText(arrayBuffer, fileName, setProgress) {
+    var note = typeof setProgress === "function" ? setProgress : function() {};
+    var bytes = new Uint8Array(arrayBuffer);
+    var entries = readEntries(bytes);
+    if (!entries) {
+        throw new Error("Not an EPUB");
+    }
+    var book = await readPackage(bytes, entries);
+    var sections = [];
+    for (var index = 0; index < book.spine.length; index++) {
+        var item = book.spine[index];
+        note("Reading " + fileName + ": page " + (index + 1) + "/" + book.spine.length + "...");
+        var markup = await readText(bytes, entries, item.href);
+        if (!markup) {
+            continue;
+        }
+        var doc = new DOMParser().parseFromString(markup, "text/html");
+        var blocks = readBlocks(doc, item.href, null);
+        for (var b = 0; b < blocks.length; b++) {
+            if (blocks[b].text) {
+                sections.push(blocks[b].text);
+            }
+        }
+    }
+    return sections.join("\n\n");
+}
+
 exports.shortcode = shortcode;
+exports.readBookText = readBookText;
 
 // The archive reader, published for the other format that is a zip holding XML: a Word
 // document is unpacked by exactly these functions, and a second reader for the same

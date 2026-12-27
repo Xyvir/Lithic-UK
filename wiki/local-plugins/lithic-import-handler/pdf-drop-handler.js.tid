@@ -1386,7 +1386,106 @@ function reportImportedTitles(titles) {
 // wiki), so it mounts a blank Lith with a request tiddler naming the file and a reader for
 // its bytes; `pdf-open-request.js` takes that and calls this, so a double-click and a drop
 // produce the same tiddlers from the same code.
+// --- File text for the folder crawl ------------------------------------------
+//
+// A search index asks one question of each file: what words does it hold. The converters above
+// answer a different question (what document does this make), so the crawl gets thin readers
+// built on the same parsers: no canvas, no tiddlers, no boards. A type with no reader answers
+// null, which the crawl lists by name without calling it a failure.
+
+// Extensions read as plain text through TextDecoder. Code, markup, notes and data files are
+// all text; pictures, archives, audio and video are not listed here and answer null.
+var CRAWL_TEXT_EXTENSIONS = {
+    txt: 1, text: 1, log: 1, md: 1, markdown: 1, mdx: 1, rst: 1, adoc: 1, org: 1, tex: 1, bib: 1,
+    csv: 1, tsv: 1, json: 1, jsonl: 1, xml: 1, svg: 1, html: 1, htm: 1, xhtml: 1, css: 1,
+    scss: 1, less: 1, js: 1, mjs: 1, cjs: 1, ts: 1, tsx: 1, jsx: 1, py: 1, rb: 1, go: 1, rs: 1,
+    c: 1, h: 1, cpp: 1, hpp: 1, cs: 1, java: 1, kt: 1, sh: 1, bash: 1, zsh: 1, ps1: 1, bat: 1,
+    cmd: 1, sql: 1, yml: 1, yaml: 1, toml: 1, ini: 1, cfg: 1, conf: 1, properties: 1, srt: 1, vtt: 1
+};
+
+// A PDF's words, page by page. No page is drawn: the crawl has no use for the pictures.
+async function readPdfText(arrayBuffer, fileName, setProgress) {
+    var progress = typeof setProgress === "function" ? setProgress : function() {};
+    var pdf = await openPdfWithPdfJs(arrayBuffer, fileName, progress);
+    var pages = [];
+    for (var i = 1; i <= pdf.numPages; i++) {
+        progress("Reading " + fileName + " - page " + i + "/" + pdf.numPages + "...");
+        var page = await pdf.getPage(i);
+        var textContent = await page.getTextContent();
+        var pageText = textContent.items
+            .map(function(item) { return item.str; })
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+        if (pageText) {
+            pages.push(pageText);
+        }
+    }
+    return pages.join("\n\n");
+}
+
+// A Word document's paragraphs, without its pictures.
+async function readDocxText(arrayBuffer, fileName) {
+    var bytes = new Uint8Array(arrayBuffer);
+    var entries = readEntries(bytes);
+    var markup = entries ? await readText(bytes, entries, "word/document.xml") : null;
+    if (!markup) {
+        throw new Error("Not a Word document");
+    }
+    var doc = parseXml(markup);
+    var blocks = [];
+    docxBlocks(doc.documentElement, blocks);
+    return blocks.join("\n\n");
+}
+
+// An email's headers and body, without its attachments.
+function readEmlText(arrayBuffer) {
+    var message = parseEml(arrayBuffer);
+    var body = message.text || (message.html ? (emlFormat.htmlToText ? emlFormat.htmlToText(message.html) : message.html) : "");
+    var headers = [];
+    function addHeader(label, value) {
+        if (value) {
+            headers.push(label + ": " + value);
+        }
+    }
+    addHeader("From", message.from);
+    addHeader("To", message.to);
+    addHeader("Cc", message.cc);
+    addHeader("Date", message.date);
+    addHeader("Subject", message.subject);
+    return [headers.join("\n"), body].filter(function(part) { return part; }).join("\n\n");
+}
+
+// The text of one file, chosen by its extension. Returns a promise of a string, or null when
+// this wiki has no text reader for the type.
+function readFileText(fileName, arrayBuffer, setProgress) {
+    var name = String(fileName || "");
+    var match = /\.([^.\/\\]+)$/.exec(name);
+    var ext = match ? match[1].toLowerCase() : "";
+    var progress = typeof setProgress === "function" ? setProgress : function() {};
+    if (CRAWL_TEXT_EXTENSIONS[ext]) {
+        return Promise.resolve(new TextDecoder("utf-8").decode(new Uint8Array(arrayBuffer)));
+    }
+    if (ext === "pdf") {
+        return readPdfText(arrayBuffer, name, progress);
+    }
+    if (ext === "docx") {
+        return readDocxText(arrayBuffer, name);
+    }
+    if (ext === "epub") {
+        if (typeof bookFormat.readBookText !== "function") {
+            return Promise.resolve(null);
+        }
+        return bookFormat.readBookText(arrayBuffer, name, progress);
+    }
+    if (ext === "eml") {
+        return Promise.resolve(readEmlText(arrayBuffer));
+    }
+    return Promise.resolve(null);
+}
+
 $tw.lithic = $tw.lithic || {};
+$tw.lithic.readFileText = readFileText;
 $tw.lithic.convertPdfToTiddlers = convertPdfDataToTiddlers;
 // The same handoff for an image, which the desktop app also opens by association.
 $tw.lithic.convertImageToTiddlers = convertImageDataToTiddlers;

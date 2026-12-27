@@ -533,6 +533,16 @@ test('a mounted wiki opens a linked .lith in another app instance, not the file 
     base: 'C:\\docs\\notes.lith'
   });
 
+  // The markdown module renders a network target as an encoded file:// URL, so the bootstrap
+  // reads the host and decoded path back into the canonical UNC path Rust accepts.
+  const fileNetwork = lithLink('file://files/share/my%20other.lith');
+  assert.equal(app.click(fileNetwork), true, 'a network .lith link written as a file URL is claimed too');
+  assert.deepEqual(app.opened.at(-1), {
+    command: 'open_lith_instance',
+    target: '\\\\files\\share\\my other.lith',
+    base: 'C:\\docs\\notes.lith'
+  });
+
   // A relative .lith anchor without the markdown module's tag is left to the document, so an
   // ordinary relative link cannot reach the command by accident.
   const untagged = {
@@ -544,6 +554,33 @@ test('a mounted wiki opens a linked .lith in another app instance, not the file 
   const before = app.opened.length;
   assert.equal(app.click(untagged), false, 'only a tagged .lith link opens another instance');
   assert.equal(app.opened.length, before);
+});
+
+test('a crawl index local link is resolved against the index folder and opened as a path', () => {
+  const body = linkBootstrapBody(buildEngineHtml(ENGINE_STUB, { name: 'search.html', text: '', path: 'C:\\docs\\team\\search.html' }, [], {}, { isHtmlMode: true }));
+  const app = mountLinkHarness(body);
+  app.root.__LITHIC_LITH_PATH__ = 'C:\\docs\\team\\search.html';
+  const crawlLink = (rawHref: string) => ({
+    href: `https://tauri.localhost/${rawHref}`,
+    protocol: 'https:',
+    origin: 'https://tauri.localhost',
+    classList: { contains: (name: string) => name === 'lithic-crawl-file' },
+    getAttribute: (name: string) => (name === 'href' ? rawHref : null)
+  });
+
+  assert.equal(app.click(crawlLink('papers/report.pdf')), true, 'a tagged local link is claimed');
+  assert.deepEqual(app.opened.at(-1), { command: 'open_path', path: 'C:\\docs\\team\\papers\\report.pdf' });
+
+  app.click(crawlLink('my%20notes.txt'));
+  assert.deepEqual(app.opened.at(-1), { command: 'open_path', path: 'C:\\docs\\team\\my notes.txt' });
+
+  // The index writes only paths inside its folder, so a parent step is refused rather than handed
+  // to the system.
+  const before = app.opened.length;
+  app.click(crawlLink('papers/../shared/a.txt'));
+  assert.equal(app.opened.length, before, 'a parent step is not opened');
+  app.click(crawlLink('../../outside.txt'));
+  assert.equal(app.opened.length, before, 'a path that leaves the folder is not opened');
 });
 
 test('the link bootstrap leaves every address it cannot open to the document', () => {

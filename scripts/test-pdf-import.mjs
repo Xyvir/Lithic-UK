@@ -216,6 +216,7 @@ function createPdfContext({ pages = [{}], window: windowStub } = {}) {
     console: { error: (...args) => errors.push(args), log: () => {} },
     atob,
     btoa,
+    TextDecoder,
     Date,
     Math,
     Promise,
@@ -1034,4 +1035,20 @@ test('an EML the desktop app opens becomes a new Lith showing its words', async 
   assert.equal(tiddlers.has('update-whiteboard'), false, 'no board is made for a message with no pictures');
   assert.match(tiddlers.get('update-text').fields.text, /the quarter closed above plan/);
   assert.deepEqual(saves, [], 'nothing is saved by opening the message');
+});
+
+test('the folder crawl reads PDF page text and plain text through the shared readers', async () => {
+  const { context } = loadPdfImportPlugin({
+    pages: [{ items: [{ str: 'Crawl words', transform: [1, 0, 0, 1, 0, 0] }] }],
+  });
+  const pdfText = await context.$tw.lithic.readFileText('doc.pdf', new ArrayBuffer(8), null);
+  assert.equal(pdfText, 'Crawl words', 'a PDF answers with its pages words and draws nothing');
+
+  const bytes = new TextEncoder().encode('plain file words');
+  assert.equal(await context.$tw.lithic.readFileText('notes.txt', bytes.buffer, null), 'plain file words');
+  assert.equal(
+    await context.$tw.lithic.readFileText('photo.png', bytes.buffer, null),
+    null,
+    'a type with no reader answers null rather than failing'
+  );
 });
