@@ -122,6 +122,10 @@ var ALLOWLIST = [
     reason: 'Nativized whiteboard bundle (the LinOnetwo TiddlyWiki port of an older tldraw, MIT). Its colour tables are tldraw document defaults and tool-panel styles, not wiki chrome.'
   },
   {
+    file: /lithic-whiteboard\/\$__plugins_linonetwo_tw-whiteboard_lithic_widgets_wb-animate\.js\.tid/,
+    reason: 'Whiteboard replay widget: draws a board with the tldraw light-theme document defaults (ink, fills, canvas) so the replay matches the board; it deliberately does not follow the wiki palette.'
+  },
+  {
     file: /lithic-whiteboard\/\$__plugins_linonetwo_tw-whiteboard_tiddlywiki-ui_PageLayout_WhiteBoardLayout\.css\.tid/,
     line: /--lithic-wb-chrome-/,
     reason: 'Middle whiteboard bar matches tldraw fixed light tool panels (panel #fefefe, ink #333333, hover #ececec); the whiteboard canvas chrome stays light in every wiki palette.'

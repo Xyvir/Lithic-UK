@@ -1,0 +1,1271 @@
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/widgets/wb-animate.js
+type: application/javascript
+module-type: widget
+
+/*\
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/widgets/wb-animate.js
+type: application/javascript
+module-type: widget
+
+Replays one page of a whiteboard (an application/tldr tiddler) as a short
+animation in the story river, outside the whiteboard layout.
+
+Shapes are revealed in paint order (childIndex ascending): arrows and lines are
+drawn along their path, text is typed out, and the other shapes grow out of
+their screen-space top-left corner. Stickies and group wrappers are not drawn.
+
+Attributes:
+  board  - whiteboard tiddler title (default: current tiddler)
+  time   - total animation duration, e.g. "6s", "800ms" or a number of
+           seconds (default: 6s)
+  page   - page selector: 1-based number, page id or page name
+           (default: the first page)
+  width  - CSS width of the container (default: 100%)
+  class  - extra class names for the container
+
+Click the animation to replay it. Colours are the tldraw light-theme document
+defaults, deliberately independent of the wiki palette: this widget replays
+the board, it is not wiki chrome.
+\*/
+(function(){
+"use strict";
+
+var Widget = require("$:/core/modules/widgets/widget.js").widget;
+var SVG_NS = "http://www.w3.org/2000/svg";
+var XLINK_NS = "http://www.w3.org/1999/xlink";
+
+var nextInstanceId = 0;
+var DEFAULT_DURATION_MS = 6000;
+var CANVAS_PADDING = 32;
+var BINDING_DISTANCE = 16;
+
+// tldraw light-theme defaults, copied from the whiteboard bundle's shape-styles.ts.
+var CANVAS_COLOR = "#fafafa";
+var COLORS = {
+	white: "#f0f1f3",
+	lightGray: "#c6cbd1",
+	gray: "#788492",
+	black: "#1d1d1d",
+	green: "#36b24d",
+	cyan: "#0e98ad",
+	blue: "#1c7ed6",
+	indigo: "#4263eb",
+	violet: "#7746f1",
+	red: "#ff2133",
+	orange: "#ff9433",
+	yellow: "#ffc936"
+};
+var FONT_SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
+var FONT_SERIF = 'Georgia, "Times New Roman", Times, "Liberation Serif", serif';
+var FONT_MONO = 'ui-monospace, "Cascadia Mono", Consolas, "SF Mono", Menlo, "Liberation Mono", "Courier New", monospace';
+var FONT_FACES = {script: FONT_SANS, sans: FONT_SANS, serif: FONT_SERIF, mono: FONT_MONO};
+var FONT_SIZES = {small: 28, medium: 48, large: 96};
+var STROKE_WIDTHS = {small: 2, medium: 3.5, large: 5};
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+function fmt(value) {
+	return String(Math.round(value * 100) / 100);
+}
+
+function clamp01(value) {
+	return value < 0 ? 0 : (value > 1 ? 1 : value);
+}
+
+function svgEl(doc, tag, attrs) {
+	var el = doc.createElementNS(SVG_NS, tag);
+	if (attrs) {
+		for (var name in attrs) {
+			if (Object.prototype.hasOwnProperty.call(attrs, name) && attrs[name] !== undefined && attrs[name] !== null) {
+				el.setAttribute(name, String(attrs[name]));
+			}
+		}
+	}
+	return el;
+}
+
+function parseDuration(value, fallbackMs) {
+	if (value === undefined || value === null) return fallbackMs;
+	var text = String(value).trim().toLowerCase();
+	if (!text) return fallbackMs;
+	var match = /^([0-9]*\.?[0-9]+)\s*(ms|s)?$/.exec(text);
+	if (!match) return fallbackMs;
+	var amount = parseFloat(match[1]);
+	if (!isFinite(amount) || amount <= 0) return fallbackMs;
+	var ms = match[2] === "ms" ? amount : amount * 1000;
+	if (ms < 200) ms = 200;
+	if (ms > 600000) ms = 600000;
+	return ms;
+}
+
+// ---------------------------------------------------------------------------
+// Style (tldraw light theme)
+// ---------------------------------------------------------------------------
+
+function styleOf(shape) {
+	return shape && shape.style ? shape.style : {};
+}
+
+function strokeWidthOf(style) {
+	return STROKE_WIDTHS[style.size] || STROKE_WIDTHS.small;
+}
+
+function lineWidthOf(style) {
+	return 1 + strokeWidthOf(style) * 1.618;
+}
+
+function fontSizeOf(style) {
+	var base = FONT_SIZES[style.size] || FONT_SIZES.small;
+	var scale = typeof style.scale === "number" && style.scale > 0 ? style.scale : 1;
+	return base * scale;
+}
+
+function fontFamilyOf(style) {
+	return FONT_FACES[style.font] || FONT_SANS;
+}
+
+function hexToRgb(hex) {
+	var value = String(hex).replace("#", "");
+	if (value.length === 3) {
+		value = value[0] + value[0] + value[1] + value[1] + value[2] + value[2];
+	}
+	return [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4, 6), 16)];
+}
+
+function toHexComponent(value) {
+	var rounded = Math.round(value);
+	if (rounded < 0) rounded = 0;
+	if (rounded > 255) rounded = 255;
+	var text = rounded.toString(16);
+	return text.length === 1 ? "0" + text : text;
+}
+
+function mixHex(a, b, t) {
+	var pa = hexToRgb(a), pb = hexToRgb(b);
+	return "#" +
+		toHexComponent(pa[0] + (pb[0] - pa[0]) * t) +
+		toHexComponent(pa[1] + (pb[1] - pa[1]) * t) +
+		toHexComponent(pa[2] + (pb[2] - pa[2]) * t);
+}
+
+function strokeColorOf(style) {
+	var name = style.color || "black";
+	if (name === "white") return COLORS.black;
+	return COLORS[name] || COLORS.black;
+}
+
+function fillColorOf(style) {
+	if (!style.isFilled) return "none";
+	var name = style.color || "black";
+	if (name === "white") return "#fefefe";
+	return mixHex(COLORS[name] || COLORS.black, CANVAS_COLOR, 0.82);
+}
+
+// ---------------------------------------------------------------------------
+// Geometry
+// ---------------------------------------------------------------------------
+
+function dist(a, b) {
+	var dx = b[0] - a[0], dy = b[1] - a[1];
+	return Math.sqrt(dx * dx + dy * dy);
+}
+
+function add(a, b) {
+	return [a[0] + b[0], a[1] + b[1]];
+}
+
+function sub(a, b) {
+	return [a[0] - b[0], a[1] - b[1]];
+}
+
+function mul(a, scale) {
+	return [a[0] * scale, a[1] * scale];
+}
+
+function midpoint(a, b) {
+	return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}
+
+function unit(v) {
+	var length = Math.sqrt(v[0] * v[0] + v[1] * v[1]);
+	return length > 1e-9 ? [v[0] / length, v[1] / length] : [0, 0];
+}
+
+function rotateVector(v, angle) {
+	if (!angle) return v;
+	var cos = Math.cos(angle), sin = Math.sin(angle);
+	return [v[0] * cos - v[1] * sin, v[0] * sin + v[1] * cos];
+}
+
+function rotatePoint(p, center, angle) {
+	if (!angle) return p;
+	var cos = Math.cos(angle), sin = Math.sin(angle);
+	var dx = p[0] - center[0], dy = p[1] - center[1];
+	return [center[0] + dx * cos - dy * sin, center[1] + dx * sin + dy * cos];
+}
+
+function boundsFromPoints(points) {
+	if (!points || !points.length) {
+		return {minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0};
+	}
+	var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+	for (var i = 0; i < points.length; i++) {
+		var p = points[i];
+		if (p[0] < minX) minX = p[0];
+		if (p[0] > maxX) maxX = p[0];
+		if (p[1] < minY) minY = p[1];
+		if (p[1] > maxY) maxY = p[1];
+	}
+	return {minX: minX, minY: minY, maxX: maxX, maxY: maxY, width: maxX - minX, height: maxY - minY};
+}
+
+function unionBounds(a, b) {
+	var minX = Math.min(a.minX, b.minX), minY = Math.min(a.minY, b.minY);
+	var maxX = Math.max(a.maxX, b.maxX), maxY = Math.max(a.maxY, b.maxY);
+	return {minX: minX, minY: minY, maxX: maxX, maxY: maxY, width: maxX - minX, height: maxY - minY};
+}
+
+function expandBounds(bounds, amount) {
+	return {
+		minX: bounds.minX - amount,
+		minY: bounds.minY - amount,
+		maxX: bounds.maxX + amount,
+		maxY: bounds.maxY + amount,
+		width: bounds.width + amount * 2,
+		height: bounds.height + amount * 2
+	};
+}
+
+function centerOfBounds(bounds) {
+	return [(bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2];
+}
+
+function rectCorners(x, y, w, h) {
+	return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+}
+
+function rotatedRectBounds(x, y, w, h, rotation) {
+	if (!rotation) {
+		return {minX: x, minY: y, maxX: x + w, maxY: y + h, width: w, height: h};
+	}
+	var center = [x + w / 2, y + h / 2];
+	return boundsFromPoints(rectCorners(x, y, w, h).map(function(corner) {
+		return rotatePoint(corner, center, rotation);
+	}));
+}
+
+function pointOf(shape) {
+	return Array.isArray(shape.point) ? shape.point : [0, 0];
+}
+
+function sizeOf(shape) {
+	return Array.isArray(shape.size) ? shape.size : [0, 0];
+}
+
+function circleFromThreePoints(a, b, c) {
+	var ax = a[0], ay = a[1], bx = b[0], by = b[1], cx = c[0], cy = c[1];
+	var d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+	if (Math.abs(d) < 1e-6) return null;
+	var a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+	var ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+	var uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+	return [ux, uy, Math.sqrt((ax - ux) * (ax - ux) + (ay - uy) * (ay - uy))];
+}
+
+function computeArcDelta(circle, start, end, bend) {
+	var cx = circle[0], cy = circle[1];
+	var a0 = Math.atan2(start[1] - cy, start[0] - cx);
+	var a1 = Math.atan2(end[1] - cy, end[0] - cx);
+	var ab = Math.atan2(bend[1] - cy, bend[0] - cx);
+	var twoPi = Math.PI * 2;
+	var clockwise = ((a1 - a0) % twoPi + twoPi) % twoPi;
+	if (clockwise < 1e-9) clockwise = twoPi;
+	var clockwiseToBend = ((ab - a0) % twoPi + twoPi) % twoPi;
+	return {a0: a0, delta: clockwiseToBend <= clockwise ? clockwise : clockwise - twoPi};
+}
+
+function arcPoint(geo, t) {
+	var circle = geo.circle;
+	var angle = geo.arc.a0 + geo.arc.delta * t;
+	return [circle[0] + circle[2] * Math.cos(angle), circle[1] + circle[2] * Math.sin(angle)];
+}
+
+function rayBoxDistance(origin, direction, box) {
+	var tMin = -Infinity, tMax = Infinity;
+	var origins = [origin[0], origin[1]];
+	var dirs = [direction[0], direction[1]];
+	var mins = [box.minX, box.minY];
+	var maxs = [box.maxX, box.maxY];
+	for (var axis = 0; axis < 2; axis++) {
+		if (Math.abs(dirs[axis]) < 1e-9) {
+			if (origins[axis] < mins[axis] || origins[axis] > maxs[axis]) return null;
+			continue;
+		}
+		var t1 = (mins[axis] - origins[axis]) / dirs[axis];
+		var t2 = (maxs[axis] - origins[axis]) / dirs[axis];
+		if (t1 > t2) {
+			var swap = t1;
+			t1 = t2;
+			t2 = swap;
+		}
+		if (t1 > tMin) tMin = t1;
+		if (t2 < tMax) tMax = t2;
+		if (tMin > tMax) return null;
+	}
+	if (tMax < 0) return null;
+	return tMin >= 0 ? tMin : tMax;
+}
+
+// ---------------------------------------------------------------------------
+// Text measurement
+// ---------------------------------------------------------------------------
+
+function measureTextShape(shape, doc) {
+	var style = styleOf(shape);
+	var fontSize = fontSizeOf(style);
+	var lines = String(shape.text == null ? "" : shape.text).split(/\r\n|\r|\n/);
+	var width = 0;
+	var ctx = null;
+	try {
+		if (doc && doc.createElement) {
+			var canvas = doc.createElement("canvas");
+			ctx = canvas && canvas.getContext ? canvas.getContext("2d") : null;
+		}
+	} catch (error) {
+		ctx = null;
+	}
+	if (ctx) {
+		ctx.font = "500 " + fontSize + "px " + fontFamilyOf(style);
+		for (var i = 0; i < lines.length; i++) {
+			var measured = ctx.measureText(lines[i]).width;
+			if (measured > width) width = measured;
+		}
+	} else {
+		for (var j = 0; j < lines.length; j++) {
+			var estimate = lines[j].length * fontSize * 0.6;
+			if (estimate > width) width = estimate;
+		}
+	}
+	var lineHeight = fontSize;
+	var padding = 4;
+	return {
+		lines: lines,
+		width: Math.max(8, width + padding * 2),
+		height: Math.max(8, lines.length * lineHeight + padding * 2),
+		fontSize: fontSize,
+		lineHeight: lineHeight,
+		padding: padding
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Shape bounds (unrotated world box, used for views and binding targets)
+// ---------------------------------------------------------------------------
+
+function unrotatedBoundsOf(shape, doc) {
+	if (!shape) return null;
+	var point = pointOf(shape);
+	var x = Number(point[0]) || 0, y = Number(point[1]) || 0;
+	switch (shape.type) {
+		case "rectangle":
+		case "triangle":
+		case "image":
+		case "sticky": {
+			var size = sizeOf(shape);
+			var w = Math.max(0, Number(size[0]) || 0), h = Math.max(0, Number(size[1]) || 0);
+			return {minX: x, minY: y, maxX: x + w, maxY: y + h, width: w, height: h};
+		}
+		case "ellipse": {
+			var radius = Array.isArray(shape.radius) ? shape.radius : [0, 0];
+			var rx = Math.max(0, Number(radius[0]) || 0), ry = Math.max(0, Number(radius[1]) || 0);
+			return {minX: x, minY: y, maxX: x + rx * 2, maxY: y + ry * 2, width: rx * 2, height: ry * 2};
+		}
+		case "text": {
+			var metrics = measureTextShape(shape, doc);
+			return {minX: x, minY: y, maxX: x + metrics.width, maxY: y + metrics.height, width: metrics.width, height: metrics.height};
+		}
+		case "draw": {
+			var raw = Array.isArray(shape.points) ? shape.points : [];
+			if (!raw.length) return null;
+			var pts = [];
+			for (var i = 0; i < raw.length; i++) {
+				if (Array.isArray(raw[i]) && raw[i].length >= 2) {
+					pts.push([(Number(raw[i][0]) || 0) + x, (Number(raw[i][1]) || 0) + y]);
+				}
+			}
+			return pts.length ? boundsFromPoints(pts) : null;
+		}
+		case "arrow":
+		case "line": {
+			var handles = shape.handles || {};
+			var startLocal = handles.start && Array.isArray(handles.start.point) ? handles.start.point : [0, 0];
+			var endLocal = handles.end && Array.isArray(handles.end.point) ? handles.end.point : [0, 0];
+			var start = [(Number(startLocal[0]) || 0) + x, (Number(startLocal[1]) || 0) + y];
+			var end = [(Number(endLocal[0]) || 0) + x, (Number(endLocal[1]) || 0) + y];
+			var bendLocal = handles.bend && Array.isArray(handles.bend.point) ? handles.bend.point : null;
+			var bend = bendLocal ? [(Number(bendLocal[0]) || 0) + x, (Number(bendLocal[1]) || 0) + y] : midpoint(start, end);
+			if (dist(bend, midpoint(start, end)) < 1) return boundsFromPoints([start, end]);
+			var circle = circleFromThreePoints(start, end, bend);
+			if (!circle) return boundsFromPoints([start, end]);
+			var arc = computeArcDelta(circle, start, end, bend);
+			var samples = [];
+			for (var k = 0; k <= 12; k++) {
+				var angle = arc.a0 + arc.delta * (k / 12);
+				samples.push([circle[0] + circle[2] * Math.cos(angle), circle[1] + circle[2] * Math.sin(angle)]);
+			}
+			return boundsFromPoints(samples);
+		}
+	}
+	return null;
+}
+
+// ---------------------------------------------------------------------------
+// Arrow / line geometry, with endpoints snapped to bound shapes
+// ---------------------------------------------------------------------------
+
+function snapToTarget(info, origin, direction, doc) {
+	var target = info.target;
+	var rotation = info.rotation || 0;
+	var bounds = unrotatedBoundsOf(target, doc);
+	if (!bounds) return null;
+	var center = centerOfBounds(bounds);
+	var localOrigin = rotatePoint(origin, center, -rotation);
+	var localDirection = rotateVector(direction, -rotation);
+	if (target.type === "ellipse") {
+		var radius = Array.isArray(target.radius) ? target.radius : [bounds.width / 2, bounds.height / 2];
+		var rx = Math.max(0, Number(radius[0]) || 0) + info.expandBy;
+		var ry = Math.max(0, Number(radius[1]) || 0) + info.expandBy;
+		if (rx <= 0 || ry <= 0) return null;
+		var ox = localOrigin[0] - center[0], oy = localOrigin[1] - center[1];
+		var a = (localDirection[0] * localDirection[0]) / (rx * rx) + (localDirection[1] * localDirection[1]) / (ry * ry);
+		if (a < 1e-12) return null;
+		var b = 2 * (ox * localDirection[0] / (rx * rx) + oy * localDirection[1] / (ry * ry));
+		var c = (ox * ox) / (rx * rx) + (oy * oy) / (ry * ry) - 1;
+		var discriminant = b * b - 4 * a * c;
+		if (discriminant < 0) return null;
+		var root = Math.sqrt(discriminant);
+		var t1 = (-b - root) / (2 * a), t2 = (-b + root) / (2 * a);
+		var t = t1 >= 0 ? t1 : (t2 >= 0 ? t2 : null);
+		if (t === null) return null;
+		return add(localOrigin, mul(localDirection, t));
+	}
+	var box = expandBounds(bounds, info.expandBy);
+	var hit = rayBoxDistance(localOrigin, localDirection, box);
+	if (hit === null) return null;
+	return add(localOrigin, mul(localDirection, hit));
+}
+
+function resolveArrowGeometry(page, shape, doc) {
+	var base = pointOf(shape);
+	var bx = Number(base[0]) || 0, by = Number(base[1]) || 0;
+	var handles = shape.handles || {};
+	var startHandle = handles.start || {};
+	var endHandle = handles.end || {};
+	var startLocal = Array.isArray(startHandle.point) ? startHandle.point : [0, 0];
+	var endLocal = Array.isArray(endHandle.point) ? endHandle.point : [0, 0];
+	var storedStart = [bx + (Number(startLocal[0]) || 0), by + (Number(startLocal[1]) || 0)];
+	var storedEnd = [bx + (Number(endLocal[0]) || 0), by + (Number(endLocal[1]) || 0)];
+	var bindings = {};
+	["start", "end"].forEach(function(key) {
+		var handle = handles[key];
+		if (!handle || !handle.bindingId || !page || !page.bindings) return;
+		var binding = page.bindings[handle.bindingId];
+		if (!binding || !page.shapes) return;
+		var target = page.shapes[binding.toId];
+		if (!target || target.id === shape.id) return;
+		var bounds = unrotatedBoundsOf(target, doc);
+		if (!bounds) return;
+		var expanded = expandBounds(bounds, BINDING_DISTANCE);
+		var normalized = Array.isArray(binding.point) ? binding.point : [0.5, 0.5];
+		var rotated = rotatePoint(
+			[Number(normalized[0]) || 0.5, Number(normalized[1]) || 0.5],
+			[0.5, 0.5],
+			Number(target.rotation) || 0
+		);
+		var anchor = [expanded.minX + expanded.width * rotated[0], expanded.minY + expanded.height * rotated[1]];
+		var hasDecoration = !!(shape.decorations && shape.decorations[key] !== undefined);
+		bindings[key] = {
+			target: target,
+			rotation: Number(target.rotation) || 0,
+			anchor: anchor,
+			expandBy: hasDecoration ? (typeof binding.distance === "number" ? binding.distance : 0) : 0
+		};
+	});
+	var points = {start: storedStart, end: storedEnd};
+	if (bindings.start) points.start = bindings.start.anchor;
+	if (bindings.end) points.end = bindings.end.anchor;
+	for (var pass = 0; pass < 2; pass++) {
+		for (var side = 0; side < 2; side++) {
+			var key = side === 0 ? "start" : "end";
+			var otherKey = side === 0 ? "end" : "start";
+			var info = bindings[key];
+			if (!info) continue;
+			var direction = unit(sub(info.anchor, points[otherKey]));
+			if (direction[0] === 0 && direction[1] === 0) {
+				points[key] = info.anchor;
+				continue;
+			}
+			var hit = snapToTarget(info, points[otherKey], direction, doc);
+			points[key] = hit || info.anchor;
+		}
+	}
+	var start = points.start, end = points.end;
+	var bendLocalHandle = handles.bend && Array.isArray(handles.bend.point) ? handles.bend.point : null;
+	var bend = bendLocalHandle ? [bx + (Number(bendLocalHandle[0]) || 0), by + (Number(bendLocalHandle[1]) || 0)] : midpoint(start, end);
+	var d = dist(start, end);
+	var centre = midpoint(start, end);
+	var straight = d < 1e-6 || dist(bend, centre) < 1;
+	var geo = {start: start, end: end, bend: bend, straight: straight, dist: d};
+	if (!straight) {
+		var circle = circleFromThreePoints(start, end, bend);
+		if (!circle) {
+			geo.straight = true;
+			geo.bend = centre;
+		} else {
+			geo.circle = circle;
+			geo.arc = computeArcDelta(circle, start, end, bend);
+			geo.length = circle[2] * Math.abs(geo.arc.delta);
+		}
+	}
+	if (geo.straight) {
+		geo.bend = centre;
+		geo.length = d;
+		geo.samplePoints = [start, end];
+	} else {
+		geo.samplePoints = [];
+		for (var i = 0; i < 20; i++) geo.samplePoints.push(arcPoint(geo, i / 19));
+	}
+	geo.bounds = boundsFromPoints(geo.samplePoints);
+	return geo;
+}
+
+function straightHeadPath(tip, away, radius) {
+	var back = unit(sub(away, tip));
+	if (back[0] === 0 && back[1] === 0) back = [1, 0];
+	var base = add(tip, mul(back, radius));
+	var left = rotatePoint(base, tip, Math.PI / 6);
+	var right = rotatePoint(base, tip, -Math.PI / 6);
+	return "M " + fmt(left[0]) + " " + fmt(left[1]) +
+		" L " + fmt(tip[0]) + " " + fmt(tip[1]) +
+		" L " + fmt(right[0]) + " " + fmt(right[1]);
+}
+
+// ---------------------------------------------------------------------------
+// Element builders
+// ---------------------------------------------------------------------------
+
+function createLabel(doc, text, x, y, style) {
+	var lines = String(text).split(/\r\n|\r|\n/);
+	var fontSize = fontSizeOf(style);
+	var lineHeight = fontSize * 1.1;
+	var first = y - ((lines.length - 1) * lineHeight) / 2;
+	var elements = [];
+	for (var i = 0; i < lines.length; i++) {
+		var el = svgEl(doc, "text", {
+			x: fmt(x),
+			y: fmt(first + i * lineHeight),
+			"text-anchor": "middle",
+			"dominant-baseline": "central",
+			"font-size": fmt(fontSize),
+			"font-family": fontFamilyOf(style),
+			"font-weight": "500",
+			fill: strokeColorOf(style),
+			"xml:space": "preserve"
+		});
+		el.style.whiteSpace = "pre";
+		el.textContent = lines[i];
+		elements.push(el);
+	}
+	return elements;
+}
+
+function growMount(doc, defs, clipId, box, margin, rotation, center, populate) {
+	var wrapper = svgEl(doc, "g");
+	var clipPath = svgEl(doc, "clipPath", {id: clipId, clipPathUnits: "userSpaceOnUse"});
+	var clipRect = svgEl(doc, "rect", {x: fmt(box.minX), y: fmt(box.minY), width: "0", height: "0"});
+	clipPath.appendChild(clipRect);
+	defs.appendChild(clipPath);
+	wrapper.setAttribute("clip-path", "url(#" + clipId + ")");
+	var inner = svgEl(doc, "g");
+	if (rotation) {
+		inner.setAttribute("transform", "rotate(" + fmt(rotation * 180 / Math.PI) + " " + fmt(center[0]) + " " + fmt(center[1]) + ")");
+	}
+	populate(inner);
+	wrapper.appendChild(inner);
+	var fullWidth = box.width + margin;
+	var fullHeight = box.height + margin;
+	var clipped = true;
+	return {
+		root: wrapper,
+		apply: function(p) {
+			var full = p >= 1;
+			var scale = full ? 1 : p;
+			clipRect.setAttribute("width", fmt(fullWidth * scale));
+			clipRect.setAttribute("height", fmt(fullHeight * scale));
+			if (full && clipped) {
+				wrapper.removeAttribute("clip-path");
+				clipped = false;
+			} else if (!full && !clipped) {
+				wrapper.setAttribute("clip-path", "url(#" + clipId + ")");
+				clipped = true;
+			}
+		}
+	};
+}
+
+function buildShapeBoxItem(shape, assets) {
+	var type = shape.type;
+	var style = styleOf(shape);
+	var point = pointOf(shape);
+	var x = Number(point[0]) || 0, y = Number(point[1]) || 0;
+	var size = sizeOf(shape);
+	var w = Math.max(0, Number(size[0]) || 0), h = Math.max(0, Number(size[1]) || 0);
+	var rotation = Number(shape.rotation) || 0;
+	var src = null;
+	if (type === "image") {
+		var assetId = shape.assetId || (shape.props && shape.props.assetId);
+		var asset = assetId && assets ? assets[assetId] : null;
+		src = asset && asset.src;
+		if (!src) return null;
+	}
+	var box = rotatedRectBounds(x, y, w, h, rotation);
+	var center = [x + w / 2, y + h / 2];
+	var sw = lineWidthOf(style);
+	var margin = sw + 4;
+	var stroke = strokeColorOf(style);
+	var fill = fillColorOf(style);
+	var label = type !== "image" && shape.label ? String(shape.label) : "";
+	var labelPoint = Array.isArray(shape.labelPoint) ? shape.labelPoint : [0.5, 0.5];
+	return {
+		type: type,
+		weight: Math.max(80, box.width + box.height),
+		box: box,
+		mount: function(doc, defs, clipId) {
+			return growMount(doc, defs, clipId, box, margin, rotation, center, function(inner) {
+				if (type === "image") {
+					var image = svgEl(doc, "image", {
+						x: fmt(x), y: fmt(y), width: fmt(w), height: fmt(h),
+						preserveAspectRatio: "none"
+					});
+					image.setAttribute("href", src);
+					if (image.setAttributeNS) image.setAttributeNS(XLINK_NS, "xlink:href", src);
+					inner.appendChild(image);
+				} else if (type === "triangle") {
+					var polygon = svgEl(doc, "polygon", {
+						points: fmt(x + w / 2) + "," + fmt(y) + " " + fmt(x + w) + "," + fmt(y + h) + " " + fmt(x) + "," + fmt(y + h),
+						fill: fill, stroke: stroke, "stroke-width": fmt(sw), "stroke-linejoin": "round"
+					});
+					inner.appendChild(polygon);
+				} else {
+					var rect = svgEl(doc, "rect", {
+						x: fmt(x + sw / 2), y: fmt(y + sw / 2),
+						width: fmt(Math.max(0, w - sw)), height: fmt(Math.max(0, h - sw)),
+						rx: fmt(Math.min(4, Math.max(0, (w - sw) / 2), Math.max(0, (h - sw) / 2))),
+						fill: fill, stroke: stroke, "stroke-width": fmt(sw), "stroke-linejoin": "round"
+					});
+					inner.appendChild(rect);
+				}
+				if (label) {
+					createLabel(doc, label, x + labelPoint[0] * w, y + labelPoint[1] * h, style).forEach(function(el) {
+						inner.appendChild(el);
+					});
+				}
+			});
+		}
+	};
+}
+
+function buildEllipseItem(shape) {
+	var style = styleOf(shape);
+	var point = pointOf(shape);
+	var x = Number(point[0]) || 0, y = Number(point[1]) || 0;
+	var radius = Array.isArray(shape.radius) ? shape.radius : [0, 0];
+	var rx = Math.max(0, Number(radius[0]) || 0), ry = Math.max(0, Number(radius[1]) || 0);
+	var cx = x + rx, cy = y + ry;
+	var rotation = Number(shape.rotation) || 0;
+	var box;
+	if (rotation) {
+		var cos = Math.cos(rotation), sin = Math.sin(rotation);
+		var extentX = Math.sqrt(rx * rx * cos * cos + ry * ry * sin * sin);
+		var extentY = Math.sqrt(rx * rx * sin * sin + ry * ry * cos * cos);
+		box = {minX: cx - extentX, minY: cy - extentY, maxX: cx + extentX, maxY: cy + extentY, width: extentX * 2, height: extentY * 2};
+	} else {
+		box = {minX: x, minY: y, maxX: x + rx * 2, maxY: y + ry * 2, width: rx * 2, height: ry * 2};
+	}
+	var sw = lineWidthOf(style);
+	var margin = sw + 4;
+	var stroke = strokeColorOf(style);
+	var fill = fillColorOf(style);
+	var label = shape.label ? String(shape.label) : "";
+	var labelPoint = Array.isArray(shape.labelPoint) ? shape.labelPoint : [0.5, 0.5];
+	return {
+		type: "ellipse",
+		weight: Math.max(80, box.width + box.height),
+		box: box,
+		mount: function(doc, defs, clipId) {
+			return growMount(doc, defs, clipId, box, margin, rotation, [cx, cy], function(inner) {
+				var ellipse = svgEl(doc, "ellipse", {
+					cx: fmt(cx), cy: fmt(cy),
+					rx: fmt(Math.max(0, rx - sw / 2)), ry: fmt(Math.max(0, ry - sw / 2)),
+					fill: fill, stroke: stroke, "stroke-width": fmt(sw)
+				});
+				inner.appendChild(ellipse);
+				if (label) {
+					createLabel(doc, label, x + labelPoint[0] * rx * 2, y + labelPoint[1] * ry * 2, style).forEach(function(el) {
+						inner.appendChild(el);
+					});
+				}
+			});
+		}
+	};
+}
+
+function buildTextItem(shape, doc) {
+	var style = styleOf(shape);
+	var point = pointOf(shape);
+	var x = Number(point[0]) || 0, y = Number(point[1]) || 0;
+	var metrics = measureTextShape(shape, doc);
+	var rotation = Number(shape.rotation) || 0;
+	var localBox = {minX: x, minY: y, maxX: x + metrics.width, maxY: y + metrics.height, width: metrics.width, height: metrics.height};
+	var box = rotatedRectBounds(x, y, metrics.width, metrics.height, rotation);
+	var center = centerOfBounds(localBox);
+	var totalChars = 0;
+	metrics.lines.forEach(function(line) { totalChars += line.length; });
+	var stroke = strokeColorOf(style);
+	var family = fontFamilyOf(style);
+	var fontSize = metrics.fontSize;
+	var lineHeight = metrics.lineHeight;
+	var padding = metrics.padding;
+	return {
+		type: "text",
+		weight: Math.max(80, totalChars * 28),
+		box: box,
+		mount: function(doc) {
+			var root = svgEl(doc, "g");
+			if (rotation) {
+				root.setAttribute("transform", "rotate(" + fmt(rotation * 180 / Math.PI) + " " + fmt(center[0]) + " " + fmt(center[1]) + ")");
+			}
+			var textEls = metrics.lines.map(function(line, index) {
+				var el = svgEl(doc, "text", {
+					x: fmt(x + padding),
+					y: fmt(y + padding + index * lineHeight),
+					"font-size": fmt(fontSize),
+					"font-family": family,
+					"font-weight": "500",
+					fill: stroke,
+					"dominant-baseline": "text-before-edge",
+					"xml:space": "preserve"
+				});
+				el.style.whiteSpace = "pre";
+				el.textContent = "";
+				root.appendChild(el);
+				return el;
+			});
+			var lastVisible = -1;
+			return {
+				root: root,
+				apply: function(p) {
+					var visible = p >= 1 ? totalChars : Math.floor(p * totalChars);
+					if (visible === lastVisible) return;
+					lastVisible = visible;
+					var remaining = visible;
+					for (var i = 0; i < metrics.lines.length; i++) {
+						var line = metrics.lines[i];
+						var take = Math.min(line.length, remaining);
+						textEls[i].textContent = line.slice(0, take);
+						remaining -= take;
+					}
+				}
+			};
+		}
+	};
+}
+
+function smoothPath(points) {
+	if (points.length === 1) {
+		return "M " + fmt(points[0][0]) + " " + fmt(points[0][1]) +
+			" L " + fmt(points[0][0] + 0.01) + " " + fmt(points[0][1]);
+	}
+	var d = "M " + fmt(points[0][0]) + " " + fmt(points[0][1]);
+	for (var i = 1; i < points.length - 1; i++) {
+		var mid = midpoint(points[i], points[i + 1]);
+		d += " Q " + fmt(points[i][0]) + " " + fmt(points[i][1]) + " " + fmt(mid[0]) + " " + fmt(mid[1]);
+	}
+	var last = points[points.length - 1];
+	return d + " L " + fmt(last[0]) + " " + fmt(last[1]);
+}
+
+function buildDrawItem(shape) {
+	var style = styleOf(shape);
+	var point = pointOf(shape);
+	var raw = Array.isArray(shape.points) ? shape.points : [];
+	if (!raw.length) return null;
+	var x = Number(point[0]) || 0, y = Number(point[1]) || 0;
+	var pts = [];
+	for (var i = 0; i < raw.length; i++) {
+		var p = raw[i];
+		if (Array.isArray(p) && p.length >= 2) {
+			pts.push([(Number(p[0]) || 0) + x, (Number(p[1]) || 0) + y]);
+		}
+	}
+	if (!pts.length) return null;
+	var rotation = Number(shape.rotation) || 0;
+	if (rotation) {
+		var center = centerOfBounds(boundsFromPoints(pts));
+		pts = pts.map(function(q) { return rotatePoint(q, center, rotation); });
+	}
+	var box = boundsFromPoints(pts);
+	var length = 0;
+	for (var j = 1; j < pts.length; j++) length += dist(pts[j - 1], pts[j]);
+	var pathData = smoothPath(pts);
+	var sw = lineWidthOf(style);
+	var stroke = strokeColorOf(style);
+	return {
+		type: "draw",
+		weight: Math.max(60, length),
+		box: box,
+		mount: function(doc) {
+			var el = svgEl(doc, "path", {
+				d: pathData, fill: "none", stroke: stroke, "stroke-width": fmt(sw),
+				"stroke-linecap": "round", "stroke-linejoin": "round"
+			});
+			return {
+				root: el,
+				apply: function(p) {
+					if (p >= 1 || length <= 0) {
+						el.setAttribute("stroke-dasharray", "none");
+						el.setAttribute("stroke-dashoffset", "0");
+					} else {
+						el.setAttribute("stroke-dasharray", fmt(length) + " " + fmt(length));
+						el.setAttribute("stroke-dashoffset", fmt(length * (1 - p)));
+					}
+				}
+			};
+		}
+	};
+}
+
+function buildArrowItem(shape, page, doc) {
+	var style = styleOf(shape);
+	var geo = resolveArrowGeometry(page, shape, doc);
+	if (!geo) return null;
+	var rotation = Number(shape.rotation) || 0;
+	var center = centerOfBounds(geo.bounds);
+	var box = rotation ? boundsFromPoints(geo.samplePoints.map(function(p) {
+		return rotatePoint(p, center, rotation);
+	})) : geo.bounds;
+	var sw = lineWidthOf(style);
+	var stroke = strokeColorOf(style);
+	var headLength = Math.min(geo.dist / 3, strokeWidthOf(style) * 8);
+	var decorations = shape.decorations || {};
+	var hasStartHead = !!decorations.start;
+	var hasEndHead = !!decorations.end;
+	var shaftData, startHeadData = null, endHeadData = null;
+	if (geo.straight) {
+		shaftData = "M " + fmt(geo.start[0]) + " " + fmt(geo.start[1]) + " L " + fmt(geo.end[0]) + " " + fmt(geo.end[1]);
+		if (hasStartHead) startHeadData = straightHeadPath(geo.start, geo.end, headLength);
+		if (hasEndHead) endHeadData = straightHeadPath(geo.end, geo.start, headLength);
+	} else {
+		var circle = geo.circle;
+		shaftData = "M " + fmt(geo.start[0]) + " " + fmt(geo.start[1]) +
+			" A " + fmt(circle[2]) + " " + fmt(circle[2]) + " 0 " +
+			(Math.abs(geo.arc.delta) > Math.PI ? "1" : "0") + " " + (geo.arc.delta > 0 ? "1" : "0") + " " +
+			fmt(geo.end[0]) + " " + fmt(geo.end[1]);
+		if (hasStartHead) startHeadData = straightHeadPath(geo.start, arcPoint(geo, 0.02), headLength);
+		if (hasEndHead) endHeadData = straightHeadPath(geo.end, arcPoint(geo, 0.98), headLength);
+	}
+	var length = geo.length;
+	var label = shape.label ? String(shape.label) : "";
+	return {
+		type: shape.type,
+		weight: Math.max(80, length),
+		box: box,
+		mount: function(doc) {
+			var root = svgEl(doc, "g");
+			if (rotation) {
+				root.setAttribute("transform", "rotate(" + fmt(rotation * 180 / Math.PI) + " " + fmt(center[0]) + " " + fmt(center[1]) + ")");
+			}
+			var shaft = svgEl(doc, "path", {
+				d: shaftData, fill: "none", stroke: stroke, "stroke-width": fmt(sw),
+				"stroke-linecap": "round", "stroke-linejoin": "round"
+			});
+			root.appendChild(shaft);
+			var startHead = null, endHead = null;
+			if (startHeadData) {
+				startHead = svgEl(doc, "path", {
+					d: startHeadData, fill: "none", stroke: stroke, "stroke-width": fmt(sw),
+					"stroke-linecap": "round", "stroke-linejoin": "round", opacity: "0"
+				});
+				root.appendChild(startHead);
+			}
+			if (endHeadData) {
+				endHead = svgEl(doc, "path", {
+					d: endHeadData, fill: "none", stroke: stroke, "stroke-width": fmt(sw),
+					"stroke-linecap": "round", "stroke-linejoin": "round", opacity: "0"
+				});
+				root.appendChild(endHead);
+			}
+			var labelEls = label ? createLabel(doc, label, geo.bend[0], geo.bend[1], style) : [];
+			labelEls.forEach(function(el) {
+				el.setAttribute("opacity", "0");
+				root.appendChild(el);
+			});
+			return {
+				root: root,
+				apply: function(p) {
+					var full = p >= 1;
+					if (full || length <= 0) {
+						shaft.setAttribute("stroke-dasharray", "none");
+						shaft.setAttribute("stroke-dashoffset", "0");
+					} else {
+						shaft.setAttribute("stroke-dasharray", fmt(length) + " " + fmt(length));
+						shaft.setAttribute("stroke-dashoffset", fmt(length * (1 - p)));
+					}
+					if (startHead) startHead.setAttribute("opacity", fmt(full ? 1 : clamp01(p * 10)));
+					if (endHead) endHead.setAttribute("opacity", fmt(full ? 1 : clamp01((p - 0.85) / 0.15)));
+					if (labelEls.length) {
+						var opacity = full ? 1 : clamp01((p - 0.8) / 0.2);
+						labelEls.forEach(function(el) { el.setAttribute("opacity", fmt(opacity)); });
+					}
+				}
+			};
+		}
+	};
+}
+
+// ---------------------------------------------------------------------------
+// Page selection and scene assembly
+// ---------------------------------------------------------------------------
+
+function orderedPages(documentObj) {
+	var pages = documentObj && documentObj.pages;
+	if (!pages || typeof pages !== "object") return [];
+	var entries = [];
+	Object.keys(pages).forEach(function(id, index) {
+		var page = pages[id] || {};
+		entries.push({
+			id: id,
+			page: page,
+			index: index,
+			childIndex: typeof page.childIndex === "number" ? page.childIndex : 0
+		});
+	});
+	entries.sort(function(a, b) {
+		if (a.childIndex !== b.childIndex) return a.childIndex - b.childIndex;
+		return a.index - b.index;
+	});
+	return entries;
+}
+
+function pickPage(documentObj, selector) {
+	var pages = orderedPages(documentObj);
+	var trimmed = String(selector == null ? "" : selector).trim();
+	if (!trimmed) return pages.length ? pages[0].page : null;
+	if (/^\d+$/.test(trimmed)) {
+		var pageNumber = parseInt(trimmed, 10);
+		return pageNumber >= 1 && pageNumber <= pages.length ? pages[pageNumber - 1].page : null;
+	}
+	for (var i = 0; i < pages.length; i++) {
+		if (pages[i].id === trimmed) return pages[i].page;
+	}
+	for (var j = 0; j < pages.length; j++) {
+		if (pages[j].page && pages[j].page.name === trimmed) return pages[j].page;
+	}
+	return null;
+}
+
+function buildScene(documentObj, page, doc) {
+	var shapes = page && page.shapes ? page.shapes : {};
+	var assets = documentObj.assets || {};
+	var entries = [];
+	Object.keys(shapes).forEach(function(id, index) {
+		var shape = shapes[id];
+		if (!shape || typeof shape !== "object") return;
+		entries.push({
+			shape: shape,
+			index: index,
+			childIndex: typeof shape.childIndex === "number" ? shape.childIndex : 0
+		});
+	});
+	entries.sort(function(a, b) {
+		if (a.childIndex !== b.childIndex) return a.childIndex - b.childIndex;
+		return a.index - b.index;
+	});
+	var items = [];
+	entries.forEach(function(entry) {
+		var shape = entry.shape;
+		var item = null;
+		switch (shape.type) {
+			case "rectangle":
+			case "image":
+			case "triangle":
+				item = buildShapeBoxItem(shape, assets);
+				break;
+			case "ellipse":
+				item = buildEllipseItem(shape);
+				break;
+			case "text":
+				item = buildTextItem(shape, doc);
+				break;
+			case "draw":
+				item = buildDrawItem(shape);
+				break;
+			case "arrow":
+			case "line":
+				item = buildArrowItem(shape, page, doc);
+				break;
+			default:
+				item = null; // stickies, group wrappers and unknown types are not animated
+				break;
+		}
+		if (item) items.push(item);
+	});
+	if (!items.length) return null;
+	return {items: items};
+}
+
+function sceneViewBox(items) {
+	var bounds = null;
+	items.forEach(function(item) {
+		bounds = bounds ? unionBounds(bounds, item.box) : item.box;
+	});
+	return {
+		x: bounds.minX - CANVAS_PADDING,
+		y: bounds.minY - CANVAS_PADDING,
+		width: bounds.width + CANVAS_PADDING * 2,
+		height: bounds.height + CANVAS_PADDING * 2
+	};
+}
+
+function scheduleItems(items, totalMs) {
+	var totalWeight = 0;
+	items.forEach(function(item) {
+		item.weight = Math.max(1, item.weight);
+		totalWeight += item.weight;
+	});
+	var cursor = 0;
+	for (var i = 0; i < items.length; i++) {
+		var item = items[i];
+		var duration = totalMs * (item.weight / totalWeight);
+		item.start = i === 0 ? 0 : Math.max(0, cursor - duration * 0.2);
+		item.duration = duration;
+		cursor = item.start + duration;
+	}
+	return cursor;
+}
+
+// ---------------------------------------------------------------------------
+// Widget
+// ---------------------------------------------------------------------------
+
+var WbAnimateWidget = function(parseTreeNode, options) {
+	this.initialise(parseTreeNode, options);
+};
+
+WbAnimateWidget.prototype = new Widget();
+
+WbAnimateWidget.prototype.execute = function() {
+	var boardTitle = this.getAttribute("board", "");
+	if (!boardTitle) boardTitle = this.getAttribute("tiddler", "");
+	if (!boardTitle) boardTitle = this.getVariable("currentTiddler", "");
+	if (boardTitle && boardTitle.length > 4 && boardTitle.slice(0, 2) === "[[" && boardTitle.slice(-2) === "]]") {
+		boardTitle = boardTitle.slice(2, -2);
+	}
+	this.boardTitle = boardTitle || "";
+	this.time = parseDuration(this.getAttribute("time"), DEFAULT_DURATION_MS);
+	this.pageSelector = this.getAttribute("page", "");
+	this.width = this.getAttribute("width", "100%");
+	this.className = this.getAttribute("class", "");
+};
+
+WbAnimateWidget.prototype.render = function(parent, nextSibling) {
+	this.parentDomNode = parent;
+	this.computeAttributes();
+	this.execute();
+	var doc = this.document;
+	var container = doc.createElement("div");
+	container.className = "lithic-wb-animate" + (this.className ? " " + this.className : "");
+	container.style.position = "relative";
+	container.style.display = "block";
+	container.style.width = this.width;
+	container.style.maxWidth = "100%";
+	container.style.overflow = "hidden";
+	container.style.borderRadius = "8px";
+	this.container = container;
+	this.instanceId = ++nextInstanceId;
+	this.items = [];
+	this.svg = null;
+	this._raf = null;
+	this._cancelRaf = null;
+	this._onClick = null;
+	this._destroyed = false;
+	this.totalMs = this.time;
+	var note = "";
+	var documentObj = null;
+	var tiddler = this.boardTitle ? this.wiki.getTiddler(this.boardTitle) : null;
+	if (!tiddler || !tiddler.fields || !tiddler.fields.text) {
+		note = "No whiteboard to animate.";
+	} else {
+		try {
+			documentObj = JSON.parse(tiddler.fields.text).document || null;
+		} catch (error) {
+			documentObj = null;
+		}
+		if (!documentObj) note = "This whiteboard could not be read.";
+	}
+	var page = null;
+	if (!note) {
+		page = pickPage(documentObj, this.pageSelector);
+		if (!page) note = "Page not found on this whiteboard.";
+	}
+	if (!note) {
+		var scene = buildScene(documentObj, page, doc);
+		if (!scene) {
+			note = "Nothing to animate on this page.";
+		} else {
+			this.items = scene.items;
+			var viewBox = sceneViewBox(scene.items);
+			this.svg = this.createSvg(doc, viewBox, scene.items);
+			container.appendChild(this.svg);
+			container.style.cursor = "pointer";
+			container.setAttribute("title", "Click to replay");
+			scheduleItems(scene.items, this.totalMs);
+		}
+	}
+	if (note) {
+		var noteNode = doc.createElement("div");
+		noteNode.style.fontStyle = "italic";
+		noteNode.style.opacity = "0.7";
+		noteNode.style.padding = "8px 4px";
+		noteNode.textContent = note;
+		container.appendChild(noteNode);
+	}
+	parent.insertBefore(container, nextSibling);
+	this.domNodes.push(container);
+	if (this.items.length) {
+		var self = this;
+		this._onClick = function() { self.startPlayback(); };
+		if (container.addEventListener) container.addEventListener("click", this._onClick);
+		this.applyAll(0);
+		this.startPlayback();
+	}
+};
+
+WbAnimateWidget.prototype.createSvg = function(doc, viewBox, items) {
+	var svg = svgEl(doc, "svg", {
+		viewBox: fmt(viewBox.x) + " " + fmt(viewBox.y) + " " + fmt(viewBox.width) + " " + fmt(viewBox.height),
+		preserveAspectRatio: "xMidYMid meet",
+		role: "img"
+	});
+	svg.setAttribute("width", "100%");
+	svg.style.display = "block";
+	svg.style.width = "100%";
+	svg.style.height = "auto";
+	svg.appendChild(svgEl(doc, "rect", {
+		x: fmt(viewBox.x), y: fmt(viewBox.y),
+		width: fmt(viewBox.width), height: fmt(viewBox.height),
+		fill: CANVAS_COLOR
+	}));
+	var defs = svgEl(doc, "defs");
+	svg.appendChild(defs);
+	var prefix = "wb-animate-" + this.instanceId + "-";
+	for (var i = 0; i < items.length; i++) {
+		var rendered = items[i].mount(doc, defs, prefix + i + "-clip");
+		items[i].apply = rendered.apply;
+		svg.appendChild(rendered.root);
+	}
+	return svg;
+};
+
+WbAnimateWidget.prototype.applyAll = function(p) {
+	for (var i = 0; i < this.items.length; i++) {
+		if (this.items[i].apply) this.items[i].apply(p);
+	}
+};
+
+WbAnimateWidget.prototype.applyAt = function(elapsedMs) {
+	for (var i = 0; i < this.items.length; i++) {
+		var item = this.items[i];
+		if (!item.apply) continue;
+		var p = item.duration > 0 ? (elapsedMs - item.start) / item.duration : 1;
+		item.apply(clamp01(p));
+	}
+};
+
+WbAnimateWidget.prototype.stopPlayback = function() {
+	if (this._raf !== null && this._cancelRaf) {
+		try { this._cancelRaf(); } catch (error) { /* already gone */ }
+	}
+	this._raf = null;
+};
+
+WbAnimateWidget.prototype.startPlayback = function() {
+	if (this._destroyed || !this.items.length) return;
+	this.stopPlayback();
+	this.applyAll(0);
+	var reduced = false;
+	try {
+		reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+	} catch (error) {
+		reduced = false;
+	}
+	if (reduced) {
+		this.applyAll(1);
+		return;
+	}
+	var self = this;
+	var win = window;
+	var raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : function(fn) {
+		return win.setTimeout(function() { fn(Date.now()); }, 16);
+	};
+	var caf = win.cancelAnimationFrame ? win.cancelAnimationFrame.bind(win) : function(handle) { win.clearTimeout(handle); };
+	this._cancelRaf = function() {
+		if (self._raf !== null) caf(self._raf);
+	};
+	var startedAt = null;
+	var endAt = 0;
+	for (var i = 0; i < this.items.length; i++) {
+		endAt = Math.max(endAt, this.items[i].start + this.items[i].duration);
+	}
+	if (endAt <= 0) endAt = this.totalMs;
+	var frame = function(now) {
+		if (self._destroyed) return;
+		var timestamp = typeof now === "number" ? now : Date.now();
+		if (startedAt === null) startedAt = timestamp;
+		var elapsed = timestamp - startedAt;
+		if (elapsed >= endAt) {
+			self.applyAll(1);
+			self._raf = null;
+			return;
+		}
+		self.applyAt(elapsed);
+		self._raf = raf(frame);
+	};
+	this._raf = raf(frame);
+};
+
+WbAnimateWidget.prototype.refresh = function(changedTiddlers) {
+	var changedAttributes = this.computeAttributes();
+	if (changedAttributes.board || changedAttributes.tiddler || changedAttributes.time || changedAttributes.page || changedAttributes.width || changedAttributes["class"] || (this.boardTitle && changedTiddlers[this.boardTitle])) {
+		this.refreshSelf();
+		return true;
+	}
+	return false;
+};
+
+WbAnimateWidget.prototype.destroy = function(options) {
+	this._destroyed = true;
+	this.stopPlayback();
+	if (this.container && this._onClick && this.container.removeEventListener) {
+		this.container.removeEventListener("click", this._onClick);
+	}
+	this._onClick = null;
+	this.container = null;
+	if (Widget.prototype.destroy) Widget.prototype.destroy.call(this, options);
+};
+
+exports["wb-animate"] = WbAnimateWidget;
+
+})();
