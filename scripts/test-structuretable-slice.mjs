@@ -318,12 +318,20 @@ function fakeElement(tag) {
     className: '',
     textContent: '',
     style: {},
+    listeners: {},
+    classList: { add() {}, remove() {} },
     appendChild(child) {
       this.children.push(child);
+      if (!this.firstChild) this.firstChild = child;
       return child;
     },
-    addEventListener() {},
+    addEventListener(type, handler) {
+      this.listeners[type] = handler;
+    },
     setAttribute() {},
+    querySelector() {
+      return null;
+    },
   };
 }
 
@@ -495,6 +503,83 @@ test('StructureTable subtitle shows filtered row counts', () => {
   widget.rows = widget.allRows;
   widget.updateSubtitle();
   assert.equal(widget._subtitleNode.textContent, '4 rows');
+});
+
+test('tableToCsv and tableToMarkdown quote and escape cells', () => {
+  const lib = loadSchemaLib(createWiki());
+  assert.equal(
+    lib.tableToCsv(['A', 'B'], [['x,y', 'say "hi"'], ['line1\nline2', 'plain']]),
+    'A,B\n"x,y","say ""hi"""\n"line1\nline2",plain'
+  );
+  assert.equal(
+    lib.tableToMarkdown(['A', 'B'], [['x|y', 'line1\nline2']]),
+    '| A | B |\n| --- | --- |\n| x\\|y | line1<br>line2 |'
+  );
+  assert.equal(lib.tableToCsv([], []), '');
+  assert.equal(lib.tableToMarkdown([], []), '');
+});
+
+test('StructureTable copy buttons copy filtered rows as CSV and Markdown', () => {
+  const wiki = setupWiki();
+  wiki.addTiddler(new FakeTiddler({
+    title: 'Row Extra',
+    tags: [TABLE_TITLE],
+    'structure-schema': SCHEMA_TITLE,
+    'structure-table': TABLE_TITLE,
+    Label: 'A, "quoted"',
+    Status: 'Open | closed',
+    Score: '7',
+  }));
+  const schemaLib = loadSchemaLib(wiki);
+  const WidgetClass = loadWidget(schemaLib);
+  const messages = [];
+  const widget = Object.create(WidgetClass.prototype);
+  delete widget.initialise;
+  Object.assign(widget, {
+    wiki,
+    document: {
+      createElement: fakeElement,
+      createTextNode: (text) => ({ textContent: text, children: [] }),
+    },
+    schemaInfo: { title: SCHEMA_TITLE, schema: schemaLib.loadSchema(wiki, SCHEMA_TITLE) },
+    schemaTitle: SCHEMA_TITLE,
+    schemaRef: SCHEMA_DESCRIPTION,
+    tableTitle: TABLE_TITLE,
+    sliceSpec: '',
+    showRowCodes: false,
+    _filterQuery: 'alp extra',
+    filterTerms: schemaLib.parseFilterTerms('alp extra'),
+    allRows: rowTitlesFor(wiki, TABLE_TITLE),
+    rows: ['Row Alpha', 'Row Extra'],
+    dispatchEvent(event) {
+      messages.push(event);
+    },
+  });
+  widget.index = schemaLib.createRowIndex(wiki);
+  const container = fakeElement('div');
+  widget.buildTableToolbar(container);
+  const nodes = [];
+  const collect = (node) => {
+    nodes.push(node);
+    for (const child of node.children || []) collect(child);
+  };
+  collect(container);
+  const csvButton = nodes.find((node) => node.tagName === 'BUTTON' && node.textContent === 'CSV');
+  const mdButton = nodes.find((node) => node.tagName === 'BUTTON' && node.textContent === 'MD');
+  assert.ok(csvButton);
+  assert.ok(mdButton);
+  assert.equal(csvButton.title, 'Copy as CSV');
+  assert.equal(mdButton.title, 'Copy as Markdown');
+  const clickEvent = { preventDefault() {}, stopPropagation() {} };
+  csvButton.listeners.click(clickEvent);
+  mdButton.listeners.click(clickEvent);
+  assert.equal(messages.length, 2);
+  assert.equal(messages[0].type, 'tm-copy-to-clipboard');
+  assert.equal(messages[0].param, 'Label,Status,Score\nAlpha,Open,10\n"A, ""quoted""",Open | closed,7');
+  assert.equal(
+    messages[1].param,
+    '| Label | Status | Score |\n| --- | --- | --- |\n| Alpha | Open | 10 |\n| A, "quoted" | Open \\| closed | 7 |'
+  );
 });
 
 test('Invalid StructureTables saved filter chains structuretable-slice', () => {

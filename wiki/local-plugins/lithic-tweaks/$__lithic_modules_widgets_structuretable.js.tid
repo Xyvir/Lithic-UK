@@ -241,7 +241,11 @@ StructureTableWidget.prototype.buildTableToolbar = function (container) {
 		notice.textContent = noticeText;
 		actions.appendChild(notice);
 	}
-	if (this.schemaInfo && this.schemaInfo.schema) actions.appendChild(this.buildFilterControl());
+	if (this.schemaInfo && this.schemaInfo.schema) {
+		actions.appendChild(this.buildFilterControl());
+		actions.appendChild(this.buildCopyButton("CSV", "csv", "Copy as CSV"));
+		actions.appendChild(this.buildCopyButton("MD", "md", "Copy as Markdown"));
+	}
 	if (this.schemaRef) {
 		var editButton = this.document.createElement("button");
 		editButton.type = "button";
@@ -357,6 +361,57 @@ StructureTableWidget.prototype.applyFilterChange = function () {
 	this._rowMenuTitle = null;
 	this.removeOutsideListener();
 	this.rebuildTable();
+};
+
+StructureTableWidget.prototype.buildCopyButton = function (label, format, tooltip) {
+	var self = this;
+	var button = this.document.createElement("button");
+	button.type = "button";
+	button.className = "tc-btn-invisible lithic-structure-export";
+	button.textContent = label;
+	button.title = tooltip;
+	button.setAttribute("aria-label", tooltip);
+	button.addEventListener("click", function (event) {
+		if (event) {
+			event.preventDefault();
+			event.stopPropagation();
+		}
+		self.copyTable(format);
+	});
+	return button;
+};
+
+StructureTableWidget.prototype.getExportTable = function () {
+	var attrs = this.schemaInfo && this.schemaInfo.schema && Array.isArray(this.schemaInfo.schema.attributes) ? this.schemaInfo.schema.attributes : [];
+	var headers = [];
+	for (var a = 0; a < attrs.length; a++) headers.push(attrs[a].name);
+	var dataRows = [];
+	var rowTitles = this.rows || [];
+	for (var r = 0; r < rowTitles.length; r++) {
+		var tiddler = this.wiki.getTiddler(rowTitles[r]);
+		var values = [];
+		for (var c = 0; c < attrs.length; c++) {
+			var raw = tiddler && tiddler.fields ? tiddler.fields[attrs[c].name] : "";
+			values.push(this.getCellDisplayValue(attrs[c], typeof raw === "string" ? raw : ""));
+		}
+		dataRows.push(values);
+	}
+	return {headers: headers, rows: dataRows};
+};
+
+StructureTableWidget.prototype.getExportCsv = function () {
+	var data = this.getExportTable();
+	return schemaLib.tableToCsv(data.headers, data.rows);
+};
+
+StructureTableWidget.prototype.getExportMarkdown = function () {
+	var data = this.getExportTable();
+	return schemaLib.tableToMarkdown(data.headers, data.rows);
+};
+
+StructureTableWidget.prototype.copyTable = function (format) {
+	var text = format === "md" ? this.getExportMarkdown() : this.getExportCsv();
+	this.dispatchEvent({type: "tm-copy-to-clipboard", param: text});
 };
 
 StructureTableWidget.prototype.getCellDisplayValue = function (attr, value) {

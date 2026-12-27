@@ -1087,6 +1087,57 @@ function highlightMatchSegments(text, terms) {
 	return segments;
 }
 
+function tableCellText(value) {
+	if (value === null || value === undefined) return "";
+	return typeof value === "string" ? value : String(value);
+}
+
+function csvCell(value) {
+	var text = tableCellText(value);
+	if (/[",\r\n]/.test(text)) return "\"" + text.replace(/"/g, "\"\"") + "\"";
+	return text;
+}
+
+function tableToCsv(headers, rows) {
+	if (!headers || headers.length === 0) return "";
+	var lines = [];
+	var headerCells = [];
+	for (var h = 0; h < headers.length; h++) headerCells.push(csvCell(headers[h]));
+	lines.push(headerCells.join(","));
+	for (var r = 0; r < (rows ? rows.length : 0); r++) {
+		var row = rows[r] || [];
+		var cells = [];
+		for (var c = 0; c < headers.length; c++) cells.push(csvCell(row[c]));
+		lines.push(cells.join(","));
+	}
+	return lines.join("\n");
+}
+
+function markdownCell(value) {
+	var text = tableCellText(value).replace(/\r\n?/g, "\n").replace(/\n/g, "<br>").replace(/\|/g, "\\|");
+	return text;
+}
+
+function tableToMarkdown(headers, rows) {
+	if (!headers || headers.length === 0) return "";
+	var lines = [];
+	var headerCells = [];
+	var separators = [];
+	for (var h = 0; h < headers.length; h++) {
+		headerCells.push(markdownCell(headers[h]));
+		separators.push("---");
+	}
+	lines.push("| " + headerCells.join(" | ") + " |");
+	lines.push("| " + separators.join(" | ") + " |");
+	for (var r = 0; r < (rows ? rows.length : 0); r++) {
+		var row = rows[r] || [];
+		var cells = [];
+		for (var c = 0; c < headers.length; c++) cells.push(markdownCell(row[c]));
+		lines.push("| " + cells.join(" | ") + " |");
+	}
+	return lines.join("\n");
+}
+
 var ROW_CODE_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 var ROW_CODE_CAPACITY = ROW_CODE_ALPHABET.length * ROW_CODE_ALPHABET.length;
 
@@ -1625,6 +1676,8 @@ exports.truncateCellText = truncateCellText;
 exports.parseFilterTerms = parseFilterTerms;
 exports.textMatchesFilter = textMatchesFilter;
 exports.highlightMatchSegments = highlightMatchSegments;
+exports.tableToCsv = tableToCsv;
+exports.tableToMarkdown = tableToMarkdown;
 exports.ROW_CODE_ALPHABET = ROW_CODE_ALPHABET;
 exports.ROW_CODE_CAPACITY = ROW_CODE_CAPACITY;
 exports.encodeRowCode = encodeRowCode;
