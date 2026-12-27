@@ -102,6 +102,27 @@ A plugin that ships a whole application needs its bytes baked, and `vendored.yml
 
 **WHY (history):** the first store plugin is CircuitJS1 (Falstad), GPL-2.0-or-later, which is a second reason to keep it out of the default download. Its release asset did not exist when the plugin was written, so the committed bytes came from a local build of the merged commit; `npm run vendor:store` refreshes them from the release.
 
+# Macro Tiddler Parameters Accept `[[Link]]` References (IMPORTANT)
+
+**CONTEXT:** A person writing a macro call picks a tiddler from the editor's link autocomplete, which inserts the bracketed `[[Title]]` form. Every Lithic macro that takes a tiddler title must accept both the bare title and the bracketed link form.
+
+**STANDARD OPERATING PROCEDURE:**
+1. A macro parameter that names a tiddler (`board`, `source`, `id`, `parent`, ...) strips a wrapping `[[` and `]]` before use, so `<<wb-animate "[[My Board]]">>` and `<<wb-animate "My Board">>` both work. The established pattern, used by `wb-animate`, `wb-image`, `draw`, `print-pages` and `embed-stream`, is a `$let` holding the two brackets and a `clean` filter:
+
+   ```
+   \procedure wb-animate(board, page:"", time:"0")
+   <$let
+     left="[["
+     right="]]"
+     clean={{{ [<board>removeprefix<left>removesuffix<right>] ~[<board>] }}}
+   >
+   ...
+   \end
+   ```
+2. A widget that takes a tiddler title as an attribute also strips the brackets itself, so a direct call such as `<$wb-animate board="[[My Board]]"/>` works the same.
+3. Parameters that are not tiddler titles (a page selector, a duration, a width) are not link references and keep their literal value.
+4. A new macro that takes a tiddler title without this handling is not finished.
+
 # Tiddler File Format (`*.tid`)
 
 **CONTEXT:**
