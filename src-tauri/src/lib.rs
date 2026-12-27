@@ -3228,6 +3228,91 @@ fn is_unc_path(path: &str) -> bool {
     !host.is_empty() && !share.is_empty() && host != "?" && host != "."
 }
 
+/// Whether a target starts with a URI scheme (`https:`, `file:`, `mailto:`, a Windows drive
+/// letter). A linked document is a relative path or a UNC path, never a scheme.
+fn has_uri_scheme(target: &str) -> bool {
+    let Some(colon) = target.find(':') else {
+        return false;
+    };
+    let head = &target[..colon];
+    !head.is_empty()
+        && head.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && head
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+}
+
+/// Whether a linked target is a Lithic document: a `.lith` file or an HTML monolith
+/// (`.html`/`.htm`), matched without regard to case.
+fn is_linked_document_target(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case("lith")
+                || extension.eq_ignore_ascii_case("html")
+                || extension.eq_ignore_ascii_case("htm")
+        })
+}
+
+/// The file a markdown link to another Lithic document names, resolved against the open
+/// document's folder.
+///
+/// A link target is either a network path (`\\host\share\notes.lith`) or a relative path
+/// (`notes.lith`, `../shared/guide.html`). Schemes, root-relative paths and drive paths are
+/// refused, as is any target that is not a `.lith`, `.html` or `.htm` file, so a link can only
+/// name a Lithic document and never another kind of file or program. The command canonicalizes
+/// the answer and checks that it is an existing file before starting a second instance.
+fn resolve_linked_document_path(base_lith: Option<&str>, target: &str) -> Option<PathBuf> {
+    let target = target.trim();
+    if target.is_empty() || target.chars().any(char::is_control) {
+        return None;
+    }
+    if !is_linked_document_target(Path::new(target)) {
+        return None;
+    }
+    if is_unc_path(target) {
+        return Some(PathBuf::from(target));
+    }
+    if target.starts_with('/')
+        || target.starts_with('\\')
+        || has_uri_scheme(target)
+        || Path::new(target).is_absolute()
+    {
+        return None;
+    }
+    let base = base_lith?.trim();
+    if base.is_empty() || base.starts_with("content://") {
+        return None;
+    }
+    let directory = Path::new(base).parent()?;
+    if directory.as_os_str().is_empty() {
+        return None;
+    }
+    Some(directory.join(target))
+}
+
+/// Open a linked Lithic document (`.lith` or HTML monolith) in another instance of the app.
+///
+/// The desktop app's half of a markdown link to an external Lithic document: the wiki hands
+/// over the link target and the open document's path, and this side resolves a relative target
+/// against that document's folder. Only an existing `.lith`, `.html` or `.htm` file is
+/// accepted, and the new instance receives it as its normal startup file (`get_startup_file`),
+/// so it opens in its own window exactly as a double-click on the file would.
+#[tauri::command]
+fn open_lith_instance(target: String, base: Option<String>) -> Result<(), String> {
+    let candidate = resolve_linked_document_path(base.as_deref(), &target)
+        .ok_or_else(|| format!("{target} is not a Lithic document this window can open"))?;
+    let resolved = fs::canonicalize(&candidate)
+        .map_err(|error| format!("{} could not be found: {error}", candidate.display()))?;
+    if !resolved.is_file() {
+        return Err(format!("{} is not a file", resolved.display()));
+    }
+    if !is_linked_document_target(&resolved) {
+        return Err(format!("{} is not a Lithic document", resolved.display()));
+    }
+    platform::open_new_instance(&resolved)
+}
+
 /// Write the launcher page out and open it in a Chromium browser, at `?flash=1`.
 ///
 /// The fallback for a window that cannot flash: WKWebView and WebKitGTK implement no Web Serial,
@@ -3797,6 +3882,7 @@ pub fn run() {
             install_update_check,
             open_external,
             open_path,
+            open_lith_instance,
             read_recents_sidecar,
             write_recents_sidecar,
             git_sync_setup,
@@ -3868,6 +3954,61 @@ mod tests {
         assert!(!is_unc_path(r"\\server/share"));
         assert!(!is_unc_path("relative/path"));
         assert!(!is_unc_path(""));
+    }
+
+    /// A markdown link to another Lithic document resolves relative to the open document's
+    /// folder or takes a network path as it is, and refuses every other target: another
+    /// extension, an absolute path, a drive path, a scheme or a relative link with no saved
+    /// document to resolve against.
+    #[test]
+    fn a_linked_document_resolves_relative_or_on_the_network_only() {
+        let base_dir = PathBuf::from("folder");
+        let base = base_dir.join("notes.lith").to_string_lossy().into_owned();
+        assert_eq!(
+            resolve_linked_document_path(Some(&base), "other.lith"),
+            Some(base_dir.join("other.lith")),
+            "a sibling link resolves beside the open Lith"
+        );
+        assert_eq!(
+            resolve_linked_document_path(Some(&base), "../shared/other.lith"),
+            Some(base_dir.join("../shared/other.lith")),
+            "a parent step is kept for the filesystem to resolve"
+        );
+        assert_eq!(
+            resolve_linked_document_path(Some(&base), "guide.html"),
+            Some(base_dir.join("guide.html")),
+            "an HTML monolith beside the open document resolves the same way"
+        );
+        assert_eq!(
+            resolve_linked_document_path(Some(&base), "../shared/guide.htm"),
+            Some(base_dir.join("../shared/guide.htm")),
+            "both HTML spellings are accepted"
+        );
+        assert_eq!(
+            resolve_linked_document_path(None, r"\\server\share\other.lith"),
+            Some(PathBuf::from(r"\\server\share\other.lith")),
+            "a network path needs no saved document"
+        );
+        assert_eq!(
+            resolve_linked_document_path(None, r"\\server\share\guide.html"),
+            Some(PathBuf::from(r"\\server\share\guide.html")),
+            "an HTML monolith on a share needs no saved document either"
+        );
+        assert_eq!(
+            resolve_linked_document_path(Some(&base), "OTHER.HTML"),
+            Some(base_dir.join("OTHER.HTML")),
+            "the extension is matched without regard to case"
+        );
+        assert!(resolve_linked_document_path(Some(&base), "other.pdf").is_none());
+        assert!(resolve_linked_document_path(Some(&base), "notes.lith.txt").is_none());
+        assert!(resolve_linked_document_path(Some(&base), "page.xhtml").is_none());
+        assert!(resolve_linked_document_path(Some(&base), "/etc/other.lith").is_none());
+        assert!(resolve_linked_document_path(Some(&base), r"C:\other.lith").is_none());
+        assert!(resolve_linked_document_path(Some(&base), "https://example.test/other.lith").is_none());
+        assert!(resolve_linked_document_path(Some(&base), "file://host/share/other.lith").is_none());
+        assert!(resolve_linked_document_path(None, "other.lith").is_none(), "no folder to resolve against");
+        assert!(resolve_linked_document_path(Some("content://doc/notes.lith"), "other.lith").is_none());
+        assert!(resolve_linked_document_path(Some(&base), "").is_none());
     }
 
     /// The close guard's whole state: a window's page answers for itself, an unasked window is

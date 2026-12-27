@@ -390,9 +390,10 @@ function linkBootstrapBody(html: string): string {
  * here that a real webview and this harness cannot share.
  */
 function mountLinkHarness(body: string, options: { shape?: 'v2' | 'v1' | 'bare' | 'none'; origin?: string } = {}) {
-  const opened: Array<{ command: string; url?: string; path?: string }> = [];
-  const invoke = (command: string, args: { url?: string; path?: string }) => {
-    opened.push(args.path !== undefined ? { command, path: args.path } : { command, url: args.url as string });
+  const opened: Array<{ command: string; url?: string; path?: string; target?: string; base?: string }> = [];
+  const invoke = (command: string, args: { url?: string; path?: string; target?: string; base?: string }) => {
+    if (args.target !== undefined) opened.push({ command, target: args.target, base: args.base });
+    else opened.push(args.path !== undefined ? { command, path: args.path } : { command, url: args.url as string });
     return Promise.resolve();
   };
   const shape = options.shape ?? 'v2';
@@ -496,6 +497,53 @@ test('a mounted wiki opens a UNC path in the file manager, in both its own and m
     assert.equal(app.click(anchor), false, `${raw} is not a UNC path`);
     assert.equal(app.opened.length, previousCount);
   }
+});
+
+test('a mounted wiki opens a linked .lith in another app instance, not the file manager', () => {
+  const body = linkBootstrapBody(buildEngineHtml(ENGINE_STUB, { name: 'x.lith', text: '' }));
+  const app = mountLinkHarness(body);
+  app.root.__LITHIC_LITH_PATH__ = 'C:\\docs\\notes.lith';
+  const lithLink = (rawHref: string) => ({
+    href: rawHref.startsWith('\\\\') ? rawHref : `https://tauri.localhost/${rawHref}`,
+    protocol: 'https:',
+    origin: rawHref.startsWith('\\\\') ? `https://${rawHref.slice(2).split('\\')[0]}` : 'https://tauri.localhost',
+    classList: { contains: (name: string) => name === 'lithic-lith-link' },
+    getAttribute: (name: string) => (name === 'href' ? rawHref : null)
+  });
+
+  const relative = lithLink('folder/other.lith');
+  assert.equal(app.click(relative), true, 'a relative .lith link is claimed from its href');
+  assert.deepEqual(app.opened, [
+    { command: 'open_lith_instance', target: 'folder/other.lith', base: 'C:\\docs\\notes.lith' }
+  ]);
+
+  const html = lithLink('folder/guide.html');
+  assert.equal(app.click(html), true, 'an HTML monolith link is claimed the same way');
+  assert.deepEqual(app.opened.at(-1), {
+    command: 'open_lith_instance',
+    target: 'folder/guide.html',
+    base: 'C:\\docs\\notes.lith'
+  });
+
+  const network = lithLink('\\\\files\\share\\other.lith');
+  assert.equal(app.click(network), true, 'a .lith link on a share is claimed too');
+  assert.deepEqual(app.opened.at(-1), {
+    command: 'open_lith_instance',
+    target: '\\\\files\\share\\other.lith',
+    base: 'C:\\docs\\notes.lith'
+  });
+
+  // A relative .lith anchor without the markdown module's tag is left to the document, so an
+  // ordinary relative link cannot reach the command by accident.
+  const untagged = {
+    href: 'https://tauri.localhost/other.lith',
+    protocol: 'https:',
+    origin: 'https://tauri.localhost',
+    getAttribute: (name: string) => (name === 'href' ? 'other.lith' : null)
+  };
+  const before = app.opened.length;
+  assert.equal(app.click(untagged), false, 'only a tagged .lith link opens another instance');
+  assert.equal(app.opened.length, before);
 });
 
 test('the link bootstrap leaves every address it cannot open to the document', () => {
@@ -722,6 +770,10 @@ test('an HTML monolith carries the link bootstrap as well', () => {
     globals.document = original.document;
   }
   assert.ok(written.includes('__LITHIC_LINK_OPENER__ = true;'), 'a monolith gets the same treatment as an engine');
+  assert.ok(
+    written.includes('window["__LITHIC_LITH_PATH__"] = "C:/docs/page.html";'),
+    'a monolith carries its own path so a relative link can resolve against it'
+  );
 });
 
 test('an HTML monolith carries the launcher mode global so it opens for editing', () => {

@@ -17,6 +17,16 @@ This extends the markdown parser once, in place, after the markdown plugin has b
 it: a UNC path or a file URL with a host is accepted as a link, and then each such
 link renders as an ordinary anchor for the app's link bootstrap, or as a copyable
 code block in a browser where no local path can be opened.
+
+A link to another Lithic document is the same mechanism with a `.lith`, `.html` or
+`.htm` target: a relative path (`[notes](notes.lith)` or `[guide](../shared/guide.html)`)
+or a network path. In the desktop app it renders as an anchor tagged `lithic-lith-link`,
+which the link bootstrap hands to `open_lith_instance` to open in another window of the
+app. A relative link needs the open document's own path (`__LITHIC_LITH_PATH__`) to
+resolve against. In a browser a `.lith` link still falls back to the same copyable code
+block a network path gets, because a browser cannot open one, but an `.html`/`.htm` link
+stays a navigable anchor: another HTML monolith is a page a browser can open, and a
+canonical UNC target becomes a `file://` URL so local file-to-file navigation can work.
 \*/
 (function(){
 "use strict";
@@ -44,9 +54,22 @@ exports.startup = function() {
     md.renderer.rules.lithic_unc = function(tokens, idx) {
         return '<$codeblock code=e"' + unc.escapeHtml(tokens[idx].content) + '" language="text"/>';
     };
+    md.renderer.rules.lithic_lith = function(tokens, idx) {
+        return '<$codeblock code=e"' + unc.escapeHtml(tokens[idx].content) + '" language="text"/>';
+    };
+
+    // A relative linked-document target can only resolve beside the open document, so a
+    // mount without a saved path gets the code block fallback instead of an anchor that
+    // cannot open.
+    function hasLinkedBase() {
+        if (typeof window === "undefined") return false;
+        var path = window.__LITHIC_LITH_PATH__;
+        return typeof path === "string" && !!path && path.indexOf("content://") !== 0;
+    }
 
     md.core.ruler.after("wikify", "lithic_unc_links", function(state) {
         var desktop = unc.inDesktopApp();
+        var base = desktop && hasLinkedBase();
         state.tokens.forEach(function(blockToken) {
             if (blockToken.type !== "inline" || !blockToken.children) return;
             var children = blockToken.children;
@@ -57,8 +80,10 @@ exports.startup = function() {
                     out.push(token);
                     continue;
                 }
-                var path = unc.uncPathFromHref(token.attrGet("href"));
-                if (!path) {
+                var href = token.attrGet("href");
+                var path = unc.uncPathFromHref(href);
+                var lith = path ? (unc.isLithicDocumentPath(path) ? path : null) : unc.relativeLithicDocumentPathFromHref(href);
+                if (!path && !lith) {
                     out.push(token);
                     continue;
                 }
@@ -75,14 +100,35 @@ exports.startup = function() {
                     label.push(inner);
                     j++;
                 }
-                if (desktop) {
+                if (desktop && path) {
                     token.attrSet("href", path);
                     token.attrSet("target", "_blank");
-                    token.attrSet("class", "tc-tiddlylink-external _codified_");
+                    token.attrSet("class", "tc-tiddlylink-external _codified_" + (lith ? " lithic-lith-link" : ""));
                     token.attrSet("rel", "noopener noreferrer");
                     out.push(token);
                     out.push.apply(out, label);
                     if (j < children.length) out.push(children[j]);
+                } else if (desktop && lith && base) {
+                    token.attrSet("href", lith);
+                    token.attrSet("target", "_blank");
+                    token.attrJoin("class", "lithic-lith-link");
+                    token.attrSet("rel", "noopener noreferrer");
+                    out.push(token);
+                    out.push.apply(out, label);
+                    if (j < children.length) out.push(children[j]);
+                } else if (lith && !desktop && unc.isHtmlMonolithPath(lith)) {
+                    // Another HTML monolith is a page a browser can navigate to, so keep the
+                    // anchor instead of a code block. A canonical UNC target becomes a file URL
+                    // the browser can follow; a relative target stays as the document wrote it.
+                    var fileUrl = path ? unc.fileUrlFromUncPath(path) : null;
+                    if (fileUrl) token.attrSet("href", fileUrl);
+                    token.attrSet("target", "_blank");
+                    token.attrSet("rel", "noopener noreferrer");
+                    out.push(token);
+                    out.push.apply(out, label);
+                    if (j < children.length) out.push(children[j]);
+                } else if (lith) {
+                    out.push({ type: "lithic_lith", content: lith });
                 } else {
                     out.push({ type: "lithic_unc", content: path });
                 }

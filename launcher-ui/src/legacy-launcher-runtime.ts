@@ -1239,8 +1239,23 @@ const MOUNTED_LINK_BOOTSTRAP = `(function(){
       var target = event.target;
       var anchor = target && target.closest ? target.closest('a[href]') : null;
       if (!anchor) return;
-      // A network path opens in the file manager, from either the UNC or the file:// form.
       var rawHref = anchor.getAttribute ? anchor.getAttribute('href') : anchor.href;
+      // A markdown link to another Lithic document (.lith or an HTML monolith) opens in a
+      // second instance of the app, through the same startup-file route a double-click takes.
+      // The wiki tags a local target anchor with lithic-lith-link in the app only, and leaves
+      // resolving a relative target to Rust, since only the process knows where the open
+      // document sits and which files exist beside it.
+      if (anchor.classList && anchor.classList.contains('lithic-lith-link')) {
+        event.preventDefault();
+        try {
+          tauriInvoke('open_lith_instance', {
+            target: rawHref || '',
+            base: root.__LITHIC_LITH_PATH__ || ''
+          });
+        } catch (e) { /* refused, and the path is still in the href */ }
+        return;
+      }
+      // A network path opens in the file manager, from either the UNC or the file:// form.
       var uncPath = uncPathFromHref(rawHref);
       if (uncPath) {
         event.preventDefault();
@@ -1626,10 +1641,14 @@ export function bootLegacyHtml(
   // download behavior (legacy setTwCustomSaveAsSaver(false) parity). The link
   // bootstrap goes in with it, because this rewrite of the launcher document is
   // exactly where an external link in the mounted page dies the same way.
+  // A monolith is a document on disk like an engine mount, so a relative markdown link in it
+  // can resolve against its own folder. The path is injected only when there is one, and the
+  // caller's globals win if both name the same key.
+  const pathGlobals: Record<string, string> = path ? { __LITHIC_LITH_PATH__: path } : {};
   const withSaver = injectMountedLinkBootstrap(
     injectEngineGlobals(
       suggestedFileName ? injectSaverBootstrap(html, suggestedFileName, true, false, 'off', null, browserOnly, shimToken) : html,
-      engineGlobals
+      { ...pathGlobals, ...engineGlobals }
     )
   );
   if (suggestedFileName) {

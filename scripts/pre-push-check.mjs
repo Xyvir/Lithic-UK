@@ -517,6 +517,11 @@ const spawned = [
     args: ['--test', 'scripts/test-pdf-import.mjs'],
   },
   {
+    name: 'wiki lith link tests',
+    cmd: 'node',
+    args: ['--test', 'scripts/test-lith-links.mjs'],
+  },
+  {
     name: 'structuretable paste tests',
     cmd: 'node',
     args: ['--test', 'scripts/test-structuretable-paste.mjs'],

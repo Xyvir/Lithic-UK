@@ -806,6 +806,32 @@ pub fn open_path(path: &str) -> Result<(), String> {
     }
 }
 
+/// Start another copy of this app with `path` as the file to open.
+///
+/// The desktop app's answer to a markdown link to another Lith: a second window is another
+/// process here, and its normal startup-file route (`get_startup_file`) mounts the linked Lith
+/// exactly as a double-click on the file would. Android has no second window to hand a path to
+/// (its documents travel as intents), so it refuses rather than doing nothing.
+pub fn open_new_instance(path: &Path) -> Result<(), String> {
+    match current() {
+        Os::Windows | Os::Linux | Os::Macos => {
+            let image = running_image()
+                .ok_or_else(|| "Could not find the program to start".to_string())?;
+            let spawned = std::process::Command::new(&image)
+                .arg(path)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+            match spawned {
+                Ok(_) => Ok(()),
+                Err(error) => Err(format!("{} could not be started: {error}", image.display())),
+            }
+        }
+        Os::Android | Os::Other => Err("This platform cannot open another Lithic window".to_string()),
+    }
+}
+
 /// The Chromium browser on this machine that can reach a serial port, when one is installed.
 ///
 /// Chrome, Chromium and Edge are the three that implement Web Serial; where each platform keeps

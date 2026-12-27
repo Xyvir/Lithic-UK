@@ -10,8 +10,10 @@ module-type: library
 Reads the local network path a markdown link target names: a UNC path
 (`\\host\share\folder`) as markdown-it normalizes it, and the file URL form
 (`[label](file://host/share/folder)`, with any part percent-encoded).
-The markdown parser extension calls this, so the desktop app and the copyable
-fallback always agree about what a path is.
+The markdown parser extension calls this, so the desktop app and the browser
+fallback always agree about what a path is. A relative target ending in `.lith`,
+`.html` or `.htm` is recognised too, so a markdown link can open another Lithic
+document in the desktop app, or navigate to another HTML monolith in a browser.
 \*/
 (function(){
 "use strict";
@@ -73,6 +75,51 @@ function uncPathFromHref(href) {
     return null;
 }
 
+// The file URL a canonical UNC path names, for a browser anchor. Each part is
+// percent-encoded so a space or `#` in a folder name stays part of the path. Returns null
+// for anything that is not a UNC path.
+function fileUrlFromUncPath(path) {
+    if (!isUncPath(path)) return null;
+    var parts = path.slice(2).split(SEP);
+    var host = parts.shift();
+    var encoded = [];
+    for (var i = 0; i < parts.length; i++) encoded.push(encodeURIComponent(parts[i]));
+    return "file://" + encodeURIComponent(host) + "/" + encoded.join("/");
+}
+
+// A Lithic document path: a `.lith` file or an HTML monolith (`.html`/`.htm`), in any
+// case. Only a Lithic document may be opened from a markdown link, never another kind of
+// file.
+function isLithicDocumentPath(path) {
+    return typeof path === "string" && /\.(?:lith|html|htm)$/i.test(path);
+}
+
+// An HTML monolith path: `.html` or `.htm`, in any case.
+function isHtmlMonolithPath(path) {
+    return typeof path === "string" && /\.(?:html|htm)$/i.test(path);
+}
+
+// The relative path a markdown link target names when that target is a Lithic document.
+//
+// markdown-it percent-encodes the target, so this decodes it to the path the app needs. A
+// scheme, a drive letter, a root-relative path and a UNC path (which uncPathFromHref already
+// answers) are each refused here, leaving only the relative form the open document's folder
+// resolves.
+function relativeLithicDocumentPathFromHref(href) {
+    if (typeof href !== "string") return null;
+    var value = href.trim();
+    if (!value || value.charAt(0) === "#") return null;
+    if (value.slice(0, 2) === SEP + SEP) return null;
+    var decoded = value.indexOf("%") !== -1 ? percentDecode(value) : value;
+    if (decoded === null) return null;
+    if (!isLithicDocumentPath(decoded)) return null;
+    if (decoded.charAt(0) === "/" || decoded.charAt(0) === SEP) return null;
+    if (/^[a-zA-Z]:/.test(decoded)) return null;
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(decoded)) return null;
+    if (/[\u0000-\u001f]/.test(decoded)) return null;
+    return decoded;
+}
+
 function inDesktopApp() {
     return typeof window !== "undefined" && !!window.__TAURI__;
 }
@@ -86,6 +133,10 @@ function escapeHtml(value) {
 }
 
 exports.uncPathFromHref = uncPathFromHref;
+exports.fileUrlFromUncPath = fileUrlFromUncPath;
+exports.isLithicDocumentPath = isLithicDocumentPath;
+exports.isHtmlMonolithPath = isHtmlMonolithPath;
+exports.relativeLithicDocumentPathFromHref = relativeLithicDocumentPathFromHref;
 exports.inDesktopApp = inDesktopApp;
 exports.escapeHtml = escapeHtml;
 })();

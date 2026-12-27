@@ -275,7 +275,9 @@ jobs:
       # somebody's hands. No install and no browser: a second of builtins only.
       - name: Run Wiki Importer Tests (prod only)
         if: env.BUILD_CONFIG == 'prod'
-        run: node --test scripts/test-pdf-import.mjs
+        run: |
+          node --test scripts/test-pdf-import.mjs
+          node --test scripts/test-lith-links.mjs
 
       - name: Verify Launcher Artifact (prod only)
         if: env.BUILD_CONFIG == 'prod'
