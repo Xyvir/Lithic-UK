@@ -102,6 +102,14 @@ function clipboardRowFields(attrs, row) {
 	return values;
 }
 
+function parseSortNumber(text) {
+	if (typeof text !== "string") return null;
+	var trimmed = text.trim();
+	if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return null;
+	var number = Number(trimmed);
+	return isFinite(number) ? number : null;
+}
+
 var StructureTableWidget = function (parseTreeNode, options) {
 	this.initialise(parseTreeNode, options);
 };
@@ -345,7 +353,7 @@ StructureTableWidget.prototype.rebuildTable = function () {
 	this.clearRelationHighlights();
 	this.filterTerms = schemaLib.parseFilterTerms(this._filterQuery || "");
 	var slicedRows = this.getSlicedRows(this.allRows || []);
-	this.rows = this.getFilteredRows(slicedRows, this.filterTerms);
+	this.rows = this.sortRowsByHeader(this.getFilteredRows(slicedRows, this.filterTerms));
 	this.updateSubtitle();
 	if (this._tableNode && this._tableNode.parentNode) {
 		var newTable = this.buildTable();
@@ -451,6 +459,88 @@ StructureTableWidget.prototype.getFilteredRows = function (rows, terms) {
 		if (schemaLib.textMatchesFilter(this.getRowSearchText(rows[i]), terms)) filtered.push(rows[i]);
 	}
 	return filtered;
+};
+
+StructureTableWidget.prototype.ensureHeaderSortState = function () {
+	if (typeof this._sortColumn !== "string") this._sortColumn = "";
+	if (this._sortDir !== "asc" && this._sortDir !== "desc") this._sortDir = "asc";
+};
+
+StructureTableWidget.prototype.sortRowsByHeader = function (rows) {
+	this.ensureHeaderSortState();
+	var list = rows || [];
+	if (!this._sortColumn || list.length < 2) return list;
+	var attrs = this.schemaInfo && this.schemaInfo.schema && Array.isArray(this.schemaInfo.schema.attributes) ? this.schemaInfo.schema.attributes : [];
+	var attr = null;
+	for (var a = 0; a < attrs.length; a++) {
+		if (attrs[a] && attrs[a].name === this._sortColumn) {
+			attr = attrs[a];
+			break;
+		}
+	}
+	if (!attr) return list;
+	var dir = this._sortDir === "desc" ? -1 : 1;
+	var entries = [];
+	for (var i = 0; i < list.length; i++) {
+		var tiddler = this.wiki.getTiddler(list[i]);
+		var raw = tiddler && tiddler.fields && typeof tiddler.fields[attr.name] === "string" ? tiddler.fields[attr.name] : "";
+		var value = this.getCellDisplayValue(attr, raw);
+		var text = typeof value === "string" ? value : "";
+		var trimmed = text.trim();
+		var number = parseSortNumber(trimmed);
+		var group = trimmed === "" ? 2 : (number === null ? 1 : 0);
+		entries.push({
+			title: list[i],
+			index: i,
+			text: text,
+			lower: text.toLowerCase(),
+			number: number,
+			group: group
+		});
+	}
+	entries.sort(function (a, b) {
+		if (a.group !== b.group) return a.group - b.group;
+		if (a.group === 0) {
+			if (a.number !== b.number) return (a.number - b.number) * dir;
+		} else if (a.group === 1) {
+			if (a.lower < b.lower) return -dir;
+			if (a.lower > b.lower) return dir;
+			if (a.text < b.text) return -dir;
+			if (a.text > b.text) return dir;
+		}
+		return a.index - b.index;
+	});
+	var sorted = [];
+	for (var e = 0; e < entries.length; e++) sorted.push(entries[e].title);
+	return sorted;
+};
+
+StructureTableWidget.prototype.applyHeaderSortChange = function () {
+	this.editing = null;
+	this._focusNode = null;
+	this._rowMenuTitle = null;
+	this.removeOutsideListener();
+	this.rebuildTable();
+};
+
+StructureTableWidget.prototype.toggleHeaderSort = function (column) {
+	this.ensureHeaderSortState();
+	if (!column) return;
+	if (this._sortColumn === column) {
+		this._sortDir = this._sortDir === "asc" ? "desc" : "asc";
+	} else {
+		this._sortColumn = column;
+		this._sortDir = "asc";
+	}
+	this.applyHeaderSortChange();
+};
+
+StructureTableWidget.prototype.clearHeaderSort = function () {
+	this.ensureHeaderSortState();
+	if (!this._sortColumn) return;
+	this._sortColumn = "";
+	this._sortDir = "asc";
+	this.applyHeaderSortChange();
 };
 
 StructureTableWidget.prototype.highlightMatches = function (root, terms) {
@@ -733,7 +823,7 @@ StructureTableWidget.prototype.execute = function () {
 	if (typeof this._filterQuery !== "string") this._filterQuery = "";
 	this.allRows = this.schemaInfo.schema ? this.index.getRowsForTable(this.schemaInfo.title, this.tableTitle) : [];
 	this.filterTerms = schemaLib.parseFilterTerms(this._filterQuery);
-	this.rows = this.getFilteredRows(this.getSlicedRows(this.allRows), this.filterTerms);
+	this.rows = this.sortRowsByHeader(this.getFilteredRows(this.getSlicedRows(this.allRows), this.filterTerms));
 	var targetSchemaTitles = [];
 	var watchedRowTitles = [];
 	this._choiceListTitles = [];
@@ -917,10 +1007,12 @@ StructureTableWidget.prototype.removeOutsideListener = function () {
 
 StructureTableWidget.prototype.buildTable = function () {
 	this.clearRelationHighlights();
+	this.ensureHeaderSortState();
 	this._rowNodes = {};
 	var table = this.document.createElement("table");
 	table.className = "tc-table lithic-structuretable";
 	var schema = this.schemaInfo.schema;
+	var headerSelf = this;
 
 	var showRowCodes = !!this.showRowCodes;
 	var thead = this.document.createElement("thead");
@@ -935,8 +1027,57 @@ StructureTableWidget.prototype.buildTable = function () {
 		var th = this.document.createElement("th");
 		var headerName = schema.attributes[i].name;
 		var headerText = schemaLib.truncateCellText(headerName);
-		th.textContent = headerText;
-		if (headerText !== headerName) th.title = headerName;
+		var isSorted = this._sortColumn === headerName;
+		var sortDir = isSorted ? this._sortDir : "asc";
+		th.className = "lithic-structure-sort-th" + (isSorted ? " lithic-structure-sort-active" : "");
+		if (isSorted) th.setAttribute("aria-sort", sortDir === "desc" ? "descending" : "ascending");
+		var sortHeader = this.document.createElement("div");
+		sortHeader.className = "lithic-structure-sort-header";
+		var sortButton = this.document.createElement("button");
+		sortButton.type = "button";
+		sortButton.className = "lithic-structure-sort-btn";
+		sortButton.title = isSorted ?
+			"Sorted " + (sortDir === "desc" ? "descending" : "ascending") + ". Click to reverse." :
+			"Sort by " + headerName + " ascending";
+		var sortLabel = this.document.createElement("span");
+		sortLabel.className = "lithic-structure-sort-label";
+		sortLabel.textContent = headerText;
+		if (headerText !== headerName) sortLabel.title = headerName;
+		sortButton.appendChild(sortLabel);
+		if (isSorted) {
+			var sortArrow = this.document.createElement("span");
+			sortArrow.className = "lithic-structure-sort-arrow";
+			sortArrow.textContent = sortDir === "desc" ? "▼" : "▲";
+			sortArrow.title = sortDir === "desc" ? "Sorted descending" : "Sorted ascending";
+			sortButton.appendChild(sortArrow);
+		}
+		sortButton.addEventListener("click", (function (column) {
+			return function (event) {
+				if (event) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+				headerSelf.toggleHeaderSort(column);
+			};
+		})(headerName));
+		sortHeader.appendChild(sortButton);
+		if (isSorted) {
+			var clearSort = this.document.createElement("button");
+			clearSort.type = "button";
+			clearSort.className = "lithic-structure-sort-clear";
+			clearSort.textContent = "×";
+			clearSort.title = "Clear sort";
+			clearSort.setAttribute("aria-label", "Clear sort for " + headerName);
+			clearSort.addEventListener("click", (function (event) {
+				if (event) {
+					event.preventDefault();
+					event.stopPropagation();
+				}
+				headerSelf.clearHeaderSort();
+			}));
+			sortHeader.appendChild(clearSort);
+		}
+		th.appendChild(sortHeader);
 		headRow.appendChild(th);
 	}
 	var actionTh = this.document.createElement("th");

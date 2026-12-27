@@ -618,6 +618,162 @@ test('StructureTable copy exports include id codes when row codes are shown', ()
   );
 });
 
+function collectNodes(node, out = []) {
+  out.push(node);
+  for (const child of node.children || []) collectNodes(child, out);
+  return out;
+}
+
+function findNodeByClass(root, className, tagName) {
+  return collectNodes(root).find(
+    (node) =>
+      typeof node.className === 'string' &&
+      node.className.split(/\s+/).includes(className) &&
+      (!tagName || node.tagName === tagName)
+  );
+}
+
+test('StructureTable header sort orders numeric, decimal, text, mixed, and empty values', () => {
+  const wiki = setupWiki();
+  wiki.addTiddler(new FakeTiddler({
+    title: 'Row Decimal',
+    tags: [TABLE_TITLE],
+    'structure-schema': SCHEMA_TITLE,
+    'structure-table': TABLE_TITLE,
+    Label: 'Decimal',
+    Status: 'Open',
+    Score: '2.5',
+  }));
+  wiki.addTiddler(new FakeTiddler({
+    title: 'Row Text',
+    tags: [TABLE_TITLE],
+    'structure-schema': SCHEMA_TITLE,
+    'structure-table': TABLE_TITLE,
+    Label: 'Text',
+    Status: 'Open',
+    Score: 'N/A',
+  }));
+  wiki.addTiddler(new FakeTiddler({
+    title: 'Row Blank',
+    tags: [TABLE_TITLE],
+    'structure-schema': SCHEMA_TITLE,
+    'structure-table': TABLE_TITLE,
+    Label: 'Blank',
+    Status: 'Open',
+    Score: '',
+  }));
+  const schemaLib = loadSchemaLib(wiki);
+  const WidgetClass = loadWidget(schemaLib);
+  const widget = Object.create(WidgetClass.prototype);
+  delete widget.initialise;
+  Object.assign(widget, {
+    wiki,
+    schemaInfo: { title: SCHEMA_TITLE, schema: schemaLib.loadSchema(wiki, SCHEMA_TITLE) },
+    schemaTitle: SCHEMA_TITLE,
+    tableTitle: TABLE_TITLE,
+  });
+  const rows = rowTitlesFor(wiki, TABLE_TITLE);
+
+  widget._sortColumn = 'Score';
+  widget._sortDir = 'asc';
+  assert.deepEqual(plain(widget.sortRowsByHeader(rows)), [
+    'Row Beta',
+    'Row Gamma',
+    'Row Decimal',
+    'Row Alpha',
+    'Row Broken',
+    'Row Text',
+    'Row Blank',
+  ]);
+  widget._sortDir = 'desc';
+  assert.deepEqual(plain(widget.sortRowsByHeader(rows)), [
+    'Row Broken',
+    'Row Alpha',
+    'Row Decimal',
+    'Row Beta',
+    'Row Gamma',
+    'Row Text',
+    'Row Blank',
+  ]);
+
+  widget._sortColumn = 'Label';
+  widget._sortDir = 'asc';
+  assert.deepEqual(plain(widget.sortRowsByHeader(rows)), [
+    'Row Alpha',
+    'Row Beta',
+    'Row Gamma',
+    'Row Blank',
+    'Row Decimal',
+    'Row Broken',
+    'Row Text',
+  ]);
+  widget._sortDir = 'desc';
+  assert.deepEqual(plain(widget.sortRowsByHeader(rows)), [
+    'Row Text',
+    'Row Broken',
+    'Row Decimal',
+    'Row Blank',
+    'Row Beta',
+    'Row Gamma',
+    'Row Alpha',
+  ]);
+});
+
+test('StructureTable header buttons toggle sort arrows and clear back to default', () => {
+  const wiki = setupWiki();
+  const schemaLib = loadSchemaLib(wiki);
+  const WidgetClass = loadWidget(schemaLib);
+  const widget = Object.create(WidgetClass.prototype);
+  delete widget.initialise;
+  Object.assign(widget, {
+    wiki,
+    document: {
+      createElement: fakeElement,
+      createTextNode: (text) => ({ textContent: text, children: [] }),
+    },
+    schemaInfo: { title: SCHEMA_TITLE, schema: schemaLib.loadSchema(wiki, SCHEMA_TITLE) },
+    schemaTitle: SCHEMA_TITLE,
+    tableTitle: TABLE_TITLE,
+    sliceSpec: '',
+    showRowCodes: false,
+    _filterQuery: '',
+    filterTerms: [],
+    allRows: rowTitlesFor(wiki, TABLE_TITLE),
+  });
+  widget.rows = widget.allRows.slice();
+  widget.index = schemaLib.createRowIndex(wiki);
+  const clickEvent = { preventDefault() {}, stopPropagation() {} };
+  const sortButtons = (table) =>
+    collectNodes(table).filter(
+      (node) => node.tagName === 'BUTTON' && hasClass(node, 'lithic-structure-sort-btn')
+    );
+
+  let table = widget.buildTable();
+  assert.equal(findNodeByClass(table, 'lithic-structure-sort-clear'), undefined);
+  assert.equal(findNodeByClass(table, 'lithic-structure-sort-arrow'), undefined);
+  sortButtons(table)[0].listeners.click(clickEvent);
+  assert.equal(widget._sortColumn, 'Label');
+  assert.equal(widget._sortDir, 'asc');
+  assert.deepEqual(plain(widget.rows), ['Row Alpha', 'Row Beta', 'Row Gamma', 'Row Broken']);
+
+  table = widget.buildTable();
+  assert.equal(findNodeByClass(table, 'lithic-structure-sort-arrow').textContent, '▲');
+  assert.ok(findNodeByClass(table, 'lithic-structure-sort-clear'));
+  sortButtons(table)[0].listeners.click(clickEvent);
+  assert.equal(widget._sortDir, 'desc');
+  assert.deepEqual(plain(widget.rows), ['Row Broken', 'Row Beta', 'Row Gamma', 'Row Alpha']);
+
+  table = widget.buildTable();
+  assert.equal(findNodeByClass(table, 'lithic-structure-sort-arrow').textContent, '▼');
+  findNodeByClass(table, 'lithic-structure-sort-clear').listeners.click(clickEvent);
+  assert.equal(widget._sortColumn, '');
+  assert.equal(widget._sortDir, 'asc');
+  assert.deepEqual(plain(widget.rows), ['Row Alpha', 'Row Beta', 'Row Broken', 'Row Gamma']);
+  table = widget.buildTable();
+  assert.equal(findNodeByClass(table, 'lithic-structure-sort-clear'), undefined);
+  assert.equal(findNodeByClass(table, 'lithic-structure-sort-arrow'), undefined);
+});
+
 test('Invalid StructureTables saved filter chains structuretable-slice', () => {
   const text = readFileSync(invalidConfigPath, 'utf8');
   assert.match(text, /filter: \[structuretable-invalid\[\]structuretable-slice\[invalid\]\]/);

@@ -176,6 +176,66 @@ tags: $:/tags/Stylesheet
 	text-align: center;
 }
 
+.lithic-structuretable th.lithic-structure-sort-th {
+	padding: 0;
+}
+
+.lithic-structure-sort-header {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+}
+
+.lithic-structure-sort-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0;
+	padding: 6px;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.lithic-structure-sort-btn:hover,
+.lithic-structure-sort-active .lithic-structure-sort-btn {
+	color: var(--lithic-c-accent);
+}
+
+.lithic-structure-sort-arrow {
+	font-size: 0.75em;
+	line-height: 1;
+}
+
+.lithic-structure-sort-clear {
+	flex: 0 0 auto;
+	margin: 0;
+	padding: 6px 6px 6px 0;
+	border: 0;
+	background: transparent;
+	color: var(--lithic-c-foreground-muted);
+	font: inherit;
+	font-size: 0.85em;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.lithic-structure-sort-clear:hover {
+	color: var(--lithic-c-accent);
+}
+
+.lithic-structure-sort-btn:focus-visible,
+.lithic-structure-sort-clear:focus-visible {
+	outline: 2px solid var(--lithic-c-accent);
+	outline-offset: -2px;
+}
+
 .lithic-structuretable td,
 .lithic-structureschema-table td {
 	border-bottom: 1px solid var(--lithic-c-node-border);

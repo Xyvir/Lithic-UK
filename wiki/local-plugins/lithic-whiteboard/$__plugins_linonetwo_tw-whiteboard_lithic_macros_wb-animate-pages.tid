@@ -1,0 +1,15 @@
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/macros/wb-animate-pages
+tags: $:/tags/Macro
+
+\procedure wb-animate-pages(board, time:"0")
+\whitespace trim
+<$let
+  left="[["
+  right="]]"
+  clean={{{ [<board>removeprefix<left>removesuffix<right>] ~[<board>] }}}
+>
+<$list filter="[<clean>whiteboard-pages[]]" counter="wbAnimatePage">
+<$list filter="[<wbAnimatePage-first>match[no]]" variable="_NULL">&#10;&#10;</$list><$text text='<<wb-animate board="'/><$text text=<<clean>>/><$text text='" page="'/><$text text=<<wbAnimatePage>>/><$text text='" time="'/><$text text=<<time>>/><$text text='">>'/>
+</$list>
+</$let>
+\end
