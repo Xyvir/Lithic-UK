@@ -1,7 +1,7 @@
 title: $:/plugins/linonetwo/tw-whiteboard/lithic/macros/wb-animate
 tags: $:/tags/Macro
 
-\procedure wb-animate(board, page:"", time:"6s")
+\procedure wb-animate(board, page:"", time:"0")
 <$let
   left="[["
   right="]]"

@@ -17,7 +17,8 @@ their screen-space top-left corner. Stickies and group wrappers are not drawn.
 Attributes:
   board  - whiteboard tiddler title (default: current tiddler)
   time   - total animation duration, e.g. "6s", "800ms" or a number of
-           seconds (default: 6s)
+           seconds (default: 0). "0" skips the animation and shows the
+           finished page at once, fitted to its content.
   page   - page selector: 1-based number, page id or page name
            (default: the first page)
   width  - CSS width of the container (default: 100%)
@@ -35,7 +36,8 @@ var SVG_NS = "http://www.w3.org/2000/svg";
 var XLINK_NS = "http://www.w3.org/1999/xlink";
 
 var nextInstanceId = 0;
-var DEFAULT_DURATION_MS = 6000;
+var DEFAULT_DURATION_MS = 0;
+var FALLBACK_DURATION_MS = 6000;
 var CANVAS_PADDING = 32;
 var BINDING_DISTANCE = 16;
 
@@ -93,8 +95,9 @@ function parseDuration(value, fallbackMs) {
 	var match = /^([0-9]*\.?[0-9]+)\s*(ms|s)?$/.exec(text);
 	if (!match) return fallbackMs;
 	var amount = parseFloat(match[1]);
-	if (!isFinite(amount) || amount <= 0) return fallbackMs;
+	if (!isFinite(amount) || amount < 0) return fallbackMs;
 	var ms = match[2] === "ms" ? amount : amount * 1000;
+	if (ms <= 0) return 0;
 	if (ms < 200) ms = 200;
 	if (ms > 600000) ms = 600000;
 	return ms;
@@ -1074,7 +1077,7 @@ WbAnimateWidget.prototype.execute = function() {
 		boardTitle = boardTitle.slice(2, -2);
 	}
 	this.boardTitle = boardTitle || "";
-	this.time = parseDuration(this.getAttribute("time"), DEFAULT_DURATION_MS);
+	this.time = parseDuration(this.getAttribute("time", String(DEFAULT_DURATION_MS)) || String(DEFAULT_DURATION_MS), FALLBACK_DURATION_MS);
 	this.pageSelector = this.getAttribute("page", "");
 	this.width = this.getAttribute("width", "100%");
 	this.className = this.getAttribute("class", "");
@@ -1129,8 +1132,10 @@ WbAnimateWidget.prototype.render = function(parent, nextSibling) {
 			var viewBox = sceneViewBox(scene.items);
 			this.svg = this.createSvg(doc, viewBox, scene.items);
 			container.appendChild(this.svg);
-			container.style.cursor = "pointer";
-			container.setAttribute("title", "Click to replay");
+			if (this.totalMs > 0) {
+				container.style.cursor = "pointer";
+				container.setAttribute("title", "Click to replay");
+			}
 			scheduleItems(scene.items, this.totalMs);
 		}
 	}
@@ -1146,6 +1151,10 @@ WbAnimateWidget.prototype.render = function(parent, nextSibling) {
 	this.domNodes.push(container);
 	if (this.items.length) {
 		var self = this;
+		if (this.totalMs <= 0) {
+			this.applyAll(1);
+			return;
+		}
 		this._onClick = function() { self.startPlayback(); };
 		if (container.addEventListener) container.addEventListener("click", this._onClick);
 		this.applyAll(0);
@@ -1204,6 +1213,10 @@ WbAnimateWidget.prototype.stopPlayback = function() {
 WbAnimateWidget.prototype.startPlayback = function() {
 	if (this._destroyed || !this.items.length) return;
 	this.stopPlayback();
+	if (this.totalMs <= 0) {
+		this.applyAll(1);
+		return;
+	}
 	this.applyAll(0);
 	var reduced = false;
 	try {
