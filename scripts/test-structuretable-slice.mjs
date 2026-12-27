@@ -582,6 +582,42 @@ test('StructureTable copy buttons copy filtered rows as CSV and Markdown', () =>
   );
 });
 
+test('StructureTable copy exports include id codes when row codes are shown', () => {
+  const wiki = setupWiki();
+  wiki.addTiddler(new FakeTiddler({
+    title: 'Slice Table-k7',
+    tags: [TABLE_TITLE],
+    'structure-schema': SCHEMA_TITLE,
+    'structure-table': TABLE_TITLE,
+    Label: 'Alpha',
+    Status: 'Open',
+    Score: '10',
+  }));
+  const schemaLib = loadSchemaLib(wiki);
+  const WidgetClass = loadWidget(schemaLib);
+  const widget = Object.create(WidgetClass.prototype);
+  delete widget.initialise;
+  Object.assign(widget, {
+    wiki,
+    schemaInfo: { title: SCHEMA_TITLE, schema: schemaLib.loadSchema(wiki, SCHEMA_TITLE) },
+    schemaTitle: SCHEMA_TITLE,
+    tableTitle: TABLE_TITLE,
+    rows: ['Slice Table-k7'],
+    showRowCodes: true,
+  });
+  assert.equal(widget.getExportCsv(), 'id,Label,Status,Score\nk7,Alpha,Open,10');
+  assert.equal(
+    widget.getExportMarkdown(),
+    '| id | Label | Status | Score |\n| --- | --- | --- | --- |\n| k7 | Alpha | Open | 10 |'
+  );
+  widget.showRowCodes = false;
+  assert.equal(widget.getExportCsv(), 'Label,Status,Score\nAlpha,Open,10');
+  assert.equal(
+    widget.getExportMarkdown(),
+    '| Label | Status | Score |\n| --- | --- | --- |\n| Alpha | Open | 10 |'
+  );
+});
+
 test('Invalid StructureTables saved filter chains structuretable-slice', () => {
   const text = readFileSync(invalidConfigPath, 'utf8');
   assert.match(text, /filter: \[structuretable-invalid\[\]structuretable-slice\[invalid\]\]/);
