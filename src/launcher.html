@@ -1800,6 +1800,38 @@ ${ge}</head>`)}const ex=`(function(){
     // in this emitted script: it is one template literal in the source, so the separator is a
     // character code.
     var SEP = String.fromCharCode(92);
+
+    // The folder crawl keeps its source folder in one tiddler. Relative links in a saved
+    // index resolve against that folder, so fixing the tiddler fixes every link in the page.
+    // The tiddler's path field is read first; the older JSON text form is the fallback.
+    function crawlSourceFolder() {
+      try {
+        var tw = root.$tw;
+        var wiki = tw && tw.wiki;
+        if (!wiki) return '';
+        var tiddler = wiki.getTiddler('$:/lithic/folder-crawl/source');
+        var fields = tiddler && tiddler.fields;
+        if (fields && typeof fields.path === 'string' && fields.path.trim()) return fields.path.trim();
+        var raw = fields && typeof fields.text === 'string' ? fields.text : wiki.getTiddlerText('$:/lithic/folder-crawl/source');
+        if (!raw) return '';
+        var config = JSON.parse(raw);
+        return config && typeof config.path === 'string' ? config.path.trim() : '';
+      } catch (e) {
+        return '';
+      }
+    }
+
+    // A base file inside the source folder, for the command that resolves a linked document
+    // against the folder holding its base file.
+    function baseFileInFolder(folder) {
+      var sep = folder.indexOf(SEP) !== -1 || (/^[A-Za-z]:/).test(folder) ? SEP : '/';
+      var clean = folder;
+      while (clean.length > 1 && (clean.charAt(clean.length - 1) === SEP || clean.charAt(clean.length - 1) === '/')) {
+        clean = clean.slice(0, -1);
+      }
+      return clean + sep + 'search.html';
+    }
+
     function uncPathFromHref(href) {
       if (typeof href !== 'string') return null;
       href = href.trim();
@@ -1832,17 +1864,20 @@ ${ge}</head>`)}const ex=`(function(){
     // in the folder the crawl read. The mounted document's own path is the index's path, so its
     // folder is what the relative address resolves against. No backslash appears in this script:
     // the separator is a character code and paths are split on strings, not regular expressions.
-    function localPathFromHref(href) {
+    function localPathFromHref(href, folder) {
       if (typeof href !== 'string') return null;
       href = href.trim();
       if (!href || href.indexOf('://') !== -1 || href.charAt(0) === '#') return null;
-      var base = root.__LITHIC_LITH_PATH__ || '';
+      var base = folder || root.__LITHIC_LITH_PATH__ || '';
       if (!base) return null;
       var windows = base.indexOf(SEP) !== -1 || new RegExp('^[A-Za-z]:').test(base);
       var separator = windows ? SEP : '/';
       if (windows && base.indexOf(SEP) === -1) base = base.split('/').join(SEP);
+      if (folder) {
+        while (base.length > 1 && base.charAt(base.length - 1) === separator) base = base.slice(0, -1);
+      }
       var parts = base.split(separator);
-      parts.pop();
+      if (!folder) parts.pop();
       var decoded;
       try { decoded = decodeURIComponent(href); } catch (e) { return null; }
       var raw = decoded.split('/');
@@ -1868,6 +1903,9 @@ ${ge}</head>`)}const ex=`(function(){
       var anchor = target && target.closest ? target.closest('a[href]') : null;
       if (!anchor) return;
       var rawHref = anchor.getAttribute ? anchor.getAttribute('href') : anchor.href;
+      // The folder crawl source tiddler is read at click time so editing it fixes the links
+      // at once, without a refresh.
+      var sourceFolder = crawlSourceFolder();
       // A network path opens in the file manager, from either the UNC or the file:// form.
       var uncPath = uncPathFromHref(rawHref);
       // A markdown link to another Lithic document (.lith or an HTML monolith) opens in a
@@ -1880,7 +1918,7 @@ ${ge}</head>`)}const ex=`(function(){
         try {
           tauriInvoke('open_lith_instance', {
             target: uncPath || rawHref || '',
-            base: root.__LITHIC_LITH_PATH__ || ''
+            base: sourceFolder ? baseFileInFolder(sourceFolder) : (root.__LITHIC_LITH_PATH__ || '')
           });
         } catch (e) { /* refused, and the path is still in the href */ }
         return;
@@ -1890,7 +1928,7 @@ ${ge}</head>`)}const ex=`(function(){
       // against the index's folder and hands the system the absolute path to open.
       if (anchor.classList && anchor.classList.contains('lithic-crawl-file')) {
         event.preventDefault();
-        var localPath = localPathFromHref(rawHref);
+        var localPath = localPathFromHref(rawHref, sourceFolder);
         if (localPath) {
           try {
             tauriInvoke('open_path', { path: localPath });
