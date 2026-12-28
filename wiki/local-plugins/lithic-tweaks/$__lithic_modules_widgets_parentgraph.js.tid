@@ -18,6 +18,9 @@ columns as a Mermaid flowchart. Attributes:
   depth      maximum hops from the starting rows (default: 0 = no limit)
   direction  Mermaid layout TD, BT, LR, or RL (default: TD)
   edgelabels auto, always, or never (default: auto)
+  folders    a field=value selector for folder rows; when set, only folder
+             rows with files below them are drawn, and each folder label gets
+             a file count on a second line (default: none)
   width      Mermaid width (default: 100%)
 
 Each node links to its row tiddler.
@@ -103,7 +106,8 @@ ParentGraphWidget.prototype.execute = function () {
 		walk: this.getAttribute("walk", "both"),
 		depth: this.getAttribute("depth", "0"),
 		edgeLabels: edgeLabels,
-		direction: this.getAttribute("direction", "TD")
+		direction: this.getAttribute("direction", "TD"),
+		folders: this.getAttribute("folders", "")
 	});
 	this._graphError = result.error || "";
 	this._graphSource = result.source || "";

@@ -44,6 +44,8 @@ var MAX_TEXT_PER_FILE = 120000;
 var MAX_TOTAL_TEXT = 4000000;
 
 var SEARCH_TITLE = "Search";
+var GRAPH_TITLE = "Search Graph";
+var TABLE_TITLE = "Search Table";
 // The summary line lives under $:/lithic rather than $:/temp so the saved index keeps it:
 // a saved index opened on its own still says how many files were indexed, skipped or cut.
 // The running mark stays in $:/temp, so a save never carries it.
@@ -59,9 +61,11 @@ var SOURCE_TITLE = "$:/lithic/folder-crawl/source";
 // The file schema the crawled rows use. Rows carry it in `structure-schema`, belong to the
 // Search table in `structure-table`, and put the extracted text in their own body.
 var SCHEMA_TITLE = "$:/lithic/schemas/folder-crawl-file";
-var SCHEMA_DESCRIPTION = "Crawled File";
+var SCHEMA_DESCRIPTION = "Directory";
 var FOLDER_STATUS = "Folder";
 var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed", FOLDER_STATUS];
+var ROW_BODY_STUB = "{{" + SCHEMA_TITLE + "!!row-body}}";
+var ROW_BODY_WIKITEXT = '<$parentgraph root=<<currentTiddler>> walk="up" direction="BT"/>';
 var SCHEMA_ATTRIBUTES = [
     { type: "Entry", name: "File", mask: "" },
     { type: "Entry", name: "Folder", mask: "" },
@@ -85,10 +89,19 @@ var SEARCH_WIKITEXT = '<div class="lithic-crawl">\n' +
     '<div class="lithic-crawl-heading"><$text text={{$:/SiteTitle}}/></div>\n' +
     '<$transclude tiddler="' + STATUS_TITLE + '" mode="block"/>\n' +
     '<$reveal state="' + RUNNING_TITLE + '" type="nomatch" text="yes">\n' +
-    '<div class="lithic-crawl-hint">Click a column heading to sort. Type words in Filter rows to narrow the list.</div>\n' +
-    '<$structuretable schema="' + SCHEMA_DESCRIPTION + '" link-base="' + SOURCE_TITLE + '"/>\n' +
+    '<div class="lithic-crawl-hint">Click a folder branch to open its row. Click a column heading to sort. Type words in Filter rows to narrow the list.</div>\n' +
     '</$reveal>\n' +
     '</div>';
+
+var GRAPH_WIKITEXT = '<$reveal state="' + RUNNING_TITLE + '" type="nomatch" text="yes">\n' +
+    '<$parentgraph schema="' + SCHEMA_DESCRIPTION + '" folders="Status=' + FOLDER_STATUS + '"/>\n' +
+    '</$reveal>';
+
+var TABLE_WIKITEXT = '<$reveal state="' + RUNNING_TITLE + '" type="nomatch" text="yes">\n' +
+    '<$set name="currentTiddler" value="' + SEARCH_TITLE + '">\n' +
+    '<$structuretable schema="' + SCHEMA_DESCRIPTION + '" link-base="' + SOURCE_TITLE + '"/>\n' +
+    '</$set>\n' +
+    '</$reveal>';
 
 var STYLES = '.lithic-crawl { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1rem 2rem; }\n' +
     '.lithic-crawl-heading { font-size: 1.5rem; font-weight: 600; margin: 0.5rem 0 0.75rem; word-break: break-word; }\n' +
@@ -157,6 +170,7 @@ function addSchemaTiddler() {
         description: SCHEMA_DESCRIPTION,
         tags: ["$:/tags/StructureSchema"],
         type: "application/json",
+        "row-body": ROW_BODY_WIKITEXT,
         text: JSON.stringify({ attributes: SCHEMA_ATTRIBUTES }, null, 2)
     });
 }
@@ -169,7 +183,28 @@ function installPage(folder, folderPath) {
     addSchemaTiddler();
     addTiddler({ title: STATUS_TITLE, type: "text/vnd.tiddlywiki", text: STATUS_WIKITEXT });
     addTiddler({ title: STYLES_TITLE, type: "text/css", tags: ["$:/tags/Stylesheet"], text: STYLES });
-    addTiddler({ title: SEARCH_TITLE, type: "text/vnd.tiddlywiki", text: SEARCH_WIKITEXT });
+    addTiddler({
+        title: GRAPH_TITLE,
+        type: "text/vnd.tiddlywiki",
+        parent: SEARCH_TITLE,
+        "stream-type": "default",
+        text: GRAPH_WIKITEXT
+    });
+    addTiddler({
+        title: TABLE_TITLE,
+        type: "text/vnd.tiddlywiki",
+        parent: SEARCH_TITLE,
+        "stream-type": "default",
+        text: TABLE_WIKITEXT
+    });
+    addTiddler({
+        title: SEARCH_TITLE,
+        type: "text/vnd.tiddlywiki",
+        tags: ["Favorite"],
+        "stream-type": "default",
+        "stream-list": "[[" + GRAPH_TITLE + "]] [[" + TABLE_TITLE + "]]",
+        text: SEARCH_WIKITEXT
+    });
 }
 
 function bindCancel() {
@@ -334,7 +369,7 @@ function addFolderTiddler(path, folder, modified, taken, tableTitle, streams) {
         Modified: !root && modified ? formatDate(modified) : "-",
         Status: FOLDER_STATUS,
         Link: "-",
-        text: ""
+        text: ROW_BODY_STUB
     }, streams);
 }
 
@@ -367,7 +402,7 @@ function addFileTiddler(file, result, taken, tableTitle, streams) {
         Modified: modified || "-",
         Status: statusOf(result),
         Link: markdownLink(file),
-        text: result.text || ""
+        text: ROW_BODY_STUB + (result.text ? "\n\n" + result.text : "")
     }, streams);
 }
 

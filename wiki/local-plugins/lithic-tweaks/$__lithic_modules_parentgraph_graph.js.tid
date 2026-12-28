@@ -62,6 +62,17 @@ function buildGraph(wiki, options) {
 	if (edgeLabelMode !== "always" && edgeLabelMode !== "never" && edgeLabelMode !== "auto") edgeLabelMode = "auto";
 	var direction = String(options.direction || "TD").toUpperCase();
 	if (!/^(TD|TB|BT|LR|RL)$/.test(direction)) direction = "TD";
+	var folderSpec = typeof options.folders === "string" ? options.folders.trim() : "";
+	var folderField = "";
+	var folderValue = "";
+	if (folderSpec) {
+		var folderSplit = folderSpec.indexOf("=");
+		if (folderSplit === -1) folderSplit = folderSpec.indexOf(":");
+		if (folderSplit > 0) {
+			folderField = folderSpec.slice(0, folderSplit).trim();
+			folderValue = folderSpec.slice(folderSplit + 1).trim();
+		}
+	}
 
 	var watched = Object.create(null);
 	var rows = Object.create(null);
@@ -229,6 +240,46 @@ function buildGraph(wiki, options) {
 		if (included[order[it]]) includedTitles.push(order[it]);
 	}
 
+	var folderCounts = Object.create(null);
+	var isFolderRow = Object.create(null);
+	var keptTitles = includedTitles;
+	if (folderField) {
+		for (var fi = 0; fi < includedTitles.length; fi++) {
+			var folderTitle = includedTitles[fi];
+			var folderFieldValue = rows[folderTitle][folderField];
+			if (typeof folderFieldValue === "string" && folderFieldValue.trim() === folderValue) {
+				isFolderRow[folderTitle] = true;
+			}
+		}
+		var countFiles = function (title, visiting) {
+			if (Object.prototype.hasOwnProperty.call(folderCounts, title)) return folderCounts[title];
+			if (visiting[title]) return 0;
+			visiting[title] = true;
+			var total = 0;
+			var childEdges = childrenByParent[title] || [];
+			var seenChildren = Object.create(null);
+			for (var ce = 0; ce < childEdges.length; ce++) {
+				var childTitle = childEdges[ce].child;
+				if (seenChildren[childTitle] || !included[childTitle] || !rows[childTitle]) continue;
+				seenChildren[childTitle] = true;
+				if (isFolderRow[childTitle]) total += countFiles(childTitle, visiting);
+				else total += 1;
+			}
+			delete visiting[title];
+			folderCounts[title] = total;
+			return total;
+		};
+		keptTitles = [];
+		for (var fk = 0; fk < includedTitles.length; fk++) {
+			var candidate = includedTitles[fk];
+			if (!isFolderRow[candidate]) continue;
+			if (countFiles(candidate, Object.create(null)) > 0) keptTitles.push(candidate);
+		}
+		if (keptTitles.length === 0) {
+			return {error: "No files found."};
+		}
+	}
+
 	function labelForRow(title) {
 		var fields = rows[title];
 		var i;
@@ -251,17 +302,24 @@ function buildGraph(wiki, options) {
 
 	var lines = ["flowchart " + direction];
 	var nodeIds = Object.create(null);
-	for (var nt = 0; nt < includedTitles.length; nt++) {
-		var nodeTitle = includedTitles[nt];
+	var keptSet = Object.create(null);
+	for (var kt = 0; kt < keptTitles.length; kt++) keptSet[keptTitles[kt]] = true;
+	for (var nt = 0; nt < keptTitles.length; nt++) {
+		var nodeTitle = keptTitles[nt];
 		var nodeId = "n" + nt;
 		nodeIds[nodeTitle] = nodeId;
-		lines.push("  " + nodeId + "[\"" + escapeNodeLabel(labelForRow(nodeTitle)) + "\"]");
+		var nodeLabel = labelForRow(nodeTitle);
+		if (folderField) {
+			var fileCount = folderCounts[nodeTitle] || 0;
+			nodeLabel += "<br/>(" + fileCount + (fileCount === 1 ? " file)" : " files)");
+		}
+		lines.push("  " + nodeId + "[\"" + escapeNodeLabel(nodeLabel) + "\"]");
 	}
 	var edgeSeen = Object.create(null);
 	var edgeCount = 0;
 	for (var ei = 0; ei < edges.length; ei++) {
 		var edgeItem = edges[ei];
-		if (!included[edgeItem.parent] || !included[edgeItem.child]) continue;
+		if (!keptSet[edgeItem.parent] || !keptSet[edgeItem.child]) continue;
 		var edgeKey = edgeItem.parent + "\u0000" + edgeItem.child + "\u0000" + edgeItem.column;
 		if (edgeSeen[edgeKey]) continue;
 		edgeSeen[edgeKey] = true;
@@ -276,14 +334,14 @@ function buildGraph(wiki, options) {
 		}
 					edgeCount++;
 		}
-		for (var ci = 0; ci < includedTitles.length; ci++) {
-			lines.push("  click " + nodeIds[includedTitles[ci]] + " \"#" + encodeURIComponent(includedTitles[ci]) + "\"");
+		for (var ci = 0; ci < keptTitles.length; ci++) {
+			lines.push("  click " + nodeIds[keptTitles[ci]] + " \"#" + encodeURIComponent(keptTitles[ci]) + "\"");
 		}
 
 	return {
 		error: null,
 		source: lines.join("\n"),
-		nodeCount: includedTitles.length,
+		nodeCount: keptTitles.length,
 		edgeCount: edgeCount,
 		watchedTitles: watched
 	};

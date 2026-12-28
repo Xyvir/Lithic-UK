@@ -178,3 +178,33 @@ test('an optional Parent column accepts a blank root value and keeps the flag th
   const parsed = lib.parseSchemaText(JSON.stringify({ attributes: [optional] }));
   assert.equal(parsed.attributes[0].optional, true);
 });
+
+test('folder graphs show file counts below folders and hide branches with no files', () => {
+  const wiki = createWiki();
+  const schemaTitle = '$:/lithic/schemas/folder-tree';
+  addSchema(wiki, schemaTitle, 'Folder Tree', [
+    { type: 'Entry', name: 'File', mask: '' },
+    { type: 'Entry', name: 'Path', mask: '' },
+    { type: 'Relation', name: 'Parent', mask: 'Path', targetSchema: schemaTitle, optional: true },
+    { type: 'Choice', name: 'Status', mask: 'Indexed; Folder' },
+  ]);
+  const addFolderRow = (title, fields) => addRow(wiki, title, { 'structure-schema': schemaTitle, ...fields });
+  addFolderRow('(root)', { File: 'team', Path: '/', Parent: '', Status: 'Folder' });
+  addFolderRow('papers', { File: 'papers', Path: 'papers', Parent: '/', Status: 'Folder' });
+  addFolderRow('papers/2026', { File: '2026', Path: 'papers/2026', Parent: 'papers', Status: 'Folder' });
+  addFolderRow('empty', { File: 'empty', Path: 'empty', Parent: '/', Status: 'Folder' });
+  addFolderRow('empty/deep', { File: 'deep', Path: 'empty/deep', Parent: 'empty', Status: 'Folder' });
+  addFolderRow('notes.txt', { File: 'notes.txt', Path: 'notes.txt', Parent: '/', Status: 'Indexed' });
+  addFolderRow('papers/summary.txt', { File: 'summary.txt', Path: 'papers/summary.txt', Parent: 'papers', Status: 'Indexed' });
+  addFolderRow('papers/2026/report.pdf', { File: 'report.pdf', Path: 'papers/2026/report.pdf', Parent: 'papers/2026', Status: 'Indexed' });
+
+  const graph = loadGraphLib(loadSchemaLib()).buildGraph(wiki, { schemaRef: 'Folder Tree', folders: 'Status=Folder' });
+  assert.equal(graph.error, null);
+  assert.equal(graph.nodeCount, 3);
+  assert.equal(graph.edgeCount, 2);
+  assert.match(graph.source, /\["team<br\/>\(3 files\)"\]/);
+  assert.match(graph.source, /\["papers<br\/>\(2 files\)"\]/);
+  assert.match(graph.source, /\["2026<br\/>\(1 file\)"\]/);
+  assert.ok(!/empty/.test(graph.source), 'folders with no files below them are hidden');
+  assert.ok(!/notes\.txt|summary\.txt|report\.pdf/.test(graph.source), 'file leaves are counted, not drawn');
+});
