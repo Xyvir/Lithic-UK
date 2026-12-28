@@ -90,7 +90,7 @@ function loadSliceFilter(schemaLib) {
   return sandbox.exports['structuretable-slice'];
 }
 
-function loadWidget(schemaLib) {
+function loadWidget(schemaLib, uncPath) {
   function Widget() {}
   Widget.prototype.initialise = function () {};
   Widget.prototype.destroy = function () {};
@@ -100,7 +100,10 @@ function loadWidget(schemaLib) {
       if (id === '$:/core/modules/widgets/widget.js') return { widget: Widget };
       if (id === '$:/lithic/modules/structuretable/schema.js') return schemaLib;
       if (id === '$:/plugins/snowgoon88/edit-comptext/completion.js') throw new Error('no completion');
-      if (id === '$:/lithic/modules/unc-path.js') throw new Error('no unc-path');
+      if (id === '$:/lithic/modules/unc-path.js') {
+        if (!uncPath) throw new Error('no unc-path');
+        return uncPath;
+      }
       throw new Error(`Unexpected require: ${id}`);
     },
     $tw: { Tiddler: FakeTiddler },
@@ -114,6 +117,22 @@ function loadWidget(schemaLib) {
   vm.createContext(sandbox);
   new vm.Script(moduleBody(widgetPath), { filename: widgetPath }).runInContext(sandbox);
   return sandbox.exports.structuretable;
+}
+
+function loadUncPath(desktop) {
+  const uncPathFile = path.join(repoRoot, 'wiki/local-plugins/lithic-core/$__lithic_modules_unc-path.js.tid');
+  const sandbox = {
+    exports: {},
+    window: desktop ? { __TAURI__: {} } : {},
+    console,
+    String,
+    RegExp,
+    decodeURIComponent,
+    encodeURIComponent,
+  };
+  vm.createContext(sandbox);
+  new vm.Script(moduleBody(uncPathFile), { filename: uncPathFile }).runInContext(sandbox);
+  return sandbox.exports;
 }
 
 const SCHEMA_TITLE = '$:/lithic/schemas/slice-test';
@@ -777,4 +796,109 @@ test('StructureTable header buttons toggle sort arrows and clear back to default
 test('Invalid StructureTables saved filter chains structuretable-slice', () => {
   const text = readFileSync(invalidConfigPath, 'utf8');
   assert.match(text, /filter: \[structuretable-invalid\[\]structuretable-slice\[invalid\]\]/);
+});
+
+function fakeLinkElement(tag) {
+  return {
+    tagName: tag.toUpperCase(),
+    children: [],
+    className: '',
+    textContent: '',
+    title: '',
+    attributes: {},
+    listeners: {},
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    },
+    appendChild(child) {
+      this.children.push(child);
+      if (!this.firstChild) this.firstChild = child;
+      return child;
+    },
+    addEventListener(type, handler) {
+      this.listeners[type] = handler;
+    },
+  };
+}
+
+function renderMarkdownLink(desktop, rawTarget, options = {}) {
+  const uncPath = loadUncPath(desktop);
+  const schemaLib = loadSchemaLib(createWiki());
+  const WidgetClass = loadWidget(schemaLib, uncPath);
+  const widget = Object.create(WidgetClass.prototype);
+  delete widget.initialise;
+  if (options.wiki) widget.wiki = options.wiki;
+  if (options.linkBase) widget.getAttribute = (name, fallback) => (name === 'link-base' ? options.linkBase : fallback);
+  if (options.variable) widget.getVariable = (name) => (name === 'structuretable-link-base' ? options.variable : '');
+  widget.document = {
+    createElement: fakeLinkElement,
+    createTextNode: (text) => ({ textContent: text, children: [] }),
+  };
+  widget.openCellEditor = () => {};
+  const cell = fakeLinkElement('div');
+  widget.appendMarkdownCellLink(cell, 'Open', rawTarget, 'Row', 'Link');
+  return cell;
+}
+
+test('StructureTable markdown link cells open share links in a browser and local files in the app', () => {
+  const shared = 'file://files/share/team/papers/report.pdf';
+  const browserShare = renderMarkdownLink(false, shared).children[0];
+  assert.equal(browserShare.tagName, 'A');
+  assert.equal(browserShare.attributes.href, shared);
+  assert.equal(browserShare.attributes.target, '_blank');
+  assert.match(browserShare.className, /lithic-structure-file-link/);
+  assert.equal(browserShare.textContent, 'Open');
+
+  const desktopShare = renderMarkdownLink(true, shared).children[0];
+  assert.equal(desktopShare.attributes.href, '\\\\files\\share\\team\\papers\\report.pdf');
+  assert.match(desktopShare.className, /lithic-structure-file-link/);
+
+  const localPdf = renderMarkdownLink(false, './sub/my%20report.pdf').children[0];
+  assert.equal(localPdf.attributes.href, './sub/my%20report.pdf');
+  assert.match(localPdf.className, /\blithic-crawl-file\b/);
+  assert.doesNotMatch(localPdf.className, /\blithic-lith-link\b/);
+  assert.equal(localPdf.title, 'sub/my report.pdf');
+
+  const localLith = renderMarkdownLink(true, './docs/other.lith').children[0];
+  assert.equal(localLith.attributes.href, './docs/other.lith');
+  assert.match(localLith.className, /\blithic-lith-link\b/);
+  assert.doesNotMatch(localLith.className, /\blithic-crawl-file\b/);
+
+  const other = renderMarkdownLink(false, 'not/a/file').children[0];
+  assert.equal(other.tagName, undefined, 'a relative target without ./ keeps the old literal text');
+  assert.equal(other.textContent, '[Open](not/a/file)');
+});
+
+test('StructureTable relative file links take their folder from the link-base tiddler', () => {
+  const sourceTitle = '$:/lithic/folder-crawl/source';
+  const wiki = createWiki();
+  wiki.addTiddler(new FakeTiddler({ title: sourceTitle, folder: 'team', path: 'C:\\docs\\team' }));
+
+  const browser = renderMarkdownLink(false, './sub/my%20report.pdf', { wiki, linkBase: sourceTitle }).children[0];
+  assert.equal(browser.attributes.href, 'file:///C:/docs/team/sub/my%20report.pdf');
+  assert.match(browser.className, /\blithic-crawl-file\b/);
+  assert.equal(browser.title, 'sub/my report.pdf');
+
+  const desktop = renderMarkdownLink(true, './sub/my%20report.pdf', { wiki, linkBase: sourceTitle }).children[0];
+  assert.equal(desktop.attributes.href, './sub/my%20report.pdf', 'the desktop link is resolved at click time');
+
+  // Fixing the one source tiddler moves the rendered link: no row has a baked folder path.
+  wiki.addTiddler(new FakeTiddler({ title: sourceTitle, folder: 'moved', path: 'D:\\moved\\share' }));
+  const moved = renderMarkdownLink(false, './sub/my%20report.pdf', { wiki, linkBase: sourceTitle }).children[0];
+  assert.equal(moved.attributes.href, 'file:///D:/moved/share/sub/my%20report.pdf');
+
+  // A UNC source folder in a browser becomes the file URL with a host.
+  wiki.addTiddler(new FakeTiddler({ title: sourceTitle, folder: 'team', path: '\\\\files\\share\\team' }));
+  const network = renderMarkdownLink(false, './papers/report.pdf', { wiki, linkBase: sourceTitle }).children[0];
+  assert.equal(network.attributes.href, 'file://files/share/team/papers/report.pdf');
+
+  // The older JSON text form of the source tiddler is still read, and the variable form of
+  // the link-base reference works too.
+  wiki.addTiddler(new FakeTiddler({ title: sourceTitle, text: JSON.stringify({ folder: 'team', path: 'C:\\docs\\team' }) }));
+  const legacy = renderMarkdownLink(false, './a.txt', { wiki, variable: sourceTitle }).children[0];
+  assert.equal(legacy.attributes.href, 'file:///C:/docs/team/a.txt');
+
+  // A target that steps up out of the source folder falls back to the relative href.
+  const escaped = renderMarkdownLink(false, './../outside.txt', { wiki, linkBase: sourceTitle }).children[0];
+  assert.equal(escaped.attributes.href, './../outside.txt');
 });

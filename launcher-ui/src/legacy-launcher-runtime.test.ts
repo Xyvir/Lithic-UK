@@ -581,6 +581,33 @@ test('a crawl index local link is resolved against the index folder and opened a
   assert.equal(app.opened.length, before, 'a parent step is not opened');
   app.click(crawlLink('../../outside.txt'));
   assert.equal(app.opened.length, before, 'a path that leaves the folder is not opened');
+
+  // The source tiddler is the one place the crawled folder is named. Editing it moves every
+  // relative link in the index, even when the index file itself moved somewhere else.
+  app.root.$tw = {
+    wiki: {
+      getTiddler: (title: string) =>
+        title === '$:/lithic/folder-crawl/source'
+          ? { fields: { title, folder: 'moved', path: 'D:\\moved\\share' } }
+          : undefined
+    }
+  };
+  app.click(crawlLink('./papers/report.pdf'));
+  assert.deepEqual(app.opened.at(-1), { command: 'open_path', path: 'D:\\moved\\share\\papers\\report.pdf' });
+
+  const lithicLink = {
+    href: 'https://tauri.localhost/docs/other.lith',
+    protocol: 'https:',
+    origin: 'https://tauri.localhost',
+    classList: { contains: (name: string) => name === 'lithic-lith-link' },
+    getAttribute: (name: string) => (name === 'href' ? './docs/other.lith' : null)
+  };
+  assert.equal(app.click(lithicLink), true);
+  assert.deepEqual(app.opened.at(-1), {
+    command: 'open_lith_instance',
+    target: './docs/other.lith',
+    base: 'D:\\moved\\share\\search.html'
+  });
 });
 
 test('the link bootstrap leaves every address it cannot open to the document', () => {

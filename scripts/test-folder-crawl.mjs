@@ -9,6 +9,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const pluginDir = path.join(repoRoot, 'wiki/local-plugins/lithic-import-handler');
 const crawlPath = path.join(pluginDir, 'folder-crawl.js.tid');
 const uncPathFile = path.join(repoRoot, 'wiki/local-plugins/lithic-core/$__lithic_modules_unc-path.js.tid');
+const schemaLibPath = path.join(repoRoot, 'wiki/local-plugins/lithic-tweaks/$__lithic_modules_structuretable_schema.js.tid');
+
+const SCHEMA_TITLE = '$:/lithic/schemas/folder-crawl-file';
 
 /** The module body of a `.js.tid`: everything after its plain-text header. */
 function moduleBody(file) {
@@ -22,12 +25,40 @@ function loadUncPath() {
   return module.exports;
 }
 
+function loadSchemaLib() {
+  const module = { exports: {} };
+  vm.runInNewContext(moduleBody(schemaLibPath), {
+    exports: module.exports,
+    require: () => ({}),
+    $tw: { Tiddler: class {} },
+    console,
+    Date,
+    JSON,
+    Math,
+    String,
+    RegExp
+  });
+  return module.exports;
+}
+
 /**
  * Run the crawl startup module over a fake wiki and a fake desktop bridge. The listing, the
  * files' bytes and the text readers are the inputs; the tiddlers, saves and invokes are what
  * the test reads back.
  */
-function loadCrawl({ folder = 'team', folderPath = '\\\\files\\share\\team', files = [], readText = () => null, listError = null } = {}) {
+const BS = String.fromCharCode(92);
+
+function loadCrawl({
+  folder = 'team',
+  folderPath = BS + BS + ['files', 'share', 'team'].join(BS),
+  files = [],
+  readText = () => null,
+  listError = null,
+  existing = [],
+  mode = 'fresh',
+  lithPath = null,
+  withBridge = true
+} = {}) {
   const tiddlers = new Map();
   const saves = [];
   const calls = [];
@@ -48,7 +79,13 @@ function loadCrawl({ folder = 'team', folderPath = '\\\\files\\share\\team', fil
     },
     getTiddler: (title) => tiddlers.get(title),
     getTiddlerText: (title) => tiddlers.get(title)?.fields.text ?? null,
-    tiddlerExists: (title) => tiddlers.has(title)
+    tiddlerExists: (title) => tiddlers.has(title),
+    filterTiddlers: (filter) => {
+      if (filter === '[all[tiddlers]has[structure-schema]]') {
+        return [...tiddlers.values()].filter((entry) => entry.fields['structure-schema']).map((entry) => entry.fields.title);
+      }
+      return [];
+    }
   };
 
   const invoke = async (command, args) => {
@@ -80,13 +117,12 @@ function loadCrawl({ folder = 'team', folderPath = '\\\\files\\share\\team', fil
       saverHandler: {
         saveWiki: (options) => {
           saves.push({
-            query: wiki.getTiddlerText('$:/temp/lithic-crawl/query'),
             status: wiki.getTiddlerText('$:/lithic/folder-crawl/status-text'),
             // What $:/core/save/all keeps: every tiddler except $:/temp and $:/state.
             persisted: [...tiddlers.values()]
               .map((entry) => entry.fields.title)
               .filter((title) => !/^\$:\/(?:temp|state)\//.test(title)),
-            files: [...tiddlers.values()].filter((tiddler) => String(tiddler.fields.tags || '').includes('File')).map((tiddler) => tiddler.fields.title)
+            files: [...tiddlers.values()].filter((tiddler) => (tiddler.fields.tags || []).includes('File')).map((tiddler) => tiddler.fields.title)
           });
           if (options && typeof options.callback === 'function') options.callback();
           return true;
@@ -96,15 +132,19 @@ function loadCrawl({ folder = 'team', folderPath = '\\\\files\\share\\team', fil
         readFileText: async (name, bytes, progress) => readText(name, bytes, progress)
       }
     },
-    window: {
-      __LITHIC_CRAWL__: JSON.stringify({ folder, path: folderPath }),
-      __TAURI__: { core: { invoke } }
-    },
+    window: Object.assign(
+      mode === 'fresh' ? { __LITHIC_CRAWL__: JSON.stringify({ folder, path: folderPath }) } : {},
+      withBridge ? { __TAURI__: { core: { invoke } } } : {},
+      lithPath ? { __LITHIC_LITH_PATH__: lithPath } : {}
+    ),
     setTimeout,
     atob: (value) => Buffer.from(value, 'base64').toString('binary'),
     console
   };
 
+  for (const fields of existing) {
+    tiddlers.set(fields.title, new Tiddler(fields));
+  }
   vm.runInNewContext(moduleBody(crawlPath), context, { filename: crawlPath });
   context.exports.startup();
 
@@ -115,12 +155,17 @@ function loadCrawl({ folder = 'team', folderPath = '\\\\files\\share\\team', fil
     return found.fields;
   };
 
-  async function settle(timeout = 3000) {
+  async function settle(minSaves = 2, timeout = 3000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
       const status = wiki.getTiddlerText('$:/lithic/folder-crawl/status-text');
       const last = saves.at(-1);
-      if (!tiddlers.has('$:/temp/lithic-crawl/running') && saves.length >= 2 && last && last.status === status) {
+      if (
+        !tiddlers.has('$:/temp/lithic-crawl/running') &&
+        status !== null &&
+        saves.length >= minSaves &&
+        (!last || last.status === status)
+      ) {
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -134,7 +179,7 @@ function loadCrawl({ folder = 'team', folderPath = '\\\\files\\share\\team', fil
 const file = (relative, overrides = {}) => {
   const name = relative.split('/').pop();
   return {
-    path: `\\\\files\\share\\team\\${relative.split('/').join('\\')}`,
+    path: BS + BS + ['files', 'share', 'team', ...relative.split('/')].join(BS),
     relative,
     name,
     size: 120,
@@ -143,7 +188,7 @@ const file = (relative, overrides = {}) => {
   };
 };
 
-test('a crawl creates the index first, then lists each file with its text and a UNC link', async () => {
+test('a crawl creates the index first, then lists each file as a valid schema row with its text in the body', async () => {
   const crawl = loadCrawl({
     files: [
       file('notes.txt'),
@@ -162,7 +207,7 @@ test('a crawl creates the index first, then lists each file with its text and a 
   await crawl.settle();
 
   // The page is there before the crawl starts, and so is the file on disk: the first save
-  // carries no file entries at all.
+  // carries no file rows at all.
   assert.equal(crawl.tiddler('$:/SiteTitle').text, 'team');
   assert.equal(crawl.tiddler('$:/DefaultTiddlers').text, '[[Search]]');
   assert.equal(crawl.saves[0].files.length, 0, 'the index file is saved before any source file is read');
@@ -171,33 +216,59 @@ test('a crawl creates the index first, then lists each file with its text and a 
 
   const search = crawl.tiddler('Search').text;
   assert.match(search, /\$:\/lithic\/folder-crawl\/status/);
+  assert.match(search, /<\$structuretable schema="Crawled File" link-base="\$:\/lithic\/folder-crawl\/source"\/>/);
+  assert.ok(!/search\{\$:\/temp\/lithic-crawl\/query\}/.test(search), 'the old query-driven list is gone');
   assert.match(crawl.tiddler('$:/lithic/folder-crawl/status').text, /\{\{\$:\/lithic\/folder-crawl\/status-text\}\}/);
   assert.ok(!/\$:\/temp\/lithic-crawl\/status/.test(search), 'the status tiddlers are not under $:/temp');
-  assert.match(search, /tag\[File\]search\{\$:\/temp\/lithic-crawl\/query\}sort\[title\]limit\[200\]/);
   assert.match(crawl.tiddler('$:/lithic/folder-crawl/status').text, /tm-lithic-crawl-cancel/);
   const styles = crawl.tiddler('$:/lithic/folder-crawl/styles');
   assert.equal(styles.type, 'text/css');
   assert.deepEqual([...styles.tags], ['$:/tags/Stylesheet']);
   assert.ok(!/#[0-9a-f]{3,8}\b/i.test(styles.text), 'the stylesheet carries no colour literal');
 
+  const schema = crawl.tiddler(SCHEMA_TITLE);
+  assert.equal(schema.description, 'Crawled File');
+  assert.equal(schema.type, 'application/json');
+  assert.deepEqual([...schema.tags], ['$:/tags/StructureSchema']);
+  const attributes = JSON.parse(schema.text).attributes;
+  assert.deepEqual(attributes.map((attribute) => attribute.name), ['File', 'Folder', 'Extension', 'Size', 'Modified', 'Status', 'Link']);
+  const statusAttr = attributes.find((attribute) => attribute.name === 'Status');
+  assert.equal(statusAttr.type, 'Choice');
+  assert.equal(statusAttr.mask, 'Indexed; No text; Cut; Too large; Failed');
+
   const notes = crawl.fileTiddler('notes.txt');
   assert.equal(notes.text, 'hello network words');
   assert.deepEqual([...notes.tags], ['File', 'ext/txt']);
-  assert.match(notes['link-html'], /^<a class="lithic-crawl-hit-title" href="file:\/\/files\/share\/team\/notes\.txt">notes\.txt<\/a>$/);
-  assert.match(notes['file-summary'], /^120 B\b.*\.txt$/);
+  assert.equal(notes['structure-schema'], SCHEMA_TITLE);
+  assert.equal(notes['structure-table'], 'Search');
+  assert.equal(notes.File, 'notes.txt');
+  assert.equal(notes.Folder, '(root)');
+  assert.equal(notes.Extension, 'txt');
+  assert.equal(notes.Size, '120');
+  assert.match(notes.Modified, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(notes.Status, 'Indexed');
+  assert.equal(notes.Link, '[Open](./notes.txt)', 'a network file link is relative to the source folder');
+  assert.equal(notes['link-html'], undefined, 'the old rendered link field is gone');
 
   const report = crawl.fileTiddler('papers/report.pdf');
   assert.equal(report.text, 'pdf words here');
-  assert.match(report['link-html'], /href="file:\/\/files\/share\/team\/papers\/report\.pdf"/);
-  assert.equal(report['file-path'], '\\\\files\\share\\team\\papers\\report.pdf');
+  assert.equal(report.File, 'report.pdf');
+  assert.equal(report.Folder, 'papers');
+  assert.equal(report.Extension, 'pdf');
+  assert.equal(report.Size, '2048');
+  assert.equal(report.Status, 'Indexed');
+  assert.equal(report.Link, '[Open](./papers/report.pdf)');
 
   const scan = crawl.fileTiddler('papers/scan.png');
   assert.equal(scan.text, '');
-  assert.match(scan['file-summary'], /no text in this file type/);
+  assert.equal(scan.Status, 'No text');
+  assert.equal(scan.Modified, '-');
+  assert.equal(scan.Link, '[Open](./papers/scan.png)');
 
   const big = crawl.fileTiddler('big.bin');
   assert.equal(big.text, '');
-  assert.match(big['file-summary'], /too large to read/);
+  assert.equal(big.Status, 'Too large');
+  assert.equal(big.Size, String(30 * 1024 * 1024));
   assert.ok(
     !crawl.calls.some((call) => call.command === 'read_file_base64' && call.args.path.endsWith('big.bin')),
     'an oversized file is counted before reading'
@@ -205,7 +276,18 @@ test('a crawl creates the index first, then lists each file with its text and a 
 
   const broken = crawl.fileTiddler('broken.pdf');
   assert.equal(broken.text, '');
-  assert.match(broken['file-summary'], /could not be read/);
+  assert.equal(broken.Status, 'Failed');
+  assert.equal(broken.Modified, '-');
+
+  // Every row satisfies the schema the table resolves, so the table shows no invalid cells.
+  const schemaLib = loadSchemaLib();
+  const loaded = schemaLib.loadSchema(crawl.wiki, SCHEMA_TITLE);
+  assert.ok(loaded, 'the schema loads with the shared schema library');
+  for (const title of ['notes.txt', 'papers/report.pdf', 'papers/scan.png', 'big.bin', 'broken.pdf']) {
+    const fields = crawl.tiddlers.get(title).fields;
+    const invalid = schemaLib.validateRow(loaded, fields, { wiki: crawl.wiki, schemaTitle: SCHEMA_TITLE, rowTitle: title });
+    assert.equal(invalid.length, 0, `${title} row is valid: ${JSON.stringify(invalid)}`);
+  }
 
   assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined, 'the running mark is gone when done');
   assert.equal(
@@ -215,12 +297,16 @@ test('a crawl creates the index first, then lists each file with its text and a 
   assert.equal(crawl.saves.at(-1).status, crawl.tiddler('$:/lithic/folder-crawl/status-text').text);
   assert.ok(crawl.saves.at(-1).persisted.includes('$:/lithic/folder-crawl/status'), 'the saved index keeps the status page');
   assert.ok(crawl.saves.at(-1).persisted.includes('$:/lithic/folder-crawl/status-text'), 'the saved index keeps the summary line');
+  assert.ok(crawl.saves.at(-1).persisted.includes(SCHEMA_TITLE), 'the saved index keeps the file schema');
+  const source = crawl.tiddler('$:/lithic/folder-crawl/source');
+  assert.deepEqual({ folder: source.folder, path: source.path }, { folder: 'team', path: BS + BS + ['files', 'share', 'team'].join(BS) });
+  assert.ok(crawl.saves.at(-1).persisted.includes('$:/lithic/folder-crawl/source'), 'the saved index keeps its source folder');
   assert.ok(!crawl.saves.at(-1).persisted.includes('$:/temp/lithic-crawl/running'), 'the running mark is not saved');
   assert.ok(crawl.listeners['tm-lithic-crawl-cancel'], 'the cancel message has a listener');
 });
 
 test('a local folder crawl writes relative links so the app can resolve them beside the index', async () => {
-  const files = ['a.txt', 'sub/my report.pdf', 'docs/other.lith', 'guide.html'].map((relative) => ({
+  const files = ['a.txt', 'sub/my report.pdf', 'notes (draft).txt', 'docs/other.lith', 'guide.html'].map((relative) => ({
     path: `C:\\docs\\team\\${relative.split('/').join('\\')}`,
     relative,
     name: relative.split('/').pop(),
@@ -234,14 +320,14 @@ test('a local folder crawl writes relative links so the app can resolve them bes
   });
   await crawl.settle();
 
-  const plain = crawl.fileTiddler('a.txt');
-  assert.match(plain['link-html'], /class="lithic-crawl-hit-title lithic-crawl-file" href="a\.txt"/);
+  assert.equal(crawl.fileTiddler('a.txt').Link, '[Open](./a.txt)');
   const spaced = crawl.fileTiddler('sub/my report.pdf');
-  assert.match(spaced['link-html'], /class="lithic-crawl-hit-title lithic-crawl-file" href="sub\/my%20report\.pdf"/);
-  const lith = crawl.fileTiddler('docs/other.lith');
-  assert.match(lith['link-html'], /class="lithic-crawl-hit-title lithic-lith-link" href="docs\/other\.lith"/);
-  const html = crawl.fileTiddler('guide.html');
-  assert.match(html['link-html'], /class="lithic-crawl-hit-title lithic-lith-link" href="guide\.html"/);
+  assert.equal(spaced.Link, '[Open](./sub/my%20report.pdf)');
+  assert.equal(spaced.Folder, 'sub');
+  const parens = crawl.fileTiddler('notes (draft).txt');
+  assert.equal(parens.Link, '[Open](./notes%20%28draft%29.txt)');
+  assert.equal(crawl.fileTiddler('docs/other.lith').Link, '[Open](./docs/other.lith)');
+  assert.equal(crawl.fileTiddler('guide.html').Link, '[Open](./guide.html)');
   assert.ok(!crawl.calls.some((call) => call.command === 'open_path'), 'the engine never opens files itself');
 });
 
@@ -255,7 +341,7 @@ test('a crawl cuts one huge text to the per-file cap and says so', async () => {
 
   const huge = crawl.fileTiddler('huge.txt');
   assert.equal(huge.text.length, 120000);
-  assert.match(huge['file-summary'], /text was cut to fit/);
+  assert.equal(huge.Status, 'Cut');
   assert.equal(crawl.fileTiddler('small.txt').text, 'small words');
   assert.equal(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, 'Indexed 2 files. 1 file was cut.');
 });
@@ -269,6 +355,7 @@ test('a folder over the file limit shows the refusal and indexes nothing', async
   assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined);
   assert.equal(crawl.saves.at(-1).status, message);
   assert.equal(crawl.saves.at(-1).files.length, 0);
+  assert.ok(crawl.saves.at(-1).persisted.includes(SCHEMA_TITLE), 'the empty index still carries its schema');
   assert.ok(!crawl.calls.some((call) => call.command === 'read_file_base64'), 'nothing is read after the refusal');
 });
 
@@ -295,4 +382,213 @@ test('Cancel stops the crawl and keeps the files already listed', async () => {
   );
   assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined);
   assert.equal(crawl.saves.at(-1).status, 'Stopped. 2 of 4 files are listed.');
+});
+
+test('opening a saved crawl index in the app refreshes it in place and keeps stream notes', async () => {
+  const folderPath = BS + BS + ['files', 'share', 'team'].join(BS);
+  const noteTitle = '28th December 2026 note';
+  const existing = [
+    { title: '$:/SiteTitle', text: 'team' },
+    { title: 'Search', type: 'text/vnd.tiddlywiki', text: 'custom search page' },
+    { title: SCHEMA_TITLE, description: 'Crawled File', tags: ['$:/tags/StructureSchema'], type: 'application/json', text: '{"attributes":[]}' },
+    { title: '$:/lithic/folder-crawl/status-text', text: 'Indexed 2 files.' },
+    { title: '$:/lithic/folder-crawl/source', folder: 'team', path: folderPath },
+    {
+      title: 'notes.txt',
+      type: 'text/x-markdown',
+      tags: ['File', 'ext/old', 'Keep'],
+      'structure-schema': SCHEMA_TITLE,
+      'structure-table': 'Search',
+      File: 'notes.txt',
+      Folder: '(root)',
+      Extension: 'old',
+      Size: '10',
+      Modified: '2023-11-14',
+      Status: 'Indexed',
+      Link: '[Open](file://files/share/team/notes.txt)',
+      text: 'old words',
+      'stream-list': '[[' + noteTitle + ']]',
+      'stream-type': 'default',
+      'custom-field': 'keep me'
+    },
+    { title: noteTitle, parent: 'notes.txt', text: 'my note', tags: ['Journal'] },
+    {
+      title: 'broken.pdf',
+      tags: ['File', 'ext/pdf'],
+      'structure-schema': SCHEMA_TITLE,
+      'structure-table': 'Search',
+      File: 'broken.pdf',
+      Status: 'Indexed',
+      text: 'old pdf words'
+    },
+    {
+      title: 'gone.txt',
+      tags: ['File', 'ext/txt'],
+      'structure-schema': SCHEMA_TITLE,
+      'structure-table': 'Search',
+      File: 'gone.txt',
+      Status: 'Indexed',
+      text: 'gone words',
+      'stream-list': '[[Gone note]]'
+    },
+    { title: 'Gone note', parent: 'gone.txt', text: 'note on a gone file' }
+  ];
+  const crawl = loadCrawl({
+    mode: 'refresh',
+    folderPath,
+    existing,
+    files: [
+      file('notes.txt', { size: 77, modified: 1704117600000 }),
+      file('added.txt', { size: 42 }),
+      file('broken.pdf', { size: 9 })
+    ],
+    readText: (name) => {
+      if (name === 'notes.txt') return 'new words';
+      if (name === 'added.txt') return 'added words';
+      throw new Error('locked');
+    }
+  });
+  await crawl.settle(1);
+
+  const notes = crawl.fileTiddler('notes.txt');
+  assert.equal(notes.text, 'new words', 'the row body is refreshed from the file');
+  assert.equal(notes.Size, '77');
+  assert.equal(notes.Modified, '2024-01-01');
+  assert.equal(notes.Status, 'Indexed');
+  assert.deepEqual([...notes.tags], ['File', 'ext/txt'], 'the rebuilt row carries fresh crawl tags');
+  assert.equal(notes['stream-list'], '[[' + noteTitle + ']]', 'the stream child list is put back on the rebuilt row');
+  assert.equal(notes['stream-type'], 'default', 'the stream row mode is put back too');
+  assert.equal(notes['custom-field'], undefined, 'the old row was deleted and rebuilt');
+  assert.deepEqual(crawl.tiddler(noteTitle), { title: noteTitle, parent: 'notes.txt', text: 'my note', tags: ['Journal'] }, 'the child note tiddler is untouched and stays attached');
+
+  const added = crawl.fileTiddler('added.txt');
+  assert.equal(added.text, 'added words');
+  assert.equal(added.Status, 'Indexed');
+  assert.deepEqual([...added.tags], ['File', 'ext/txt']);
+
+  const broken = crawl.fileTiddler('broken.pdf');
+  assert.equal(broken.Status, 'Failed');
+  assert.equal(broken.text, '', 'a fresh crawl does not keep old row text');
+  assert.equal(broken.Size, '9');
+
+  assert.equal(crawl.tiddlers.has('gone.txt'), false, 'the row of a vanished file is gone');
+  assert.deepEqual(
+    crawl.tiddler('Gone note'),
+    { title: 'Gone note', parent: 'gone.txt', text: 'note on a gone file' },
+    'the child note of a vanished file is left hanging as an orphan'
+  );
+
+  assert.equal(crawl.tiddler('Search').text, 'custom search page', 'the page tiddlers are not replaced on refresh');
+  assert.equal(crawl.tiddler(SCHEMA_TITLE).text, '{"attributes":[]}', 'the schema tiddler is not replaced on refresh');
+  assert.equal(crawl.saves.length, 1, 'an update saves once, at the end');
+  assert.equal(crawl.saves[0].status, 'Updated 3 files. 1 file could not be read.');
+  assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined);
+  assert.ok(crawl.saves[0].persisted.includes('$:/lithic/folder-crawl/source'));
+  assert.ok(crawl.saves[0].persisted.includes(noteTitle), 'child notes are saved with the index');
+  assert.ok(crawl.saves[0].persisted.includes('Gone note'), 'orphaned notes are saved too');
+  assert.equal(crawl.calls.filter((call) => call.command === 'list_crawl_files').length, 1);
+  assert.equal(crawl.calls.find((call) => call.command === 'list_crawl_files').args.path, folderPath);
+});
+
+test('a saved search.html without a source tiddler refreshes from the index folder in the app', async () => {
+  const folderPath = ['C:', 'docs', 'team'].join(BS);
+  const indexPath = [folderPath, 'search.html'].join(BS);
+  const existing = [
+    { title: '$:/SiteTitle', text: 'team' },
+    { title: 'Search', type: 'text/vnd.tiddlywiki', text: 'old page' },
+    { title: SCHEMA_TITLE, description: 'Crawled File', tags: ['$:/tags/StructureSchema'], type: 'application/json', text: '{"attributes":[]}' },
+    { title: '$:/lithic/folder-crawl/status-text', text: 'Indexed 1 file.' },
+    {
+      title: 'notes.txt',
+      tags: ['File', 'ext/txt'],
+      'structure-schema': SCHEMA_TITLE,
+      'structure-table': 'Search',
+      File: 'notes.txt',
+      Status: 'Indexed',
+      text: 'old words'
+    }
+  ];
+  const crawl = loadCrawl({
+    mode: 'refresh',
+    folderPath,
+    lithPath: indexPath,
+    existing,
+    files: [
+      { path: [folderPath, 'notes.txt'].join(BS), relative: 'notes.txt', name: 'notes.txt', size: 12, modified: 0 },
+      { path: [folderPath, 'sub', 'new page.pdf'].join(BS), relative: 'sub/new page.pdf', name: 'new page.pdf', size: 20, modified: 0 }
+    ],
+    readText: (name) => (name === 'notes.txt' ? 'local new words' : 'pdf words')
+  });
+  await crawl.settle(1);
+
+  assert.equal(crawl.fileTiddler('notes.txt').text, 'local new words');
+  assert.equal(crawl.fileTiddler('notes.txt').Link, '[Open](./notes.txt)');
+  assert.equal(crawl.fileTiddler('sub/new page.pdf').Link, '[Open](./sub/new%20page.pdf)');
+  const source = crawl.tiddler('$:/lithic/folder-crawl/source');
+  assert.deepEqual({ folder: source.folder, path: source.path }, { folder: 'team', path: folderPath });
+  assert.equal(crawl.tiddler('Search').text, 'old page', 'the saved page tiddler is left as it is');
+  assert.equal(crawl.saves.length, 1);
+  assert.equal(crawl.saves[0].status, 'Updated 2 files.');
+});
+
+test('a saved crawl index opened without the desktop bridge does not refresh itself', async () => {
+  const notes = {
+    title: 'notes.txt',
+    tags: ['File', 'ext/txt'],
+    'structure-schema': SCHEMA_TITLE,
+    'structure-table': 'Search',
+    text: 'saved words'
+  };
+  const crawl = loadCrawl({
+    mode: 'refresh',
+    withBridge: false,
+    lithPath: ['C:', 'docs', 'team', 'search.html'].join(BS),
+    existing: [
+      { title: '$:/SiteTitle', text: 'team' },
+      { title: SCHEMA_TITLE, description: 'Crawled File', tags: ['$:/tags/StructureSchema'], type: 'application/json', text: '{"attributes":[]}' },
+      { title: '$:/lithic/folder-crawl/status-text', text: 'Indexed 1 file.' },
+      { title: '$:/lithic/folder-crawl/source', type: 'application/json', text: JSON.stringify({ folder: 'team', path: ['C:', 'docs', 'team'].join(BS) }) },
+      notes
+    ],
+    files: [file('notes.txt')],
+    readText: () => 'new words'
+  });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  assert.equal(crawl.calls.length, 0, 'the standalone page makes no desktop calls');
+  assert.equal(crawl.saves.length, 0, 'the standalone page saves nothing on open');
+  assert.equal(crawl.fileTiddler('notes.txt').text, 'saved words');
+  assert.equal(crawl.tiddlers.has('$:/temp/lithic-crawl/running'), false);
+});
+
+test('a failed refresh leaves the saved index unchanged and says why', async () => {
+  const existing = [
+    { title: '$:/SiteTitle', text: 'team' },
+    { title: '$:/lithic/folder-crawl/status-text', text: 'Indexed 1 file.' },
+    { title: '$:/lithic/folder-crawl/source', type: 'application/json', text: JSON.stringify({ folder: 'team', path: BS + BS + ['files', 'share', 'team'].join(BS) }) },
+    {
+      title: 'notes.txt',
+      tags: ['File', 'ext/txt'],
+      'structure-schema': SCHEMA_TITLE,
+      'structure-table': 'Search',
+      text: 'old words',
+      'stream-list': '[[A note]]'
+    },
+    { title: 'A note', parent: 'notes.txt', text: 'still here' }
+  ];
+  const crawl = loadCrawl({
+    mode: 'refresh',
+    existing,
+    files: [file('notes.txt')],
+    listError: 'share is offline'
+  });
+  await crawl.settle(0);
+
+  assert.equal(crawl.saves.length, 0, 'the index file is not saved when the folder cannot be listed');
+  assert.equal(crawl.fileTiddler('notes.txt').text, 'old words');
+  assert.equal(crawl.fileTiddler('notes.txt')['stream-list'], '[[A note]]');
+  assert.equal(crawl.tiddler('A note').text, 'still here');
+  assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined);
+  assert.match(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, /Could not update the index: share is offline/);
+  assert.match(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, /left unchanged/);
 });

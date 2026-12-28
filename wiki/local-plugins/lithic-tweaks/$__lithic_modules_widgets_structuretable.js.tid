@@ -1633,6 +1633,78 @@ StructureTableWidget.prototype.bindExternalCellLink = function (link, rowTitle, 
 	});
 };
 
+// A file link is opened by the desktop app's link bootstrap (capture phase) or by the
+// browser itself, so this handler only keeps the click from opening the cell editor.
+StructureTableWidget.prototype.bindFileCellLink = function (link, rowTitle, attrName) {
+	var self = this;
+	link.addEventListener("click", function (event) {
+		event.stopPropagation();
+	});
+	link.addEventListener("dblclick", function (event) {
+		event.preventDefault();
+		event.stopPropagation();
+		self.openCellEditor(rowTitle, attrName);
+	});
+};
+
+// Read the source folder a relative file link resolves against from its base tiddler:
+// the tiddler's own path field first, then a JSON text form kept by older indexes.
+function sourceBasePath(wiki, title) {
+	if (!wiki || !title) return "";
+	var tiddler = wiki.getTiddler(title);
+	var fields = tiddler && tiddler.fields;
+	if (fields && typeof fields.path === "string" && fields.path.trim()) return fields.path.trim();
+	var raw = fields && typeof fields.text === "string" && fields.text ? fields.text : wiki.getTiddlerText(title);
+	if (!raw || typeof raw !== "string") return "";
+	try {
+		var parsed = JSON.parse(raw);
+		return parsed && typeof parsed.path === "string" ? parsed.path.trim() : "";
+	} catch (e) {
+		return "";
+	}
+}
+
+// Join a percent-encoded "./relative" target onto the source folder. Each segment is decoded
+// separately, and a parent step, a separator inside a segment, a drive letter or a control
+// character refuses the whole target.
+function resolveSourceRelative(target, base) {
+	if (!base || target.indexOf("./") !== 0) return null;
+	var pieces = target.slice(2).split("/");
+	var parts = [];
+	for (var i = 0; i < pieces.length; i++) {
+		var piece = pieces[i];
+		if (!piece || piece === ".") continue;
+		var decoded;
+		try { decoded = decodeURIComponent(piece); } catch (e) { return null; }
+		if (!decoded || decoded === "." || decoded === "..") return null;
+		if (/[\\/\u0000-\u001f]/.test(decoded)) return null;
+		if (/^[A-Za-z]:/.test(decoded)) return null;
+		parts.push(decoded);
+	}
+	if (!parts.length) return null;
+	var sep = base.indexOf("\\") !== -1 || /^[A-Za-z]:/.test(base) ? "\\" : "/";
+	return base.replace(/[\\/]+$/, "") + sep + parts.join(sep);
+}
+
+// The address a browser navigates to for a resolved path: a file URL with a host for a UNC
+// path, or a local file URL with an encoded path.
+function fileHrefForSourceTarget(fullPath) {
+	if (!UncPathLib) return null;
+	var unc = UncPathLib.uncPathFromHref(fullPath);
+	if (unc) return UncPathLib.fileUrlFromUncPath(unc);
+	var normalized = String(fullPath).replace(/\\/g, "/");
+	if (normalized.charAt(0) !== "/") normalized = "/" + normalized;
+	var pieces = normalized.split("/");
+	var encoded = [];
+	for (var i = 0; i < pieces.length; i++) {
+		var piece = pieces[i];
+		if (i === 0) encoded.push("");
+		else if (/^[A-Za-z]:$/.test(piece)) encoded.push(piece);
+		else encoded.push(encodeURIComponent(piece));
+	}
+	return "file://" + encoded.join("/");
+}
+
 StructureTableWidget.prototype.appendMarkdownCellLink = function (cell, label, rawTarget, rowTitle, attrName) {
 	var target = rawTarget.trim();
 	if (target.charAt(0) === "<" && target.charAt(target.length - 1) === ">") {
@@ -1647,15 +1719,17 @@ StructureTableWidget.prototype.appendMarkdownCellLink = function (cell, label, r
 	}
 	var uncPath = UncPathLib ? UncPathLib.uncPathFromHref(target) : null;
 	if (uncPath) {
-		if (UncPathLib && UncPathLib.inDesktopApp()) {
+		var desktop = !!(UncPathLib && UncPathLib.inDesktopApp());
+		var uncHref = desktop ? uncPath : (UncPathLib && typeof UncPathLib.fileUrlFromUncPath === "function" ? UncPathLib.fileUrlFromUncPath(uncPath) : null);
+		if (desktop || uncHref) {
 			var fileLink = this.document.createElement("a");
 			fileLink.className = "tc-tiddlylink-external _codified_ lithic-structure-file-link";
-			fileLink.setAttribute("href", uncPath);
+			fileLink.setAttribute("href", uncHref);
 			fileLink.setAttribute("target", "_blank");
 			fileLink.setAttribute("rel", "noopener noreferrer");
 			fileLink.title = uncPath;
 			fileLink.textContent = label.trim() || uncPath;
-			this.bindExternalCellLink(fileLink, rowTitle, attrName);
+			this.bindFileCellLink(fileLink, rowTitle, attrName);
 			cell.appendChild(fileLink);
 		} else {
 			var code = this.document.createElement("code");
@@ -1663,6 +1737,36 @@ StructureTableWidget.prototype.appendMarkdownCellLink = function (cell, label, r
 			code.textContent = uncPath;
 			cell.appendChild(code);
 		}
+		return;
+	}
+	// A relative file target starts with "./": the desktop app resolves it at click
+	// time against the folder in the tiddler named by link-base, and a browser resolves
+	// it against that same folder now, so fixing the one source tiddler moves every link.
+	if (/^\.\/[^\\\u0000-\u001f]*$/.test(target)) {
+		var decodedTarget = target;
+		try { decodedTarget = decodeURIComponent(target); } catch (e) {}
+		var displayTarget = decodedTarget.indexOf("./") === 0 ? decodedTarget.slice(2) : decodedTarget;
+		var isLith = /\.(?:lith|html?)$/i.test(displayTarget);
+		var linkBase = typeof this.getAttribute === "function" ? this.getAttribute("link-base", "") : "";
+		if (!linkBase && typeof this.getVariable === "function") {
+			linkBase = this.getVariable("structuretable-link-base", {defaultValue: ""});
+		}
+		var sourceBase = linkBase ? sourceBasePath(this.wiki, linkBase) : "";
+		var resolvedHref = target;
+		if (sourceBase && !(UncPathLib && UncPathLib.inDesktopApp())) {
+			var fullTarget = resolveSourceRelative(target, sourceBase);
+			var browserHref = fullTarget ? fileHrefForSourceTarget(fullTarget) : null;
+			if (browserHref) resolvedHref = browserHref;
+		}
+		var localLink = this.document.createElement("a");
+		localLink.className = "tc-tiddlylink-external _codified_ lithic-structure-file-link " + (isLith ? "lithic-lith-link" : "lithic-crawl-file");
+		localLink.setAttribute("href", resolvedHref);
+		localLink.setAttribute("target", "_blank");
+		localLink.setAttribute("rel", "noopener noreferrer");
+		localLink.title = displayTarget;
+		localLink.textContent = label.trim() || displayTarget;
+		this.bindFileCellLink(localLink, rowTitle, attrName);
+		cell.appendChild(localLink);
 		return;
 	}
 	if (!/^(https?:|mailto:|tel:)/i.test(target)) {

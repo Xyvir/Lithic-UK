@@ -9,10 +9,21 @@ module-type: startup
 
 Builds a search index of one folder. The launcher picks the folder and hands it over on
 `window.__LITHIC_CRAWL__` as JSON `{ folder, path }`; this module reads the files the desktop
-walk listed, takes each file's text with the import handler's readers, lists them for search,
-and saves the result as `search.html` in the chosen folder. Network files link by their
-canonical UNC path so the index also works as a standalone page; local files link by their
-relative path so the desktop app can resolve them beside the index.
+walk listed, takes each file's text with the import handler's readers, writes one
+StructureTable row per file (the metadata in the file schema's fields, the extracted text in
+the tiddler body so wiki search still finds it), and saves the result as `search.html` in the
+chosen folder. The page shows the sortable StructureTable over those rows. Network files link
+by their canonical UNC path so the index also works as a standalone page; local files link by
+their relative path so the desktop app can resolve them beside the index.
+
+When a saved `search.html` is opened again in the desktop app, this module refreshes it from
+the same folder without being asked. After a successful listing it deletes every old crawled
+row and crawls the folder fresh. Child note tiddlers are never deleted: a row gets its old
+`stream-list` and `stream-type` back when it is rebuilt under the same title, so notes on a
+file that still exists stay attached, while notes on a file that vanished remain as orphan
+tiddlers with their `parent` field pointing at the old title. A folder that cannot be listed
+changes nothing: the saved index is not written. A browser that has no desktop bridge never
+refreshes on its own.
 \*/
 (function(){
 "use strict";
@@ -35,13 +46,30 @@ var MAX_TOTAL_TEXT = 4000000;
 var SEARCH_TITLE = "Search";
 // The summary line lives under $:/lithic rather than $:/temp so the saved index keeps it:
 // a search.html opened on its own still says how many files were indexed, skipped or cut.
-// The running mark and the query stay in $:/temp, so a save never carries them.
+// The running mark stays in $:/temp, so a save never carries it.
 var STATUS_TITLE = "$:/lithic/folder-crawl/status";
 var STATUS_TEXT_TITLE = "$:/lithic/folder-crawl/status-text";
 var RUNNING_TITLE = "$:/temp/lithic-crawl/running";
-var QUERY_TITLE = "$:/temp/lithic-crawl/query";
 var STYLES_TITLE = "$:/lithic/folder-crawl/styles";
-var RESULT_LIMIT = 200;
+// The folder a saved index came from, so opening it in the desktop app can refresh it from
+// the same place even if the file was moved. It is skipped by $:/temp exclusion only when
+// under $:/temp, so this one is saved with the index.
+var SOURCE_TITLE = "$:/lithic/folder-crawl/source";
+
+// The file schema the crawled rows use. Rows carry it in `structure-schema`, belong to the
+// Search table in `structure-table`, and put the extracted text in their own body.
+var SCHEMA_TITLE = "$:/lithic/schemas/folder-crawl-file";
+var SCHEMA_DESCRIPTION = "Crawled File";
+var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed"];
+var SCHEMA_ATTRIBUTES = [
+    { type: "Entry", name: "File", mask: "" },
+    { type: "Entry", name: "Folder", mask: "" },
+    { type: "Entry", name: "Extension", mask: "" },
+    { type: "Entry", name: "Size", mask: "" },
+    { type: "Entry", name: "Modified", mask: "" },
+    { type: "Choice", name: "Status", mask: STATUS_CHOICES.join("; ") },
+    { type: "Entry", name: "Link", mask: "" }
+];
 
 var state = { cancelled: false, bound: false };
 
@@ -54,17 +82,8 @@ var SEARCH_WIKITEXT = '<div class="lithic-crawl">\n' +
     '<div class="lithic-crawl-heading"><$text text={{$:/SiteTitle}}/></div>\n' +
     '<$transclude tiddler="' + STATUS_TITLE + '" mode="block"/>\n' +
     '<$reveal state="' + RUNNING_TITLE + '" type="nomatch" text="yes">\n' +
-    '<div class="lithic-crawl-searchbox">\n' +
-    '<$edit-text tiddler="' + QUERY_TITLE + '" default="" tag="input" placeholder="Search files" class="lithic-crawl-query" aria-label="Search files"/>\n' +
-    '</div>\n' +
-    '<div class="lithic-crawl-hint">Type words to search file names and contents. Click a result to open the file.</div>\n' +
-    '<$list filter="[tag[File]search{' + QUERY_TITLE + '}sort[title]limit[' + RESULT_LIMIT + ']]" variable="hit">\n' +
-    '<div class="lithic-crawl-hit">\n' +
-    '<$transclude tiddler=<<hit>> field="link-html"/>\n' +
-    '<div class="lithic-crawl-hit-meta"><$view tiddler=<<hit>> field="file-summary"/></div>\n' +
-    '</div>\n' +
-    '</$list>\n' +
-    '<div class="lithic-crawl-hint">The list shows up to ' + RESULT_LIMIT + ' matches. Add words to narrow it.</div>\n' +
+    '<div class="lithic-crawl-hint">Click a column heading to sort. Type words in Filter rows to narrow the list.</div>\n' +
+    '<$structuretable schema="' + SCHEMA_DESCRIPTION + '" link-base="' + SOURCE_TITLE + '"/>\n' +
     '</$reveal>\n' +
     '</div>';
 
@@ -73,13 +92,7 @@ var STYLES = '.lithic-crawl { max-width: 52rem; margin: 0 auto; padding: 0.5rem 
     '.lithic-crawl-status { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; margin: 0 0 0.9rem; }\n' +
     '.lithic-crawl-status-line { word-break: break-word; opacity: 0.85; }\n' +
     '.lithic-crawl-cancel { cursor: pointer; padding: 0.3rem 0.8rem; border: 1px solid var(--lithic-c-line); border-radius: 6px; background: var(--lithic-c-node-bg); color: var(--lithic-c-foreground); font: inherit; }\n' +
-    '.lithic-crawl-searchbox { margin: 0.4rem 0 0.3rem; }\n' +
-    '.lithic-crawl-query { width: 100%; box-sizing: border-box; padding: 0.6rem 0.8rem; font: inherit; font-size: 1.05rem; border: 1px solid var(--lithic-c-line); border-radius: 7px; background: var(--lithic-c-node-bg); color: var(--lithic-c-foreground); }\n' +
-    '.lithic-crawl-hint { margin: 0.35rem 0 0.75rem; font-size: 0.88rem; opacity: 0.72; }\n' +
-    '.lithic-crawl-hit { padding: 0.55rem 0; border-bottom: 1px solid var(--lithic-c-line); }\n' +
-    '.lithic-crawl-hit-title { font-weight: 600; word-break: break-word; text-decoration: none; color: var(--lithic-c-accent); cursor: pointer; }\n' +
-    '.lithic-crawl-hit-title:hover { text-decoration: underline; }\n' +
-    '.lithic-crawl-hit-meta { font-size: 0.85rem; opacity: 0.72; word-break: break-word; }';
+    '.lithic-crawl-hint { margin: 0.35rem 0 0.5rem; font-size: 0.88rem; opacity: 0.72; }';
 
 function escapeHtml(value) {
     return uncPath.escapeHtml(value);
@@ -92,12 +105,6 @@ function extensionOf(name) {
 
 function pad2(value) {
     return value < 10 ? "0" + value : String(value);
-}
-
-function formatSize(bytes) {
-    if (bytes < 1024) return bytes + " B";
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
-    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }
 
 function formatDate(ms) {
@@ -118,10 +125,15 @@ function setStatusText(text) {
     addTiddler({ title: STATUS_TEXT_TITLE, text: text });
 }
 
-function invoke(command, args) {
+function desktopInvoke() {
     var root = typeof window !== "undefined" ? window.__TAURI__ : null;
     var call = root && (root.core && root.core.invoke || root.invoke || root.tauri && root.tauri.invoke);
-    if (typeof call !== "function") {
+    return typeof call === "function" ? call : null;
+}
+
+function invoke(command, args) {
+    var call = desktopInvoke();
+    if (!call) {
         return Promise.reject(new Error("The desktop bridge is not available."));
     }
     return Promise.resolve(call(command, args || {}));
@@ -136,11 +148,18 @@ function base64ToArrayBuffer(base64) {
     return bytes.buffer;
 }
 
-function installPage(folder) {
+function installPage(folder, folderPath) {
     addTiddler({ title: "$:/SiteTitle", text: folder });
     addTiddler({ title: "$:/DefaultTiddlers", text: "[[" + SEARCH_TITLE + "]]" });
     addTiddler({ title: RUNNING_TITLE, text: "yes" });
-    addTiddler({ title: QUERY_TITLE, text: "" });
+    addTiddler({ title: SOURCE_TITLE, folder: folder, path: folderPath });
+    addTiddler({
+        title: SCHEMA_TITLE,
+        description: SCHEMA_DESCRIPTION,
+        tags: ["$:/tags/StructureSchema"],
+        type: "application/json",
+        text: JSON.stringify({ attributes: SCHEMA_ATTRIBUTES }, null, 2)
+    });
     addTiddler({ title: STATUS_TITLE, type: "text/vnd.tiddlywiki", text: STATUS_WIKITEXT });
     addTiddler({ title: STYLES_TITLE, type: "text/css", tags: ["$:/tags/Stylesheet"], text: STYLES });
     addTiddler({ title: SEARCH_TITLE, type: "text/vnd.tiddlywiki", text: SEARCH_WIKITEXT });
@@ -183,28 +202,38 @@ function saveIndex() {
     }
 }
 
-// The anchor a result opens: a network file keeps its canonical UNC path in a file URL, so a
-// browser can open it beside the monolith; a local file is written relative to the index, so
-// the desktop app resolves it against the index's own folder. Lithic documents (.lith and
-// HTML) carry the class the app's link handler opens as a new instance; other local files
-// carry the class the handler resolves to a path and asks the system to open.
-function linkMarkup(file, isNetwork, title) {
-    var href = null;
-    var className = "lithic-crawl-hit-title";
-    if (isNetwork) {
-        href = uncPath.fileUrlFromUncPath(file.path);
-    } else {
-        var parts = String(file.relative || "").split("/");
-        for (var i = 0; i < parts.length; i++) {
-            parts[i] = encodeURIComponent(parts[i]);
-        }
-        href = parts.join("/");
-        className += /\.(?:lith|html?)$/i.test(file.name) ? " lithic-lith-link" : " lithic-crawl-file";
+// The link a row opens: a network file keeps its canonical UNC path in a file URL, so a
+// browser can open it from the standalone monolith as well as the app; a local file is a
+// relative `./` target, so the desktop app resolves it against the index's own folder. Each
+// URL part is percent-encoded and parentheses are encoded too, because the table's link cell
+// reads `[label](target)` markdown and stops at an unescaped closing parenthesis.
+function encodeRelative(relative) {
+    var parts = String(relative || "").split("/");
+    for (var i = 0; i < parts.length; i++) {
+        parts[i] = encodeURIComponent(parts[i]);
     }
-    if (!href) {
-        return '<span class="' + className + '">' + escapeHtml(title) + '</span>';
-    }
-    return '<a class="' + className + '" href="' + escapeHtml(href) + '">' + escapeHtml(title) + '</a>';
+    return parts.join("/");
+}
+
+function markdownLink(file) {
+    var target = file.relative ? "./" + encodeRelative(file.relative) : null;
+    if (!target) return "-";
+    target = target.replace(/\(/g, "%28").replace(/\)/g, "%29");
+    return "[Open](" + target + ")";
+}
+
+function folderOf(relative) {
+    var value = String(relative || "");
+    var index = value.lastIndexOf("/");
+    return index === -1 ? "(root)" : value.slice(0, index);
+}
+
+function statusOf(result) {
+    if (result.note === "too large to read") return "Too large";
+    if (result.counted === "failed") return "Failed";
+    if (result.counted === "empty") return "No text";
+    if (result.counted === "cut") return "Cut";
+    return "Indexed";
 }
 
 function uniqueTitle(relative, taken) {
@@ -218,26 +247,58 @@ function uniqueTitle(relative, taken) {
     return title;
 }
 
-function addFileTiddler(file, isNetwork, result, taken) {
+// Delete every crawled row before a refresh, leaving all other tiddlers alone. Child notes
+// are tiddlers of their own with a parent field, and their row lists them in stream-list, so
+// the old stream fields are kept in memory to be put back on the rebuilt row of the same
+// title. A deleted file's row is not rebuilt, which leaves its notes hanging as orphans.
+function clearCrawlRows() {
+    var streams = {};
+    var titles = typeof $tw.wiki.filterTiddlers === "function"
+        ? $tw.wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]")
+        : [];
+    for (var i = 0; i < titles.length; i++) {
+        var title = titles[i];
+        var tiddler = $tw.wiki.getTiddler(title);
+        var fields = tiddler && tiddler.fields;
+        if (!fields || fields["structure-schema"] !== SCHEMA_TITLE) continue;
+        if (fields["stream-list"]) {
+            streams[title] = {
+                streamList: fields["stream-list"],
+                streamType: fields["stream-type"]
+            };
+        }
+        $tw.wiki.deleteTiddler(title);
+    }
+    return streams;
+}
+
+function addFileTiddler(file, result, taken, tableTitle, streams) {
     var title = uniqueTitle(file.relative, taken);
     var ext = extensionOf(file.name);
     var tags = ["File"];
     if (ext) tags.push("ext/" + ext);
-    var summary = [formatSize(file.size), file.modified ? formatDate(file.modified) : "", ext ? "." + ext : "no extension"]
-        .filter(function(part) { return !!part; })
-        .join(" \u00b7 ");
-    if (result.note) summary += " \u00b7 " + result.note;
-    addTiddler({
+    var modified = file.modified ? formatDate(file.modified) : "-";
+    var fields = {
         title: title,
         type: "text/x-markdown",
         tags: tags,
-        text: result.text || "",
-        "link-html": linkMarkup(file, isNetwork, title),
-        "file-path": file.path,
-        "file-size": String(file.size || 0),
-        "file-modified": String(file.modified || 0),
-        "file-summary": summary
-    });
+        "structure-schema": SCHEMA_TITLE,
+        "structure-table": tableTitle,
+        File: file.name || title,
+        Folder: folderOf(file.relative),
+        Extension: ext || "-",
+        Size: String(file.size || 0),
+        Modified: modified || "-",
+        Status: statusOf(result),
+        Link: markdownLink(file),
+        text: result.text || ""
+    };
+    var attached = streams && streams[title];
+    if (attached) {
+        fields["stream-list"] = attached.streamList;
+        if (attached.streamType !== undefined) fields["stream-type"] = attached.streamType;
+    }
+    addTiddler(fields);
 }
 
 async function readTextOf(file, budget) {
@@ -275,19 +336,65 @@ async function readTextOf(file, budget) {
     }
 }
 
-function summaryLine(counts, listed, total) {
+function summaryLine(counts, listed, total, verb) {
+    verb = verb || "Indexed";
     var parts = [];
     if (counts.failed > 0) parts.push(counts.failed + (counts.failed === 1 ? " file could not be read" : " files could not be read"));
     if (counts.empty > 0) parts.push(counts.empty + (counts.empty === 1 ? " file has no text" : " files have no text"));
     if (counts.cut > 0) parts.push(counts.cut + (counts.cut === 1 ? " file was cut" : " files were cut"));
     var head = listed === total
-        ? "Indexed " + total + (total === 1 ? " file" : " files") + "."
-        : "Indexed " + listed + " of " + total + " files.";
+        ? verb + " " + total + (total === 1 ? " file" : " files") + "."
+        : verb + " " + listed + " of " + total + " files.";
     return head + (parts.length ? " " + parts.join(". ") + "." : "");
 }
 
-async function runCrawl(folder, folderPath) {
-    var isNetwork = uncPath.fileUrlFromUncPath(folderPath) !== null;
+function readJson(text) {
+    try {
+        return JSON.parse(text);
+    } catch (e) {
+        return null;
+    }
+}
+
+function baseName(value) {
+    var clean = String(value || "").replace(/[\\/]+$/, "");
+    var index = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+    return index === -1 ? clean : clean.slice(index + 1);
+}
+
+function parentFolder(value) {
+    var clean = String(value || "").replace(/[\\/]+$/, "");
+    var index = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+    return index === -1 ? "" : clean.slice(0, index);
+}
+
+// The folder a saved index should refresh from: the recorded source first, then the folder
+// of the opened `search.html` itself for an index saved before the source was recorded.
+function savedSource() {
+    var current = typeof $tw.wiki.getTiddler === "function" ? $tw.wiki.getTiddler(SOURCE_TITLE) : null;
+    var fields = current && current.fields;
+    if (fields && typeof fields.path === "string" && fields.path.trim()) {
+        var savedPath = fields.path.trim();
+        var savedFolder = fields.folder && String(fields.folder).trim() ? String(fields.folder).trim() : baseName(savedPath);
+        return { folder: savedFolder, path: savedPath };
+    }
+    var raw = $tw.wiki.getTiddlerText(SOURCE_TITLE);
+    if (raw) {
+        var config = readJson(raw);
+        if (config && config.path) {
+            return { folder: String(config.folder || baseName(config.path)), path: String(config.path) };
+        }
+    }
+    var indexPath = typeof window !== "undefined" ? window.__LITHIC_LITH_PATH__ : "";
+    if (!indexPath || baseName(indexPath).toLowerCase() !== "search.html") return null;
+    if (!$tw.wiki.tiddlerExists(SCHEMA_TITLE)) return null;
+    var folderPath = parentFolder(indexPath);
+    if (!folderPath) return null;
+    var folder = $tw.wiki.getTiddlerText("$:/SiteTitle") || baseName(folderPath);
+    return { folder: String(folder), path: folderPath };
+}
+
+async function runCrawl(folder, folderPath, updating) {
     var budget = { remaining: MAX_TOTAL_TEXT };
     var taken = {};
     var counts = { text: 0, empty: 0, failed: 0, cut: 0 };
@@ -295,7 +402,10 @@ async function runCrawl(folder, folderPath) {
     var total = 0;
     var finalText = "";
 
-    await saveIndex();
+    // A new index is written before any source file is read so the file exists from the
+    // start. An update writes only after the pass: a folder that cannot be listed leaves the
+    // saved index exactly as it was.
+    if (!updating) await saveIndex();
 
     var listing;
     try {
@@ -304,36 +414,50 @@ async function runCrawl(folder, folderPath) {
         finalText = String(error && error.message || error);
         if (!finalText) finalText = "The folder could not be read.";
         $tw.wiki.deleteTiddler(RUNNING_TITLE);
+        if (updating) {
+            setStatusText("Could not update the index: " + finalText + " The saved index was left unchanged.");
+            return;
+        }
         setStatusText(finalText);
         await saveIndex();
         return;
     }
+
+    // The folder listed: remove the old crawled rows and crawl everything fresh. The child
+    // notes are separate tiddlers, so only the row stream fields are remembered to reconnect
+    // the notes of a file that still exists.
+    var streams = updating ? clearCrawlRows() : null;
+
     var files = (listing && listing.files) || [];
     total = files.length;
-    setStatusText("Reading " + total + (total === 1 ? " file..." : " files..."));
+    setStatusText((updating ? "Updating " : "Reading ") + total + (total === 1 ? " file..." : " files..."));
 
     var lastPaint = 0;
     for (var i = 0; i < files.length; i++) {
         if (state.cancelled) break;
         var file = files[i];
         var result = await readTextOf(file, budget);
-        addFileTiddler(file, isNetwork, result, taken);
+        addFileTiddler(file, result, taken, SEARCH_TITLE, streams);
         listed += 1;
         if (result.counted) counts[result.counted] += 1;
         var now = Date.now();
         if (now - lastPaint > 150 && i < files.length - 1) {
             lastPaint = now;
-            setStatusText("Reading " + (i + 1) + " of " + total + ": " + file.relative);
+            setStatusText((updating ? "Updating " : "Reading ") + (i + 1) + " of " + total + ": " + file.relative);
             await new Promise(function(resolve) { setTimeout(resolve, 0); });
         }
     }
 
     $tw.wiki.deleteTiddler(RUNNING_TITLE);
     if (state.cancelled) {
-        finalText = "Stopped. " + listed + " of " + total + " files are listed." +
-            (counts.failed ? " " + counts.failed + (counts.failed === 1 ? " file could not be read." : " files could not be read.") : "");
+        finalText = updating
+            ? "Stopped. " + listed + " of " + total + " files were updated."
+            : "Stopped. " + listed + " of " + total + " files are listed.";
+        if (counts.failed) {
+            finalText += " " + counts.failed + (counts.failed === 1 ? " file could not be read." : " files could not be read.");
+        }
     } else {
-        finalText = summaryLine(counts, listed, total);
+        finalText = summaryLine(counts, listed, total, updating ? "Updated" : "Indexed");
     }
     setStatusText(finalText);
     await saveIndex();
@@ -342,22 +466,33 @@ async function runCrawl(folder, folderPath) {
 exports.startup = function() {
     if (typeof window === "undefined") return;
     var raw = window.__LITHIC_CRAWL__;
-    if (!raw) return;
-    window.__LITHIC_CRAWL__ = "";
-    var config;
-    try {
-        config = typeof raw === "string" ? JSON.parse(raw) : raw;
-    } catch (e) {
+    if (raw) {
+        window.__LITHIC_CRAWL__ = "";
+        var config = typeof raw === "string" ? readJson(raw) : raw;
+        if (!config || !config.path || !config.folder) return;
+        var folder = String(config.folder);
+        var folderPath = String(config.path);
+        installPage(folder, folderPath);
+        setStatusText("Reading the folder...");
+        setTimeout(function() {
+            bindCancel();
+            runCrawl(folder, folderPath, false);
+        }, 0);
         return;
     }
-    if (!config || !config.path || !config.folder) return;
-    var folder = String(config.folder);
-    var folderPath = String(config.path);
-    installPage(folder);
-    setStatusText("Reading the folder...");
+    // A saved crawl index opened in the desktop app updates itself from its folder. A browser
+    // without the desktop bridge just shows the saved page, and so does any other document.
+    if (!desktopInvoke()) return;
+    var source = savedSource();
+    if (!source) return;
+    if (!$tw.wiki.tiddlerExists(SOURCE_TITLE)) {
+        addTiddler({ title: SOURCE_TITLE, folder: source.folder, path: source.path });
+    }
+    addTiddler({ title: RUNNING_TITLE, text: "yes" });
+    setStatusText("Updating the folder...");
     setTimeout(function() {
         bindCancel();
-        runCrawl(folder, folderPath);
+        runCrawl(source.folder, source.path, true);
     }, 0);
 };
 })();
