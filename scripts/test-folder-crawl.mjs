@@ -490,7 +490,41 @@ test('opening a saved crawl index in the app refreshes it in place and keeps str
   assert.equal(crawl.calls.find((call) => call.command === 'list_crawl_files').args.path, folderPath);
 });
 
-test('a saved search.html without a source tiddler refreshes from the index folder in the app', async () => {
+test('a saved folder-named index without a source tiddler refreshes from its folder in the app', async () => {
+  const folderPath = ['C:', 'docs', 'team'].join(BS);
+  const indexPath = [folderPath, 'team_search.html'].join(BS);
+  const existing = [
+    { title: '$:/SiteTitle', text: 'team' },
+    { title: 'Search', type: 'text/vnd.tiddlywiki', text: 'old page' },
+    { title: SCHEMA_TITLE, description: 'Crawled File', tags: ['$:/tags/StructureSchema'], type: 'application/json', text: '{"attributes":[]}' },
+    { title: '$:/lithic/folder-crawl/status-text', text: 'Indexed 1 file.' },
+    {
+      title: 'notes.txt',
+      tags: ['File', 'ext/txt'],
+      'structure-schema': SCHEMA_TITLE,
+      'structure-table': 'Search',
+      File: 'notes.txt',
+      Status: 'Indexed',
+      text: 'old words'
+    }
+  ];
+  const crawl = loadCrawl({
+    mode: 'refresh',
+    folderPath,
+    lithPath: indexPath,
+    existing,
+    files: [file('notes.txt')],
+    readText: () => 'fresh words'
+  });
+  await crawl.settle(1);
+
+  assert.equal(crawl.fileTiddler('notes.txt').text, 'fresh words');
+  const source = crawl.tiddler('$:/lithic/folder-crawl/source');
+  assert.deepEqual({ folder: source.folder, path: source.path }, { folder: 'team', path: folderPath });
+  assert.equal(crawl.saves.length, 1);
+});
+
+test('a legacy saved search.html without a source tiddler still refreshes from the index folder in the app', async () => {
   const folderPath = ['C:', 'docs', 'team'].join(BS);
   const indexPath = [folderPath, 'search.html'].join(BS);
   const existing = [

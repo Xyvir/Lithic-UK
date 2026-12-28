@@ -65,7 +65,7 @@
   import CredentialOfferDialog from './CredentialOfferDialog.svelte';
   import { deleteRemoteFile, fetchRemoteFiles, fetchRemoteWiki, fetchRemoteWikiMeta, probeAppliance, probePatchApi, createLockHeartbeat, readRemoteLock, uploadRemoteFile, webdavUrl, resolveSessionId, lithUploadName, type WebdavFile } from './webdav';
   import { normalizeLithName } from './legacy-saver';
-  import { crawlFolderName, crawlIndexPath } from './folder-crawl';
+  import { crawlFolderName, crawlIndexName, crawlIndexPath } from './folder-crawl';
   import { serialFlashSupported } from './esp32-flash';
   import { clipFilename, documentStem, runsInWebView, typedDocumentName } from './document-format';
   import { searchCachedWikis, type CacheSearchEntry } from './cache-search';
@@ -3460,9 +3460,10 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
 
   /**
    * Crawl one folder into a search index. The picker names the folder; the index is written right
-   * away as `search.html` inside it, and the mounted page shows the crawl's progress (with a
-   * Cancel control) and becomes the search page when the crawl ends. The mount's first save
-   * creates the file before any source file is read, so the index exists from the start.
+   * away inside it as `<folder>_search.html` (for example `team_search.html`), and the mounted
+   * page shows the crawl's progress (with a Cancel control) and becomes the search page when the
+   * crawl ends. The mount's first save creates the file before any source file is read, so the
+   * index exists from the start.
    */
   async function startFolderCrawl() {
     if (busy) return;
@@ -3474,7 +3475,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
       if (!folder) { clearStatus(); busy = false; return; }
       const path = crawlIndexPath(folder);
       await bootLegacyWiki(
-        { name: 'search.html', path, text: '', unwritten: true },
+        { name: crawlIndexName(folder), path, text: '', unwritten: true },
         [],
         { __LITHIC_CRAWL__: JSON.stringify({ folder: crawlFolderName(folder), path: folder }) },
         { isHtmlMode: true }

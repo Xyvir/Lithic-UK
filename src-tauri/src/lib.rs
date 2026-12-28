@@ -3028,7 +3028,7 @@ async fn pick_sync_folder(_app: tauri::AppHandle, _current: Option<String>) -> R
 
 // --- Folder crawl -----------------------------------------------------------
 // A search index of one folder: the desktop app picks the folder, lists the files here, and the
-// mounted engine reads their bytes and builds `search.html` in that same folder. The walk lives in
+// mounted engine reads their bytes and builds `<folder>_search.html` in that same folder. The walk lives in
 // Rust because only this side can list a network share's folders reliably; the text readers live
 // in the engine because the parsers are there.
 
@@ -3088,13 +3088,18 @@ async fn pick_crawl_folder(_app: tauri::AppHandle) -> Result<Option<String>, Str
 /// Walk `root` and answer every file a crawl should read, sorted by relative path.
 ///
 /// Skipped on purpose: hidden files and folders (a leading dot), `node_modules`, links (so a link
-/// cannot walk out of the folder or loop), and the index this crawl writes at the root. A folder
-/// the walk cannot open is skipped rather than failing the whole crawl. Over `limit` files the
-/// whole listing is refused with the real count in the message.
+/// cannot walk out of the folder or loop), and the index this crawl writes at the root
+/// (`<folder>_search.html`, or the older `search.html`). A folder the walk cannot open is
+/// skipped rather than failing the whole crawl. Over `limit` files the whole listing is refused
+/// with the real count in the message.
 fn collect_crawl_files(root: &Path, limit: usize) -> Result<Vec<CrawlFile>, String> {
     const MAX_DEPTH: usize = 64;
     let mut files: Vec<CrawlFile> = Vec::new();
     let mut total = 0usize;
+    let folder_index = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| format!("{name}_search.html"));
     let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
     while let Some((dir, relative_dir, depth)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
@@ -3124,7 +3129,11 @@ fn collect_crawl_files(root: &Path, limit: usize) -> Result<Vec<CrawlFile>, Stri
             }
             // The index itself is never part of what it indexes: a second crawl of the same
             // folder would otherwise read the previous index's text.
-            if relative_dir.is_empty() && name.eq_ignore_ascii_case("search.html") {
+            let is_index = name.eq_ignore_ascii_case("search.html")
+                || folder_index
+                    .as_deref()
+                    .map_or(false, |index| name.eq_ignore_ascii_case(index));
+            if relative_dir.is_empty() && is_index {
                 continue;
             }
             total += 1;
@@ -4166,6 +4175,11 @@ mod tests {
         write(&root, "node_modules/pkg/index.js", "dep\n");
         write(&root, "papers/node_modules/x.js", "dep\n");
         write(&root, "search.html", "the previous index\n");
+        let named_index = format!(
+            "{}_search.html",
+            root.file_name().unwrap().to_string_lossy()
+        );
+        write(&root, &named_index, "the current index\n");
 
         let files = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap();
         let relative: Vec<&str> = files.iter().map(|file| file.relative.as_str()).collect();

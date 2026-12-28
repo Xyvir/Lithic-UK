@@ -1232,7 +1232,11 @@ const MOUNTED_LINK_BOOTSTRAP = `(function(){
       while (clean.length > 1 && (clean.charAt(clean.length - 1) === SEP || clean.charAt(clean.length - 1) === '/')) {
         clean = clean.slice(0, -1);
       }
-      return clean + sep + 'search.html';
+      var name = clean;
+      var cut = Math.max(name.lastIndexOf(SEP), name.lastIndexOf('/'));
+      if (cut !== -1) name = name.slice(cut + 1);
+      var safe = name.replace(/[<>:"|?*]/g, '').replace(/[. ]+$/, '');
+      return clean + sep + (safe && safe === name ? name + '_search.html' : 'search.html');
     }
 
     function uncPathFromHref(href) {

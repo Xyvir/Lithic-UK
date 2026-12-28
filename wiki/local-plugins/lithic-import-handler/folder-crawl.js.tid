@@ -11,12 +11,12 @@ Builds a search index of one folder. The launcher picks the folder and hands it 
 `window.__LITHIC_CRAWL__` as JSON `{ folder, path }`; this module reads the files the desktop
 walk listed, takes each file's text with the import handler's readers, writes one
 StructureTable row per file (the metadata in the file schema's fields, the extracted text in
-the tiddler body so wiki search still finds it), and saves the result as `search.html` in the
-chosen folder. The page shows the sortable StructureTable over those rows. Network files link
+the tiddler body so wiki search still finds it), and saves the result inside the chosen folder
+named after that folder: `team` becomes `team_search.html`. The page shows the sortable StructureTable over those rows. Network files link
 by their canonical UNC path so the index also works as a standalone page; local files link by
 their relative path so the desktop app can resolve them beside the index.
 
-When a saved `search.html` is opened again in the desktop app, this module refreshes it from
+When a saved `<folder>_search.html` (or an older `search.html`) is opened again in the desktop app, this module refreshes it from
 the same folder without being asked. After a successful listing it deletes every old crawled
 row and crawls the folder fresh. Child note tiddlers are never deleted: a row gets its old
 `stream-list` and `stream-type` back when it is rebuilt under the same title, so notes on a
@@ -45,7 +45,7 @@ var MAX_TOTAL_TEXT = 4000000;
 
 var SEARCH_TITLE = "Search";
 // The summary line lives under $:/lithic rather than $:/temp so the saved index keeps it:
-// a search.html opened on its own still says how many files were indexed, skipped or cut.
+// a saved index opened on its own still says how many files were indexed, skipped or cut.
 // The running mark stays in $:/temp, so a save never carries it.
 var STATUS_TITLE = "$:/lithic/folder-crawl/status";
 var STATUS_TEXT_TITLE = "$:/lithic/folder-crawl/status-text";
@@ -368,8 +368,15 @@ function parentFolder(value) {
     return index === -1 ? "" : clean.slice(0, index);
 }
 
+// The launcher names an index after its folder (`team_search.html`), and an older index may
+// still be called `search.html`. Both are recognised when opening one on its own.
+function isIndexFileName(value) {
+    var lower = baseName(value).toLowerCase();
+    return lower === "search.html" || /_search\.html$/.test(lower);
+}
+
 // The folder a saved index should refresh from: the recorded source first, then the folder
-// of the opened `search.html` itself for an index saved before the source was recorded.
+// of the opened index itself for an index saved before the source was recorded.
 function savedSource() {
     var current = typeof $tw.wiki.getTiddler === "function" ? $tw.wiki.getTiddler(SOURCE_TITLE) : null;
     var fields = current && current.fields;
@@ -386,7 +393,7 @@ function savedSource() {
         }
     }
     var indexPath = typeof window !== "undefined" ? window.__LITHIC_LITH_PATH__ : "";
-    if (!indexPath || baseName(indexPath).toLowerCase() !== "search.html") return null;
+    if (!indexPath || !isIndexFileName(indexPath)) return null;
     if (!$tw.wiki.tiddlerExists(SCHEMA_TITLE)) return null;
     var folderPath = parentFolder(indexPath);
     if (!folderPath) return null;

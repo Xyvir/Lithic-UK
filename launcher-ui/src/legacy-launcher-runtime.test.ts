@@ -557,9 +557,9 @@ test('a mounted wiki opens a linked .lith in another app instance, not the file 
 });
 
 test('a crawl index local link is resolved against the index folder and opened as a path', () => {
-  const body = linkBootstrapBody(buildEngineHtml(ENGINE_STUB, { name: 'search.html', text: '', path: 'C:\\docs\\team\\search.html' }, [], {}, { isHtmlMode: true }));
+  const body = linkBootstrapBody(buildEngineHtml(ENGINE_STUB, { name: 'team_search.html', text: '', path: 'C:\\docs\\team\\team_search.html' }, [], {}, { isHtmlMode: true }));
   const app = mountLinkHarness(body);
-  app.root.__LITHIC_LITH_PATH__ = 'C:\\docs\\team\\search.html';
+  app.root.__LITHIC_LITH_PATH__ = 'C:\\docs\\team\\team_search.html';
   const crawlLink = (rawHref: string) => ({
     href: `https://tauri.localhost/${rawHref}`,
     protocol: 'https:',
@@ -606,7 +606,7 @@ test('a crawl index local link is resolved against the index folder and opened a
   assert.deepEqual(app.opened.at(-1), {
     command: 'open_lith_instance',
     target: './docs/other.lith',
-    base: 'D:\\moved\\share\\search.html'
+    base: 'D:\\moved\\share\\share_search.html'
   });
 });
 
