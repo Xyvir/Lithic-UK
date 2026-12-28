@@ -160,3 +160,21 @@ test('Parent graph links rows whose values differ only by case', () => {
   assert.equal(multi.edgeCount, 2);
   assert.equal(multi.nodeCount, 3);
 });
+
+test('an optional Parent column accepts a blank root value and keeps the flag through parsing', () => {
+  const wiki = setupWiki();
+  const lib = loadSchemaLib();
+  const { schema } = relationAttr(lib, wiki);
+  const parent = schema.attributes.find((attribute) => attribute.name === 'Parent');
+  const optional = { ...plain(parent), optional: true };
+  assert.deepEqual(
+    plain(lib.validateValue(optional, '', { wiki, schema, schemaTitle: CHILD_SCHEMA })),
+    { valid: true }
+  );
+  assert.deepEqual(plain(lib.validateValue(optional, 'Gamma', { wiki, schema, schemaTitle: CHILD_SCHEMA })), {
+    valid: false,
+    reason: 'No matching row'
+  });
+  const parsed = lib.parseSchemaText(JSON.stringify({ attributes: [optional] }));
+  assert.equal(parsed.attributes[0].optional, true);
+});

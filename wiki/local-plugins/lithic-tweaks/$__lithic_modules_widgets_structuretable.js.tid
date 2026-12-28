@@ -910,6 +910,7 @@ StructureTableWidget.prototype.loadAttributesFromSchema = function (schema) {
 			name: attr.name,
 			mask: attr.mask,
 			targetSchema: attr.targetSchema || "",
+			optional: attr.optional === true,
 			originalName: attr.name
 		});
 	}
@@ -3129,6 +3130,7 @@ StructureTableWidget.prototype.commitSchema = function () {
 			name: name,
 			mask: mask,
 			targetSchema: targetSchema,
+			optional: attr.optional === true,
 			originalName: attr.originalName
 		});
 	}
@@ -3167,6 +3169,7 @@ StructureTableWidget.prototype.commitSchema = function () {
 			mask: normalized[a].mask
 		};
 		if (normalized[a].type === "Relation" && normalized[a].targetSchema) clean.targetSchema = normalized[a].targetSchema;
+		if (normalized[a].optional === true) clean.optional = true;
 		cleanAttributes.push(clean);
 	}
 
@@ -3190,6 +3193,7 @@ StructureTableWidget.prototype.commitSchema = function () {
 			name: normalized[b].name,
 			mask: normalized[b].mask,
 			targetSchema: normalized[b].targetSchema || "",
+			optional: normalized[b].optional === true,
 			originalName: normalized[b].name
 		});
 	}

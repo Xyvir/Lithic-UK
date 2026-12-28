@@ -3051,10 +3051,33 @@ struct CrawlFile {
     modified: u64,
 }
 
+/// One folder a crawl found: a row of its own so the Parent relation can point at it.
+#[derive(serde::Serialize, Debug, Clone)]
+struct CrawlFolder {
+    /// The absolute path the filesystem gives: a drive path or a canonical network share path.
+    path: String,
+    /// The path inside the chosen folder, written with forward slashes.
+    relative: String,
+    /// The folder's own name.
+    name: String,
+    /// Last write time in milliseconds since the epoch, or 0 when the filesystem has none.
+    modified: u64,
+}
+
 #[derive(serde::Serialize, Debug)]
 struct CrawlListing {
     files: Vec<CrawlFile>,
+    folders: Vec<CrawlFolder>,
     total: usize,
+}
+
+fn crawl_modified(metadata: &fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|stamp| stamp.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Ask the OS which folder to index. A crawl reads only, so unlike the backup picker this leaves
@@ -3085,16 +3108,18 @@ async fn pick_crawl_folder(_app: tauri::AppHandle) -> Result<Option<String>, Str
     Ok(None)
 }
 
-/// Walk `root` and answer every file a crawl should read, sorted by relative path.
+/// Walk `root` and answer every file a crawl should read and every subfolder it holds, sorted by
+/// relative path.
 ///
 /// Skipped on purpose: hidden files and folders (a leading dot), `node_modules`, links (so a link
 /// cannot walk out of the folder or loop), and the index this crawl writes at the root
 /// (`<folder>_search.html`, or the older `search.html`). A folder the walk cannot open is
 /// skipped rather than failing the whole crawl. Over `limit` files the whole listing is refused
 /// with the real count in the message.
-fn collect_crawl_files(root: &Path, limit: usize) -> Result<Vec<CrawlFile>, String> {
+fn collect_crawl_files(root: &Path, limit: usize) -> Result<(Vec<CrawlFile>, Vec<CrawlFolder>), String> {
     const MAX_DEPTH: usize = 64;
     let mut files: Vec<CrawlFile> = Vec::new();
+    let mut folders: Vec<CrawlFolder> = Vec::new();
     let mut total = 0usize;
     let folder_index = root
         .file_name()
@@ -3120,6 +3145,17 @@ fn collect_crawl_files(root: &Path, limit: usize) -> Result<Vec<CrawlFile>, Stri
             };
             if file_type.is_dir() {
                 if depth < MAX_DEPTH {
+                    let modified = entry
+                        .metadata()
+                        .ok()
+                        .map(|metadata| crawl_modified(&metadata))
+                        .unwrap_or(0);
+                    folders.push(CrawlFolder {
+                        path: entry.path().to_string_lossy().into_owned(),
+                        relative: relative.clone(),
+                        name,
+                        modified,
+                    });
                     stack.push((entry.path(), relative, depth + 1));
                 }
                 continue;
@@ -3141,18 +3177,12 @@ fn collect_crawl_files(root: &Path, limit: usize) -> Result<Vec<CrawlFile>, Stri
                 continue;
             }
             let Ok(metadata) = entry.metadata() else { continue };
-            let modified = metadata
-                .modified()
-                .ok()
-                .and_then(|stamp| stamp.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|since| since.as_millis() as u64)
-                .unwrap_or(0);
             files.push(CrawlFile {
                 path: entry.path().to_string_lossy().into_owned(),
                 relative,
                 name,
                 size: metadata.len(),
-                modified,
+                modified: crawl_modified(&metadata),
             });
         }
     }
@@ -3167,7 +3197,13 @@ fn collect_crawl_files(root: &Path, limit: usize) -> Result<Vec<CrawlFile>, Stri
             .cmp(&b.relative.to_lowercase())
             .then_with(|| a.relative.cmp(&b.relative))
     });
-    Ok(files)
+    folders.sort_by(|a, b| {
+        a.relative
+            .to_lowercase()
+            .cmp(&b.relative.to_lowercase())
+            .then_with(|| a.relative.cmp(&b.relative))
+    });
+    Ok((files, folders))
 }
 
 /// List the files a crawl of `path` should read.
@@ -3180,8 +3216,8 @@ fn list_crawl_files(path: String) -> Result<CrawlListing, String> {
     if !root.is_dir() {
         return Err("That folder cannot be read.".to_string());
     }
-    let files = collect_crawl_files(&root, CRAWL_FILE_LIMIT)?;
-    Ok(CrawlListing { total: files.len(), files })
+    let (files, folders) = collect_crawl_files(&root, CRAWL_FILE_LIMIT)?;
+    Ok(CrawlListing { total: files.len(), files, folders })
 }
 
 /// Go back to the folder Lithic works out for itself. The recents and the install-offer
@@ -4168,6 +4204,7 @@ mod tests {
     fn a_crawl_lists_files_and_skips_hidden_dependencies_and_the_index() {
         let root = scratch("crawl-walk");
         write(&root, "notes.txt", "notes\n");
+        fs::create_dir_all(root.join("empty")).unwrap();
         write(&root, "papers/one.pdf", "pdf\n");
         write(&root, "papers/deep/two.md", "two\n");
         write(&root, ".hidden.md", "hidden\n");
@@ -4181,9 +4218,11 @@ mod tests {
         );
         write(&root, &named_index, "the current index\n");
 
-        let files = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap();
+        let (files, folders) = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap();
         let relative: Vec<&str> = files.iter().map(|file| file.relative.as_str()).collect();
         assert_eq!(relative, vec!["notes.txt", "papers/deep/two.md", "papers/one.pdf"]);
+        let folder_relatives: Vec<&str> = folders.iter().map(|folder| folder.relative.as_str()).collect();
+        assert_eq!(folder_relatives, vec!["empty", "papers", "papers/deep"]);
         let pdf = files.iter().find(|file| file.name == "one.pdf").unwrap();
         assert!(pdf.path.ends_with("one.pdf"));
         assert_eq!(pdf.size, 4);
@@ -4199,7 +4238,7 @@ mod tests {
         for index in 0..CRAWL_FILE_LIMIT {
             fs::write(root.join(format!("f{index:04}.txt")), "x").unwrap();
         }
-        assert_eq!(collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap().len(), CRAWL_FILE_LIMIT);
+        assert_eq!(collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap().0.len(), CRAWL_FILE_LIMIT);
 
         fs::write(root.join("one-more.txt"), "x").unwrap();
         let refused = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap_err();

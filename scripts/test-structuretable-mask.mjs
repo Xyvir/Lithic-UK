@@ -327,6 +327,14 @@ test('schema save keeps a Choice tiddler reference verbatim and reports an inval
   assert.equal(empty.widget.statusLinkTitle, 'Blank');
 });
 
+test('schema save keeps an optional column flag', () => {
+  const { wiki, widget } = setupWidget({ attrs: [{ type: 'Relation', name: 'Parent', mask: 'Label', targetSchema: 'Other' }] });
+  widget.schemaAttributes = [{ type: 'Relation', name: 'Parent', mask: 'Label', targetSchema: 'Other', optional: true, originalName: 'Parent' }];
+  assert.equal(widget.commitSchema(), true);
+  const saved = JSON.parse(wiki.getTiddler(SCHEMA_TITLE).fields.text).attributes[0];
+  assert.equal(saved.optional, true);
+});
+
 test('cell saves encode tokenized mask values as bracketed TW title lists', () => {
   const attrs = [{ type: 'Entry', name: 'Name', mask: '@*~##' }];
   const { wiki, widget } = setupWidget({ attrs, rows: [{ title: 'Row1' }] });

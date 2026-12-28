@@ -60,10 +60,13 @@ var SOURCE_TITLE = "$:/lithic/folder-crawl/source";
 // Search table in `structure-table`, and put the extracted text in their own body.
 var SCHEMA_TITLE = "$:/lithic/schemas/folder-crawl-file";
 var SCHEMA_DESCRIPTION = "Crawled File";
-var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed"];
+var FOLDER_STATUS = "Folder";
+var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed", FOLDER_STATUS];
 var SCHEMA_ATTRIBUTES = [
     { type: "Entry", name: "File", mask: "" },
     { type: "Entry", name: "Folder", mask: "" },
+    { type: "Entry", name: "Path", mask: "" },
+    { type: "Relation", name: "Parent", mask: "Path", targetSchema: SCHEMA_TITLE, optional: true },
     { type: "Entry", name: "Extension", mask: "" },
     { type: "Entry", name: "Size", mask: "" },
     { type: "Entry", name: "Modified", mask: "" },
@@ -148,11 +151,7 @@ function base64ToArrayBuffer(base64) {
     return bytes.buffer;
 }
 
-function installPage(folder, folderPath) {
-    addTiddler({ title: "$:/SiteTitle", text: folder });
-    addTiddler({ title: "$:/DefaultTiddlers", text: "[[" + SEARCH_TITLE + "]]" });
-    addTiddler({ title: RUNNING_TITLE, text: "yes" });
-    addTiddler({ title: SOURCE_TITLE, folder: folder, path: folderPath });
+function addSchemaTiddler() {
     addTiddler({
         title: SCHEMA_TITLE,
         description: SCHEMA_DESCRIPTION,
@@ -160,6 +159,14 @@ function installPage(folder, folderPath) {
         type: "application/json",
         text: JSON.stringify({ attributes: SCHEMA_ATTRIBUTES }, null, 2)
     });
+}
+
+function installPage(folder, folderPath) {
+    addTiddler({ title: "$:/SiteTitle", text: folder });
+    addTiddler({ title: "$:/DefaultTiddlers", text: "[[" + SEARCH_TITLE + "]]" });
+    addTiddler({ title: RUNNING_TITLE, text: "yes" });
+    addTiddler({ title: SOURCE_TITLE, folder: folder, path: folderPath });
+    addSchemaTiddler();
     addTiddler({ title: STATUS_TITLE, type: "text/vnd.tiddlywiki", text: STATUS_WIKITEXT });
     addTiddler({ title: STYLES_TITLE, type: "text/css", tags: ["$:/tags/Stylesheet"], text: STYLES });
     addTiddler({ title: SEARCH_TITLE, type: "text/vnd.tiddlywiki", text: SEARCH_WIKITEXT });
@@ -228,6 +235,32 @@ function folderOf(relative) {
     return index === -1 ? "(root)" : value.slice(0, index);
 }
 
+// The root row's Path is a value no relative path can have; top-level rows point at it.
+function parentPathOf(relative) {
+    var value = String(relative || "");
+    var index = value.lastIndexOf("/");
+    return index === -1 ? "/" : value.slice(0, index);
+}
+
+function folderEntries(files, listedFolders) {
+    var folders = {};
+    for (var i = 0; i < files.length; i++) {
+        var parts = String(files[i] && files[i].relative || "").split("/");
+        for (var j = 1; j < parts.length; j++) {
+            var path = parts.slice(0, j).join("/");
+            if (path && folders[path] === undefined) folders[path] = 0;
+        }
+    }
+    for (var k = 0; k < (listedFolders || []).length; k++) {
+        var listed = listedFolders[k];
+        var folderPath = String(listed && listed.relative || "");
+        if (folderPath && folderPath !== "/") folders[folderPath] = listed.modified || 0;
+    }
+    return Object.keys(folders).sort().map(function(path) {
+        return { path: path, modified: folders[path] };
+    });
+}
+
 function statusOf(result) {
     if (result.note === "too large to read") return "Too large";
     if (result.counted === "failed") return "Failed";
@@ -272,13 +305,54 @@ function clearCrawlRows() {
     return streams;
 }
 
+function restoreStream(fields, streams) {
+    var attached = streams && streams[fields.title];
+    if (attached) {
+        fields["stream-list"] = attached.streamList;
+        if (attached.streamType !== undefined) fields["stream-type"] = attached.streamType;
+    }
+    addTiddler(fields);
+}
+
+// A folder is a row of its own so the Parent relation can point at a folder row rather than
+// only showing its name in a plain text cell. The root row stands for the crawled folder itself.
+function addFolderTiddler(path, folder, modified, taken, tableTitle, streams) {
+    var root = path === "/";
+    var title = uniqueTitle(root ? "(root)" : path, taken);
+    restoreStream({
+        title: title,
+        type: "text/x-markdown",
+        tags: ["Folder"],
+        "structure-schema": SCHEMA_TITLE,
+        "structure-table": tableTitle,
+        File: root ? folder : baseName(path),
+        Folder: root ? "(root)" : folderOf(path),
+        Path: path,
+        Parent: root ? "" : parentPathOf(path),
+        Extension: "-",
+        Size: "-",
+        Modified: !root && modified ? formatDate(modified) : "-",
+        Status: FOLDER_STATUS,
+        Link: "-",
+        text: ""
+    }, streams);
+}
+
+function addFolderTiddlers(folder, files, listedFolders, taken, tableTitle, streams) {
+    addFolderTiddler("/", folder, 0, taken, tableTitle, streams);
+    var folders = folderEntries(files, listedFolders);
+    for (var i = 0; i < folders.length; i++) {
+        addFolderTiddler(folders[i].path, folder, folders[i].modified, taken, tableTitle, streams);
+    }
+}
+
 function addFileTiddler(file, result, taken, tableTitle, streams) {
     var title = uniqueTitle(file.relative, taken);
     var ext = extensionOf(file.name);
     var tags = ["File"];
     if (ext) tags.push("ext/" + ext);
     var modified = file.modified ? formatDate(file.modified) : "-";
-    var fields = {
+    restoreStream({
         title: title,
         type: "text/x-markdown",
         tags: tags,
@@ -286,19 +360,15 @@ function addFileTiddler(file, result, taken, tableTitle, streams) {
         "structure-table": tableTitle,
         File: file.name || title,
         Folder: folderOf(file.relative),
+        Path: file.relative,
+        Parent: parentPathOf(file.relative),
         Extension: ext || "-",
         Size: String(file.size || 0),
         Modified: modified || "-",
         Status: statusOf(result),
         Link: markdownLink(file),
         text: result.text || ""
-    };
-    var attached = streams && streams[title];
-    if (attached) {
-        fields["stream-list"] = attached.streamList;
-        if (attached.streamType !== undefined) fields["stream-type"] = attached.streamType;
-    }
-    addTiddler(fields);
+    }, streams);
 }
 
 async function readTextOf(file, budget) {
@@ -430,13 +500,15 @@ async function runCrawl(folder, folderPath, updating) {
         return;
     }
 
-    // The folder listed: remove the old crawled rows and crawl everything fresh. The child
-    // notes are separate tiddlers, so only the row stream fields are remembered to reconnect
-    // the notes of a file that still exists.
+    // The folder listed: refresh the owned schema on an update, remove the old crawled rows
+    // and crawl everything fresh. The child notes are separate tiddlers, so only the row stream
+    // fields are remembered to reconnect the notes of a file or folder that still exists.
+    if (updating) addSchemaTiddler();
     var streams = updating ? clearCrawlRows() : null;
 
     var files = (listing && listing.files) || [];
     total = files.length;
+    addFolderTiddlers(folder, files, (listing && listing.folders) || [], taken, SEARCH_TITLE, streams);
     setStatusText((updating ? "Updating " : "Reading ") + total + (total === 1 ? " file..." : " files..."));
 
     var lastPaint = 0;

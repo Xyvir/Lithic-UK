@@ -723,7 +723,9 @@ function getRelationMatches(wiki, schema, schemaTitle, attr, value, excludeRowTi
 }
 
 function validateValue(attr, value, context) {
-	if (!hasVisibleChar(value)) return {valid: false, reason: "Blank value"};
+	if (!hasVisibleChar(value)) {
+		return attr && attr.optional ? {valid: true} : {valid: false, reason: "Blank value"};
+	}
 	if (attr.type === "Entry") {
 		if (!attr.mask || !attr.mask.trim()) return {valid: true};
 		var maskErr = maskError(attr.mask);
@@ -816,7 +818,8 @@ function parseSchemaText(text) {
 				type: type,
 				name: typeof raw.name === "string" ? raw.name : "",
 				mask: typeof raw.mask === "string" ? raw.mask : "",
-				targetSchema: type === "Relation" && typeof raw.targetSchema === "string" ? raw.targetSchema : ""
+				targetSchema: type === "Relation" && typeof raw.targetSchema === "string" ? raw.targetSchema : "",
+				optional: raw.optional === true
 			});
 		}
 		return {attributes: attributes};
@@ -1259,6 +1262,7 @@ function renameRelationTargetMasks(wiki, targetSchemaTitle, oldName, newName, ex
 			}
 			var clean = {type: attr.type, name: attr.name, mask: mask};
 			if (attr.type === "Relation" && targetSchema) clean.targetSchema = targetSchema;
+			if (attr.optional === true) clean.optional = true;
 			cleanAttributes.push(clean);
 		}
 		if (!changedHere) continue;
@@ -1452,7 +1456,9 @@ RowIndex.prototype.validateValue = function (attr, value, context) {
 			rowTitle: context && context.rowTitle
 		});
 	}
-	if (!hasVisibleChar(value)) return {valid: false, reason: "Blank value"};
+	if (!hasVisibleChar(value)) {
+		return attr && attr.optional ? {valid: true} : {valid: false, reason: "Blank value"};
+	}
 	if (!context || !context.schemaTitle) return {valid: false, reason: "Schema is unavailable"};
 	var resolved = this.resolveTarget(context.schema, context.schemaTitle, attr);
 	if (resolved.error) return {valid: false, reason: resolved.error};

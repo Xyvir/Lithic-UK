@@ -145,6 +145,7 @@ function loadCrawl({
   folder = 'team',
   folderPath = BS + BS + ['files', 'share', 'team'].join(BS),
   files = [],
+  folders = [],
   readText = () => null,
   bytesFor = null,
   listError = null,
@@ -186,7 +187,7 @@ function loadCrawl({
     calls.push({ command, args });
     if (command === 'list_crawl_files') {
       if (listError) throw listError;
-      return { files, total: files.length };
+      return { files, folders, total: files.length };
     }
     if (command === 'read_file_base64') {
       const bytes = typeof bytesFor === 'function' ? bytesFor(args.path) : 'fake bytes';
@@ -326,10 +327,15 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.equal(schema.type, 'application/json');
   assert.deepEqual([...schema.tags], ['$:/tags/StructureSchema']);
   const attributes = JSON.parse(schema.text).attributes;
-  assert.deepEqual(attributes.map((attribute) => attribute.name), ['File', 'Folder', 'Extension', 'Size', 'Modified', 'Status', 'Link']);
+  assert.deepEqual(attributes.map((attribute) => attribute.name), ['File', 'Folder', 'Path', 'Parent', 'Extension', 'Size', 'Modified', 'Status', 'Link']);
   const statusAttr = attributes.find((attribute) => attribute.name === 'Status');
   assert.equal(statusAttr.type, 'Choice');
-  assert.equal(statusAttr.mask, 'Indexed; No text; Cut; Too large; Failed');
+  assert.equal(statusAttr.mask, 'Indexed; No text; Cut; Too large; Failed; Folder');
+  const parentAttr = attributes.find((attribute) => attribute.name === 'Parent');
+  assert.deepEqual(
+    { type: parentAttr.type, mask: parentAttr.mask, targetSchema: parentAttr.targetSchema, optional: parentAttr.optional },
+    { type: 'Relation', mask: 'Path', targetSchema: SCHEMA_TITLE, optional: true }
+  );
 
   const notes = crawl.fileTiddler('notes.txt');
   assert.equal(notes.text, 'hello network words');
@@ -338,6 +344,8 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.equal(notes['structure-table'], 'Search');
   assert.equal(notes.File, 'notes.txt');
   assert.equal(notes.Folder, '(root)');
+  assert.equal(notes.Path, 'notes.txt');
+  assert.equal(notes.Parent, '/');
   assert.equal(notes.Extension, 'txt');
   assert.equal(notes.Size, '120');
   assert.match(notes.Modified, /^\d{4}-\d{2}-\d{2}$/);
@@ -349,7 +357,28 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.equal(report.text, 'pdf words here');
   assert.equal(report.File, 'report.pdf');
   assert.equal(report.Folder, 'papers');
+  assert.equal(report.Path, 'papers/report.pdf');
+  assert.equal(report.Parent, 'papers');
   assert.equal(report.Extension, 'pdf');
+
+  const root = crawl.tiddler('(root)');
+  assert.equal(root.File, 'team');
+  assert.equal(root.Folder, '(root)');
+  assert.equal(root.Path, '/');
+  assert.equal(root.Parent, '');
+  assert.equal(root.Extension, '-');
+  assert.equal(root.Status, 'Folder');
+  assert.equal(root.Link, '-');
+  assert.equal(root.text, '');
+  assert.deepEqual([...root.tags], ['Folder']);
+  const papers = crawl.tiddler('papers');
+  assert.equal(papers.File, 'papers');
+  assert.equal(papers.Folder, '(root)');
+  assert.equal(papers.Path, 'papers');
+  assert.equal(papers.Parent, '/');
+  assert.equal(papers.Status, 'Folder');
+  assert.equal(papers.text, '');
+  assert.deepEqual([...papers.tags], ['Folder']);
   assert.equal(report.Size, '2048');
   assert.equal(report.Status, 'Indexed');
   assert.equal(report.Link, '[Open](./papers/report.pdf)');
@@ -378,7 +407,7 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   const schemaLib = loadSchemaLib();
   const loaded = schemaLib.loadSchema(crawl.wiki, SCHEMA_TITLE);
   assert.ok(loaded, 'the schema loads with the shared schema library');
-  for (const title of ['notes.txt', 'papers/report.pdf', 'papers/scan.png', 'big.bin', 'broken.pdf']) {
+  for (const title of ['(root)', 'papers', 'notes.txt', 'papers/report.pdf', 'papers/scan.png', 'big.bin', 'broken.pdf']) {
     const fields = crawl.tiddlers.get(title).fields;
     const invalid = schemaLib.validateRow(loaded, fields, { wiki: crawl.wiki, schemaTitle: SCHEMA_TITLE, rowTitle: title });
     assert.equal(invalid.length, 0, `${title} row is valid: ${JSON.stringify(invalid)}`);
@@ -393,11 +422,72 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.ok(crawl.saves.at(-1).persisted.includes('$:/lithic/folder-crawl/status'), 'the saved index keeps the status page');
   assert.ok(crawl.saves.at(-1).persisted.includes('$:/lithic/folder-crawl/status-text'), 'the saved index keeps the summary line');
   assert.ok(crawl.saves.at(-1).persisted.includes(SCHEMA_TITLE), 'the saved index keeps the file schema');
+  assert.ok(crawl.saves.at(-1).persisted.includes('papers'), 'the saved index keeps folder rows');
   const source = crawl.tiddler('$:/lithic/folder-crawl/source');
   assert.deepEqual({ folder: source.folder, path: source.path }, { folder: 'team', path: BS + BS + ['files', 'share', 'team'].join(BS) });
   assert.ok(crawl.saves.at(-1).persisted.includes('$:/lithic/folder-crawl/source'), 'the saved index keeps its source folder');
   assert.ok(!crawl.saves.at(-1).persisted.includes('$:/temp/lithic-crawl/running'), 'the running mark is not saved');
   assert.ok(crawl.listeners['tm-lithic-crawl-cancel'], 'the cancel message has a listener');
+});
+
+test('subfolders become rows whose Parent column points at their parent folder row', async () => {
+  const crawl = loadCrawl({
+    files: [
+      file('notes.txt'),
+      file('papers/2026/report.pdf'),
+      file('papers/2026/deep/scan.png'),
+      file('papers/summary.txt')
+    ],
+    folders: [
+      { path: BS + BS + ['files', 'share', 'team', 'empty'].join(BS), relative: 'empty', name: 'empty', modified: 1704117600000 }
+    ],
+    readText: (name) => (name.endsWith('.txt') ? 'words' : null)
+  });
+  await crawl.settle();
+
+  const root = crawl.tiddler('(root)');
+  const papers = crawl.tiddler('papers');
+  const year = crawl.tiddler('papers/2026');
+  const deep = crawl.tiddler('papers/2026/deep');
+  const empty = crawl.tiddler('empty');
+  assert.equal(empty.Path, 'empty');
+  assert.equal(empty.Parent, '/');
+  assert.equal(empty.Modified, '2024-01-01');
+  assert.equal(empty.Status, 'Folder');
+  assert.equal(root.Path, '/');
+  assert.equal(root.Parent, '');
+  assert.equal(papers.Parent, '/');
+  assert.equal(papers.Folder, '(root)');
+  assert.equal(year.Parent, 'papers');
+  assert.equal(year.Folder, 'papers');
+  assert.equal(deep.Parent, 'papers/2026');
+  assert.equal(deep.Folder, 'papers/2026');
+  assert.equal(crawl.fileTiddler('papers/2026/report.pdf').Parent, 'papers/2026');
+  assert.equal(crawl.fileTiddler('papers/2026/report.pdf').Path, 'papers/2026/report.pdf');
+  assert.equal(crawl.fileTiddler('papers/summary.txt').Parent, 'papers');
+  assert.equal(crawl.fileTiddler('notes.txt').Parent, '/');
+
+  const schemaLib = loadSchemaLib();
+  const schema = schemaLib.loadSchema(crawl.wiki, SCHEMA_TITLE);
+  const parent = schema.attributes.find((attribute) => attribute.name === 'Parent');
+  const rows = [
+    '(root)',
+    'papers',
+    'papers/2026',
+    'papers/2026/deep',
+    'empty',
+    'notes.txt',
+    'papers/summary.txt',
+    'papers/2026/report.pdf',
+    'papers/2026/deep/scan.png'
+  ];
+  for (const title of rows) {
+    const fields = crawl.tiddlers.get(title).fields;
+    const invalid = schemaLib.validateRow(schema, fields, { wiki: crawl.wiki, schemaTitle: SCHEMA_TITLE, rowTitle: title });
+    assert.equal(invalid.length, 0, `${title} row is valid: ${JSON.stringify(invalid)}`);
+  }
+  assert.deepEqual([...schemaLib.getRelationMatches(crawl.wiki, schema, SCHEMA_TITLE, parent, 'papers/2026')], ['papers/2026']);
+  assert.deepEqual([...schemaLib.getRelationMatches(crawl.wiki, schema, SCHEMA_TITLE, parent, '/')], ['(root)']);
 });
 
 test('a local folder crawl writes relative links so the app can resolve them beside the index', async () => {
@@ -574,7 +664,11 @@ test('opening a saved crawl index in the app refreshes it in place and keeps str
   );
 
   assert.equal(crawl.tiddler('Search').text, 'custom search page', 'the page tiddlers are not replaced on refresh');
-  assert.equal(crawl.tiddler(SCHEMA_TITLE).text, '{"attributes":[]}', 'the schema tiddler is not replaced on refresh');
+  assert.deepEqual(
+    JSON.parse(crawl.tiddler(SCHEMA_TITLE).text).attributes.map((attribute) => attribute.name),
+    ['File', 'Folder', 'Path', 'Parent', 'Extension', 'Size', 'Modified', 'Status', 'Link'],
+    'the schema is kept current on refresh'
+  );
   assert.equal(crawl.saves.length, 1, 'an update saves once, at the end');
   assert.equal(crawl.saves[0].status, 'Updated 3 files. 1 file could not be read.');
   assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined);
