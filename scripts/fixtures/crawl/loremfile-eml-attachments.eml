@@ -1,0 +1,72 @@
+Date: Wed, 01 Jan 2020 00:00:00 +0000
+Message-ID: <d61d6299301dde0d52cf89c400@example.com>
+From: Alex Fixture <alex@example.com>
+To: Sam Sample <sam@example.com>
+Subject: A message with attachments
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="loremfile-d61d6299301dde0d"
+
+--loremfile-d61d6299301dde0d
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempo=
+r incididunt ut labore et dolore magna aliqua. Sed debitis consectetur repudi=
+andae officia quaerat amet nostrud voluptates modi delectus adipiscing autem =
+in. Laudantium laudantium similique anim recusandae eaque asperiores vitae sa=
+epe. Magna proident temporibus mollit quibusdam amet mollit rerum temporibus =
+omnis tenetur debitis. Sit asperiores incidunt omnis eaque sequi placeat tene=
+tur aperiam. Id commodo maiores commodo elit ut sequi. Doloremque culpa offic=
+iis sit laborum culpa ea.
+
+--loremfile-d61d6299301dde0d
+Content-Type: application/pdf
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="minimal.pdf"
+MIME-Version: 1.0
+
+JVBERi0xLjQKJeLjz9MKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4K
+ZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4K
+ZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAg
+MCA1OTUgODQyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GMSA1IDAgUiA+PiA+PiAvQ29udGVu
+dHMgNCAwIFIgPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAzNyA+PgpzdHJlYW0KQlQgL0Yx
+IDI0IFRmIDcyIDc2MCBUZCAoSGVsbG8pIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8
+PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5k
+b2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAxNSAwMDAwMCBuIAowMDAw
+MDAwMDY0IDAwMDAwIG4gCjAwMDAwMDAxMjEgMDAwMDAgbiAKMDAwMDAwMDI0NyAwMDAwMCBuIAow
+MDAwMDAwMzMzIDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFy
+dHhyZWYKNDAzCiUlRU9GCg==
+
+--loremfile-d61d6299301dde0d
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="100x100.png"
+MIME-Version: 1.0
+
+iVBORw0KGgoAAAANSUhEUgAAAGQAAABkCAIAAAD/gAIDAAAFMklEQVR4nO2bTSwrXRiAz0gjVIiU
+hUo3WhKkqS78RIrE70YkdhKJn7BgQ+jCoiEOQQRN5AZphA2SRiJWuqifIpGwkVj4iww2hPhvjTKi
+ehfzfb1zi7l9c/VbfHmfzKLnvO+ct+fpTM9Mm2EopQQJEEqp98+QQLaAkrwkkI1SGlDBALZAswIQ
+FRLcj+L/BcoCIBM3GIb5u9H+cvdfUEIpod802Le9KzyyAKAsACgLAMoCgLIAoCwAUrLUavX8/DzP
+8363RDqdzm63Pz4+chxnt9t1Ol0gof++kPgWhOf5g4OD3t7e8PBwcU5paeny8vLDwwPHcXt7e93d
+3dHR0Z8O0tnZ+aUsSune3p5CoQgNDRX3q1Sq9fV1j8djMBiys7M9Hs/a2ppKpZIOSRDUQmazWalU
+KpXKlJSU4eHh1tbWHz9++KLt7e1zc3NLS0uZmZkZGRkWi8VoNC4tLcnl8o+DmM3m3+4NxRnn5+eV
+lZWCWvEHbjabnU5nVFSU0IyKinI6nWazWSI0Ozt7dnYWGRkp9Dc0NPA8r9Vqv72Qnym/AQkh4+Pj
+t7e3wuu8vLz39/eamhpxQm1trdfrraur+zgIpfS3K3gxycnJj4+PH/uLioocDofL5RKaLpfL4XAU
+FhZKhIqLi/f397u7u1tbW2NjY/v6+iilu7u7317oq7n44Hn+9fVVeN3S0sKy7PT0tDjBarXKZLKj
+o6NPd//yNPx0AoSQhIQElmXFPcfHx2q1WiJ0fX3d3Nzc1NSk1+sHBwdZlh0YGAhGoa/mQghhGCY/
+P7+qqqqnp0foMRgMm5ub7+/v4jSe5ycmJjY2NsSdJpOJ4ziTyQReDSMiIp6fn8U9brdbOMklQlar
+dWFhYW5urqKioqamxuPxBKmQH8I8OY57eXlxOByU0tHRUSGkUCguLi58mSMjI9y/mEwm8SAWi0Wv
+11ssFrCsp6cnvwVFLpe73W7pECFkcHBQo9HY7fbDw8OgFhIjzFOv12dlZdlsto6ODt9i53K54uPj
+fZldXV16vT43NzciIsJvqbm7u2NZ9u7uDizr9PQ0MTFR3KPRaE5OTqRDDMP09vZubm6WlZXl5OQE
+r5AfwjxZlt3Z2WlsbFQoFCUlJUJoe3s7Ozs7JOQfA9fX1yzL+mnyAyxreXm5oKBAvBIVFBSsrKxI
+h5qamnQ6XXl5+dTU1OTkZFhYWJAKSXB2dnZ5eZmcnCw0JyYmEhMTq6urxTktLS1SQ3x16eDDbwFW
+qVT39/c2m02r1Wq1WpvNdn9/77v8+TSk0Wg4jmtoaCCExMTE3Nzc9Pf3B6OQ9ICEkNXVVavV6mvO
+zs4+Pz+3tbUlJSWlpqaOjY3NzMz47eX1eoeGhuLi4oaGhsCyCCFpaWmLi4vCd+Hi4mJaWppEiGGY
+tbW1ra0t3wFfX1//9vaWnp7+vYUCeeddXV1XV1e+41omkxmNxt3d3ZeXl5ubm/Hx8cjIyI+yfvn5
+oyxEwP8PC/x3Rxr81QEAygKAsgCgLAAoCwDKAoCyAKAsACgLAMoCgLIAoCwAKAsAygKAsgCgLAAo
+CwDKAoCyAKAsACgLAMoCgLIAoCwAKAsAygLA4JOsAPBJVnySNSigLAAoCwDKAoCyAKAsACgLAMoC
+gLIAoCwAKAsAygKAsgCgLAAoCwDKAoCyAKAsACgLAMoCgLIAoCwAKAsAygKAsgCgLAAoCwDKAoCy
+AKAsACgLAMoCgLIAoCwAKAsAygKAsgCgLAAoCwDKAoCyAKAsACgLAMoCgLIAoCwAKAsAPpwJ4Ccl
+whjhXQvcLwAAAABJRU5ErkJggg==
+
+--loremfile-d61d6299301dde0d--

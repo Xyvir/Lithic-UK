@@ -14,3 +14,7 @@
 src/launcher.html linguist-generated=true
 src/lithic.html linguist-generated=true
 variants/*.html linguist-generated=true
+
+# Pinned crawl fixtures are checked against their recorded SHA-256 bytes in tests, so Git must
+# never convert their line endings on checkout.
+scripts/fixtures/crawl/** -text

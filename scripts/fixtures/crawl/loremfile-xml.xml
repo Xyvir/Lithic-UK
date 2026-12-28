@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<catalogue xmlns="https://loremfile.dev/ns/catalogue"
+           xmlns:dc="http://purl.org/dc/elements/1.1/"
+           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+           xsi:schemaLocation="https://loremfile.dev/ns/catalogue catalogue.xsd">
+  <dc:title>Laudantium ipsa modi excepteur.</dc:title>
+  <dc:creator>loremfile.dev</dc:creator>
+  <items>
+    <item id="1" dc:identifier="lf-0001">
+      <name>Magna Inventore</name>
+      <note xml:lang="en">Aliqua similique consectetur omnis debitis veniam mollit architecto sunt hic placeat in aut quae est maiores nisi.</note>
+    </item>
+    <item id="2" dc:identifier="lf-0002">
+      <name>Anim Rerum</name>
+      <note xml:lang="de">Occaecat voluptas inventore dolorem cillum itaque recusandae omnis eiusmod reprehenderit beatae minim esse in aliquip similique duis.</note>
+    </item>
+  </items>
+</catalogue>

@@ -1,0 +1,14 @@
+BEGIN:VCARD
+VERSION:4.0
+N:Sample;Alex;;;
+FN:Alex Sample
+KIND:individual
+ORG:loremfile fixtures
+EMAIL;TYPE=work:alex.sample1@example.com
+TEL;VALUE=uri;TYPE="work,voice":tel:+49-30-23125000
+URL:https://example.com/
+LANG;PREF=1:en
+NOTE:In fuga porro explicabo veritatis aperiam lorem.
+UID:urn:uuid:51d8420a-6237-4cdf-8793-b4b9d2d1421a
+REV:20200101T000000Z
+END:VCARD

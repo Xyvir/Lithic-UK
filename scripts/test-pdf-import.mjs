@@ -5,11 +5,25 @@ import test from 'node:test';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { MiniDOMParser } from './xml-dom-stub.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDir = path.join(repoRoot, 'wiki/local-plugins/lithic-import-handler');
 const dropHandlerPath = path.join(pluginDir, 'pdf-drop-handler.js.tid');
 const openRequestPath = path.join(pluginDir, 'pdf-open-request.js.tid');
+const fixtureDir = path.join(repoRoot, 'scripts/fixtures/crawl');
+
+/** One pinned fixture from scripts/fixtures/crawl, read as bytes the readers accept. */
+function fixtureBytes(name) {
+  return readFileSync(path.join(fixtureDir, name));
+}
+function fixtureArrayBuffer(name) {
+  const bytes = fixtureBytes(name);
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+function fixtureText(name) {
+  return fixtureBytes(name).toString('utf8');
+}
 
 /**
  * The module body of a `.js.tid`: everything after its plain-text header. Both files are
@@ -156,6 +170,7 @@ function createPdfContext({ pages = [{}], window: windowStub, ocrText = '' } = {
           DecompressionStream,
           Blob,
           Response,
+          DOMParser: MiniDOMParser,
           console,
         });
         return module.exports;
@@ -241,6 +256,7 @@ function createPdfContext({ pages = [{}], window: windowStub, ocrText = '' } = {
     DecompressionStream,
     Blob,
     Response,
+    DOMParser: MiniDOMParser,
     Date,
     Math,
     Promise,
@@ -990,66 +1006,37 @@ test('one file on the gesture route is read the way a double-click reads it', as
 // --- Emails --------------------------------------------------------------------
 //
 // An .eml is a header block and a tree of MIME parts. The reader is the real module, so these
-// tests exercise both halves: the parser that turns bytes into headers, body and attachments,
-// and the converter that makes the container, text and board a Word document also makes.
-const SAMPLE_EML = [
-  'From: Alice <alice@example.com>',
-  'To: Bob <bob@example.com>',
-  'Cc: Carol <carol@example.com>',
-  'Date: Mon, 21 Dec 2026 10:00:00 +0000',
-  'Subject: =?UTF-8?Q?Quarterly_report_=E2=80=94_review?=',
-  'MIME-Version: 1.0',
-  'Content-Type: multipart/mixed; boundary="frontier"',
-  '',
-  '--frontier',
-  'Content-Type: multipart/alternative; boundary="choices"',
-  '',
-  '--choices',
-  'Content-Type: text/plain; charset=utf-8',
-  'Content-Transfer-Encoding: quoted-printable',
-  '',
-  'Hello Bob,',
-  'the quarter closed above plan.',
-  '--choices',
-  'Content-Type: text/html; charset=utf-8',
-  '',
-  '<p>Hello Bob,<br>the quarter closed above plan.</p>',
-  '--choices--',
-  '--frontier',
-  'Content-Type: application/octet-stream; name="notes.bin"',
-  'Content-Disposition: attachment; filename="notes.bin"',
-  'Content-Transfer-Encoding: base64',
-  '',
-  'aGVsbG8=',
-  '--frontier--',
-  '',
-].join('\r\n');
-
+// tests exercise both halves over the pinned loremfile messages: the parser that turns bytes
+// into headers, body and attachments, and the converter that makes the container and text.
 test('an EML dropped in the wiki becomes a Lith with its headers, body and attachments', async () => {
   const { context, errors, tiddlers } = loadPdfImportPlugin({
     pages: [{}],
     window: { __TAURI__: { core: { invoke: async (command) => { throw new Error('unexpected command ' + command); } } } },
   });
-  const bytes = new TextEncoder().encode(SAMPLE_EML);
 
-  const imported = await context.$tw.lithic.convertEmlToTiddlers(bytes.buffer, 'update.eml', () => {});
+  const imported = await context.$tw.lithic.convertEmlToTiddlers(
+    fixtureArrayBuffer('loremfile-eml-attachments.eml'),
+    'update.eml',
+    () => {}
+  );
 
   assert.deepEqual(errors, []);
   assert.ok(tiddlers, 'the context loads');
   const container = imported.find((tiddler) => tiddler.title === 'update');
   assert.ok(container, 'the container is named for the file');
-  assert.equal(container['stream-list'], 'update-text', 'a text-only message carries no board');
+  assert.equal(container['stream-list'], 'update-text update-whiteboard', 'the picture attachment adds a board');
+  assert.ok(imported.find((tiddler) => tiddler.title === 'update-whiteboard'), 'the picture attachment gets its board');
   const text = imported.find((tiddler) => tiddler.title === 'update-text');
-  assert.match(text.text, /\*\*From:\*\* Alice <alice@example\.com>/, 'the sender is kept');
-  assert.match(text.text, /\*\*Subject:\*\* Quarterly report \u2014 review/, 'an encoded-word subject is decoded');
-  assert.match(text.text, /Hello Bob,/, 'the plain-text body is used over the markup alternative');
-  assert.match(text.text, /the quarter closed above plan\./);
+  assert.match(text.text, /\*\*From:\*\* Alex Fixture <alex@example\.com>/, 'the sender is kept');
+  assert.match(text.text, /\*\*Subject:\*\* A message with attachments/, 'the subject is kept');
+  assert.match(text.text, /Lorem ipsum dolor sit amet/, 'the body words are kept');
   assert.match(text.text, /## Attachments/);
-  assert.match(text.text, /notes\.bin \(application\/octet-stream, 5 bytes\)/, 'the attachment is listed with its size');
+  assert.match(text.text, /minimal\.pdf \(application\/pdf, 586 bytes\)/, 'the PDF attachment is listed with its size');
+  assert.match(text.text, /100x100\.png \(image\/png, 1387 bytes\)/, 'the picture attachment is listed too');
 });
 
 test('an EML the desktop app opens becomes a new Lith showing its words', async () => {
-  const base64 = Buffer.from(SAMPLE_EML, 'utf8').toString('base64');
+  const base64 = fixtureBytes('loremfile-eml-plain.eml').toString('base64');
   const { context, tiddlers, saves } = loadPdfOpenRequest({
     handoff: { __LITHIC_EML_IMPORT__: { filename: 'update.eml', base64 } },
   });
@@ -1063,8 +1050,31 @@ test('an EML the desktop app opens becomes a new Lith showing its words', async 
   assert.equal(tiddlers.get('$:/StoryList')?.fields.list, 'update-text', 'the message words open in the river');
   assert.equal(tiddlers.has('$:/layout'), false, 'and the view is left alone');
   assert.equal(tiddlers.has('update-whiteboard'), false, 'no board is made for a message with no pictures');
-  assert.match(tiddlers.get('update-text').fields.text, /the quarter closed above plan/);
+  assert.match(tiddlers.get('update-text').fields.text, /A plain text message/);
+  assert.match(tiddlers.get('update-text').fields.text, /Lorem ipsum dolor sit amet/);
   assert.deepEqual(saves, [], 'nothing is saved by opening the message');
+});
+
+// The loremfile fixtures carry plain subjects; this small hand-written message keeps the
+// RFC 2047 decoding path pinned because it is a header edge case a normal sample lacks.
+const ENCODED_SUBJECT_EML = [
+  'From: Alice <alice@example.com>',
+  'To: Bob <bob@example.com>',
+  'Date: Mon, 21 Dec 2026 10:00:00 +0000',
+  'Subject: =?UTF-8?Q?Quarterly_report_=E2=80=94_review?=',
+  'MIME-Version: 1.0',
+  'Content-Type: text/plain; charset=utf-8',
+  '',
+  'Hello Bob,',
+  '',
+].join('\r\n');
+
+test('an EML encoded-word subject is decoded', async () => {
+  const { context } = loadPdfImportPlugin();
+  const bytes = new TextEncoder().encode(ENCODED_SUBJECT_EML);
+  const text = await context.$tw.lithic.readFileText('subject.eml', bytes.buffer, null);
+  assert.match(text, /Subject: Quarterly report \u2014 review/);
+  assert.match(text, /Hello Bob,/);
 });
 
 test('the folder crawl reads PDF page text and plain text through the shared readers', async () => {
@@ -1243,113 +1253,78 @@ test('a failed packed load is not cached, so a later attempt can try again', asy
 
 // --- Office documents, OpenDocument, RTF, HTML and crawl OCR ------------------
 //
-// The zip formats are built here as real archives (stored and deflated entries), so the tests
-// exercise the plugin's own zip reader and XML tag reader end to end. XML is read with a small
-// tag reader rather than a DOM parser, which is why these run in the same VM as the rest.
-function zipOf(entries) {
-  const locals = [];
-  const centrals = [];
-  let offset = 0;
-  const names = Object.keys(entries);
-  for (const name of names) {
-    const raw = entries[name];
-    const entry = typeof raw === 'string' ? { data: Buffer.from(raw, 'utf8') } : raw;
-    const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, 'utf8');
-    const method = entry.deflate ? 8 : 0;
-    const payload = method === 8 ? zlib.deflateRawSync(data) : data;
-    const nameBytes = Buffer.from(name, 'utf8');
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(method, 8);
-    local.writeUInt32LE(payload.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(nameBytes.length, 26);
-    locals.push(local, nameBytes, payload);
-    const central = Buffer.alloc(46);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt16LE(method, 10);
-    central.writeUInt32LE(payload.length, 20);
-    central.writeUInt32LE(data.length, 24);
-    central.writeUInt16LE(nameBytes.length, 28);
-    central.writeUInt32LE(offset, 42);
-    centrals.push(central, nameBytes);
-    offset += 30 + nameBytes.length + payload.length;
-  }
-  const centralSize = centrals.reduce((total, part) => total + part.length, 0);
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(names.length, 8);
-  end.writeUInt16LE(names.length, 10);
-  end.writeUInt32LE(centralSize, 12);
-  end.writeUInt32LE(offset, 16);
-  const all = Buffer.concat([...locals, ...centrals, end]);
-  return all.buffer.slice(all.byteOffset, all.byteOffset + all.length);
-}
+// The files below are the pinned real fixtures in scripts/fixtures/crawl, not archives built in
+// this file. The plugin's own zip reader and XML tag reader are therefore exercised end to end
+// against real stored and deflated packages. XML is read with a small tag reader rather than a
+// DOM parser, which is why these run in the same VM as the rest.
+const XLSX_FIXTURE = fixtureArrayBuffer('loremfile-xlsx-1sheet-10rows.xlsx');
+const XLSM_FIXTURE = fixtureArrayBuffer('exceltool-macro-extension.xlsm');
+const PPTX_FIXTURE = fixtureArrayBuffer('loremfile-pptx-1slide.pptx');
+const ODT_FIXTURE = fixtureArrayBuffer('openpreserve-libreoffice-writer.odt');
+const ODS_FIXTURE = fixtureArrayBuffer('openpreserve-libreoffice-calc.ods');
+const ODP_FIXTURE = fixtureArrayBuffer('openpreserve-libreoffice-impress.odp');
+const DOCX_FIXTURE = fixtureArrayBuffer('loremfile-docx-1page.docx');
+const RTF_FIXTURE = fixtureArrayBuffer('loremfile-rtf-sample.rtf');
+const PDF_FIXTURE = fixtureArrayBuffer('loremfile-pdf-a4-1page.pdf');
 
+/** Tiny hand-written inputs for control-word and header edge cases the sample files lack. */
 function bytesOfText(text) {
   return new TextEncoder().encode(text).buffer;
 }
 
-const XLSX_FIXTURE = zipOf({
-  'xl/sharedStrings.xml': '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>Name</t></si><si><t>Amount</t></si><si><t>Widget &amp; Co</t></si></sst>',
-  'xl/workbook.xml': '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Budget" sheetId="1" r:id="rId1"/></sheets></workbook>',
-  'xl/_rels/workbook.xml.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
-  'xl/worksheets/sheet1.xml': {
-    deflate: true,
-    data: Buffer.from('<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><f>2*21</f><v>42</v></c></row></sheetData></worksheet>', 'utf8'),
-  },
-});
-
-const PPTX_FIXTURE = zipOf({
-  'ppt/presentation.xml': '<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst></p:presentation>',
-  'ppt/_rels/presentation.xml.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
-  'ppt/slides/slide1.xml': '<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Quarterly review</a:t></a:r></a:p><a:p><a:r><a:t>Revenue &amp; costs</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
-});
-
-const ODT_FIXTURE = zipOf({
-  'content.xml': '<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:h text:outline-level="1">Report title</text:h><text:p>First <text:span>paragraph</text:span> here.</text:p><text:list><text:list-item><text:p>Item one</text:p></text:list-item></text:list></office:text></office:body></office:document-content>',
-});
-
-const ODS_FIXTURE = zipOf({
-  'content.xml': '<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-row><table:table-cell office:value-type="string"><text:p>Item</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell></table:table-row><table:table-row><table:table-cell office:value-type="string"><text:p>Widget</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="12"/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>',
-});
-
-const ODP_FIXTURE = zipOf({
-  'content.xml': '<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:presentation><draw:page draw:name="Opening"><draw:frame><draw:text-box><text:p>Welcome to the deck</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>',
-});
-
-test('the crawl reads spreadsheets, presentations and OpenDocument files with the existing zip reader', async () => {
+test('the crawl reads real spreadsheets, presentations and OpenDocument files with the existing zip reader', async () => {
   const { context } = loadPdfImportPlugin();
-  assert.equal(
-    await context.$tw.lithic.readFileText('budget.xlsx', XLSX_FIXTURE, null),
-    '## Budget\n\n| Name | Amount |\n| --- | --- |\n| Widget & Co | 42 |'
-  );
-  assert.equal(
-    await context.$tw.lithic.readFileText('plan.xlsm', XLSX_FIXTURE, null),
-    '## Budget\n\n| Name | Amount |\n| --- | --- |\n| Widget & Co | 42 |'
-  );
-  assert.equal(
-    await context.$tw.lithic.readFileText('deck.pptx', PPTX_FIXTURE, null),
-    '## Slide 1\n\nQuarterly review\n\nRevenue & costs'
-  );
+  const xlsx = await context.$tw.lithic.readFileText('budget.xlsx', XLSX_FIXTURE, null);
+  assert.match(xlsx, /^## People\n\n\| id \| first_name \|/);
+  assert.match(xlsx, /\| 1 \| Karin \| Lambert \|/);
+  const xlsm = await context.$tw.lithic.readFileText('plan.xlsm', XLSM_FIXTURE, null);
+  assert.match(xlsm, /^## Summary\n\n\| Category \| Budget \| Actual \| Variance \|/);
+  assert.match(xlsm, /\| Housing \| 1800 \| 1800 \| 0 \|/);
+  const pptx = await context.$tw.lithic.readFileText('deck.pptx', PPTX_FIXTURE, null);
+  assert.match(pptx, /^## Slide 1\n\nSlide 1\n\nProident culpa/);
   assert.equal(
     await context.$tw.lithic.readFileText('report.odt', ODT_FIXTURE, null),
-    '# Report title\n\nFirst paragraph here.\n\nItem one'
+    'This is an example document'
   );
   assert.equal(
     await context.$tw.lithic.readFileText('sheet.ods', ODS_FIXTURE, null),
-    '## Sheet1\n\n| Item | 7 |\n| --- | --- |\n| Widget | 12 |'
+    '## Sheet1\n\n| This | is | an | example | spreadsheet |\n| --- | --- | --- | --- | --- |\n| 0 | 1 | 2 | 3 | 4 |'
   );
   assert.equal(
     await context.$tw.lithic.readFileText('slides.odp', ODP_FIXTURE, null),
-    '## Opening\n\nWelcome to the deck'
+    '## page1\n\nThis is\n\nAn example Impress file'
   );
 });
 
-test('the crawl reads RTF and strips HTML to its words', async () => {
+test('the crawl reads real RTF and HTML files and strips their markup', async () => {
+  const { context } = loadPdfImportPlugin();
+  const rtf = await context.$tw.lithic.readFileText('letter.rtf', RTF_FIXTURE, null);
+  assert.match(rtf, /^Sint laboris in reprehenderit/);
+  assert.match(rtf, /\n\nAspernatur totam quae nesciunt/);
+  assert.ok(!rtf.includes('\\rtf'), 'RTF control words are removed');
+  const all = await context.$tw.lithic.readFileText('page.html', fixtureArrayBuffer('loremfile-html-all-elements.html'), null);
+  assert.match(all, /Every common element/);
+  assert.match(all, /Itaque illo totam laboris/);
+  assert.ok(!all.includes('<h1>'), 'HTML tags are stripped');
+  const css = await context.$tw.lithic.readFileText('css.html', fixtureArrayBuffer('loremfile-html-inline-css.html'), null);
+  assert.match(css, /^Inline styles/);
+  assert.ok(!css.includes('font-size'), 'inline CSS is stripped');
+  const js = await context.$tw.lithic.readFileText('js.html', fixtureArrayBuffer('loremfile-html-inline-js.html'), null);
+  assert.match(js, /^Inline script/);
+  assert.ok(!js.includes('console.log'), 'inline script is stripped');
+});
+
+test('the crawl reads a real EPUB book in reading order', async () => {
+  const { context } = loadPdfImportPlugin();
+  const text = await context.$tw.lithic.readFileText('book.epub', fixtureArrayBuffer('loremfile-epub3.epub'), null);
+  assert.match(text, /^Chapter 1\n\nSapiente perferendis architecto/);
+  assert.match(text, /\n\nChapter 2\n\nAute molestiae/);
+  assert.match(text, /\n\nChapter 3\n\nAspernatur doloremque/);
+});
+
+// The loremfile RTF is plain prose; this small hand-written file keeps the escape, hex and
+// Unicode control-word decoding paths pinned as well.
+test('the crawl decodes RTF control words and escapes', async () => {
   const { context } = loadPdfImportPlugin();
   const rtf = bytesOfText(
     String.raw`{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Arial;}}{\*\generator Test;}{\colortbl;\red0\green0\blue0;}\f0\fs24 Hello \b bold\b0  text\par Second \'93quoted\'94 \u8364? line}`
@@ -1358,43 +1333,41 @@ test('the crawl reads RTF and strips HTML to its words', async () => {
     await context.$tw.lithic.readFileText('letter.rtf', rtf, null),
     'Hello bold text\n\nSecond \u201cquoted\u201d \u20ac line'
   );
-  const html = bytesOfText('<html><head><style>.x{color:red}</style><script>alert(1)</script></head><body><h1>Title</h1><p>Hello &amp; welcome</p></body></html>');
-  assert.equal(await context.$tw.lithic.readFileText('page.html', html, null), 'Title\nHello & welcome');
 });
 
-test('the crawl reads attachments inside emails and the text formats added with them', async () => {
+test('the crawl reads real emails, their attachments and the pinned text formats', async () => {
   const { context } = loadPdfImportPlugin();
-  const eml = bytesOfText([
-    'From: Alice <alice@example.com>',
-    'Subject: Files',
-    'MIME-Version: 1.0',
-    'Content-Type: multipart/mixed; boundary="frontier"',
-    '',
-    '--frontier',
-    'Content-Type: text/plain',
-    '',
-    'See attached.',
-    '--frontier',
-    'Content-Type: text/plain; name="notes.txt"',
-    'Content-Disposition: attachment; filename="notes.txt"',
-    'Content-Transfer-Encoding: base64',
-    '',
-    'YXR0YWNobWVudCB3b3Jkcw==',
-    '--frontier--',
-    '',
-  ].join('\r\n'));
-  const text = await context.$tw.lithic.readFileText('mail.eml', eml, null);
-  assert.match(text, /See attached\./);
-  assert.match(text, /## Attachment: notes\.txt/);
-  assert.match(text, /attachment words/);
-  assert.equal(await context.$tw.lithic.readFileText('book.ipynb', bytesOfText('{"cells":[]}'), null), '{"cells":[]}');
-  assert.equal(await context.$tw.lithic.readFileText('cal.ics', bytesOfText('BEGIN:VCALENDAR'), null), 'BEGIN:VCALENDAR');
-  assert.equal(await context.$tw.lithic.readFileText('card.vcf', bytesOfText('BEGIN:VCARD'), null), 'BEGIN:VCARD');
+  const eml = await context.$tw.lithic.readFileText('mail.eml', fixtureArrayBuffer('loremfile-eml-attachments.eml'), null);
+  assert.match(eml, /From: Alex Fixture <alex@example\.com>/);
+  assert.match(eml, /Subject: A message with attachments/);
+  assert.match(eml, /Lorem ipsum dolor sit amet/);
+  assert.match(eml, /## Attachment: minimal\.pdf/);
+  assert.match(eml, /Rasterized PDF text that clears the OCR floor on every page/);
+  for (const fixture of [
+    'loremfile-ipynb.ipynb',
+    'loremfile-ics.ics',
+    'loremfile-vcf.vcf',
+    'loremfile-md.md',
+    'loremfile-txt.txt',
+    'loremfile-csv.csv',
+    'loremfile-json.json',
+    'loremfile-xml.xml',
+    'loremfile-svg.svg'
+  ]) {
+    assert.equal(
+      await context.$tw.lithic.readFileText(fixture, fixtureArrayBuffer(fixture), null),
+      fixtureText(fixture),
+      `${fixture} is read as text unchanged`
+    );
+  }
+  for (const image of ['loremfile-png.png', 'loremfile-jpg.jpg', 'loremfile-webp.webp']) {
+    assert.equal(await context.$tw.lithic.readFileText(image, fixtureArrayBuffer(image), null), null, `${image} has no text`);
+  }
 });
 
 test('the crawl reads a PDF page with no text layer through OCR', async () => {
   const { context, ocr, scales } = loadPdfImportPlugin({ pages: [{ items: [] }], ocrText: 'Scanned crawl words' });
-  const text = await context.$tw.lithic.readFileText('scan.pdf', new ArrayBuffer(8), null);
+  const text = await context.$tw.lithic.readFileText('scan.pdf', PDF_FIXTURE, null);
   assert.equal(text, 'Scanned crawl words');
   assert.equal(ocr.loads, 1, 'OCR is loaded for the page with no text');
   assert.equal(ocr.calls, 1, 'and asked for the page once');
@@ -1406,7 +1379,7 @@ test('the crawl leaves a PDF whose pages carry text out of OCR', async () => {
     pages: [{ items: [{ str: 'This page already has far more than forty non-space characters', transform: [1, 0, 0, 1, 0, 0] }] }],
     ocrText: 'should not be used',
   });
-  const text = await context.$tw.lithic.readFileText('typed.pdf', new ArrayBuffer(8), null);
+  const text = await context.$tw.lithic.readFileText('typed.pdf', PDF_FIXTURE, null);
   assert.match(text, /far more than forty/);
   assert.equal(ocr.loads, 0, 'OCRad stays packed when the text layer is enough');
   assert.equal(scales.length, 0, 'the crawl draws no page when the text layer is enough');
@@ -1417,17 +1390,17 @@ test('the crawl replaces a short text layer with OCR words when OCR finds them',
     pages: [{ items: [{ str: 'Page 1', transform: [1, 0, 0, 1, 0, 0] }] }],
     ocrText: 'Real scanned words',
   });
-  assert.equal(await context.$tw.lithic.readFileText('sparse.pdf', new ArrayBuffer(8), null), 'Real scanned words');
+  assert.equal(await context.$tw.lithic.readFileText('sparse.pdf', PDF_FIXTURE, null), 'Real scanned words');
 });
 
 test('office documents become containers with their words, and a drop is routed to them', async () => {
   const loaded = loadPdfImportPlugin();
   const cases = [
-    ['budget.xlsm', XLSX_FIXTURE, /\| Widget & Co \| 42 \|/],
+    ['budget.xlsm', XLSM_FIXTURE, /\| Housing \| 1800 \| 1800 \| 0 \|/],
     ['deck.pptx', PPTX_FIXTURE, /## Slide 1/],
-    ['report.odt', ODT_FIXTURE, /# Report title/],
-    ['sheet.ods', ODS_FIXTURE, /\| Widget \| 12 \|/],
-    ['slides.odp', ODP_FIXTURE, /## Opening/],
+    ['report.odt', ODT_FIXTURE, /This is an example document/],
+    ['sheet.ods', ODS_FIXTURE, /\| 0 \| 1 \| 2 \| 3 \| 4 \|/],
+    ['slides.odp', ODP_FIXTURE, /## page1/],
   ];
   for (const [fileName, bytes, pattern] of cases) {
     const imported = await loaded.context.$tw.lithic.convertOfficeToTiddlers(bytes, fileName, () => {});
@@ -1438,17 +1411,45 @@ test('office documents become containers with their words, and a drop is routed 
     assert.equal(imported[1].type, 'text/x-markdown');
     assert.match(imported[1].text, pattern);
   }
+  const letter = await loaded.context.$tw.lithic.convertOfficeToTiddlers(RTF_FIXTURE, 'letter.rtf', () => {});
+  assert.match(letter[1].text, /^Sint laboris in reprehenderit/);
   const rtf = bytesOfText(String.raw`{\rtf1\ansi Hello \b rich\b0  text}`);
-  const letter = await loaded.context.$tw.lithic.convertOfficeToTiddlers(rtf, 'letter.rtf', () => {});
-  assert.equal(letter[1].text, 'Hello rich text');
+  const simple = await loaded.context.$tw.lithic.convertOfficeToTiddlers(rtf, 'simple.rtf', () => {});
+  assert.equal(simple[1].text, 'Hello rich text');
 
   await dropFiles(loaded, [
     { name: 'budget.xlsx', type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', arrayBuffer: async () => XLSX_FIXTURE },
   ]);
   assert.deepEqual(loaded.errors, []);
   assert.ok(loaded.tiddlers.get('budget'), 'the dropped spreadsheet makes its container');
-  assert.match(loaded.tiddlers.get('budget-text').fields.text, /\| Widget & Co \| 42 \|/);
+  assert.match(loaded.tiddlers.get('budget-text').fields.text, /## People/);
+  assert.match(loaded.tiddlers.get('budget-text').fields.text, /\| 1 \| Karin \| Lambert \|/);
   assert.match(loaded.tiddlers.get('$:/Import').fields.text, /\[\[budget\]\]/);
+});
+
+test('a real Word document becomes a Lith with its words, and its drop is routed to it', async () => {
+  const direct = loadPdfImportPlugin();
+  const imported = await direct.context.$tw.lithic.convertDocxToTiddlers(DOCX_FIXTURE, 'notes.docx', () => {});
+  assert.equal(imported.length, 2, 'the text-only document becomes a container and one text tiddler');
+  assert.equal(imported[0].title, 'notes');
+  assert.equal(imported[0]['stream-list'], 'notes-text');
+  assert.equal(imported[1].title, 'notes-text');
+  assert.equal(imported[1].type, 'text/x-markdown');
+  assert.match(imported[1].text, /^# Loremfile sample document\n\nAutem aute laborum/);
+
+  const loaded = loadPdfImportPlugin();
+  await dropFiles(loaded, [
+    {
+      name: 'notes.docx',
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      arrayBuffer: async () => DOCX_FIXTURE
+    }
+  ]);
+  assert.deepEqual(loaded.errors, []);
+  assert.ok(loaded.tiddlers.get('notes'), 'the dropped Word document makes its container');
+  assert.match(loaded.tiddlers.get('notes-text').fields.text, /^# Loremfile sample document/);
+  assert.match(loaded.tiddlers.get('notes-text').fields.text, /Autem aute laborum/);
+  assert.match(loaded.tiddlers.get('$:/Import').fields.text, /\[\[notes\]\]/);
 });
 
 test('an office document the desktop app opens becomes a new Lith showing its words', async () => {
@@ -1460,6 +1461,7 @@ test('an office document the desktop app opens becomes a new Lith showing its wo
   await settle(tiddlers);
   assert.equal(context.window.__LITHIC_OFFICE_IMPORT__, null, 'the payload is taken off the window');
   assert.equal(tiddlers.get('$:/StoryList')?.fields.list, 'budget-text', 'the words open in the river');
+  assert.match(tiddlers.get('budget-text').fields.text, /## People/);
   assert.equal(tiddlers.has('$:/layout'), false, 'and the view is left alone');
   assert.deepEqual(saves, [], 'nothing is saved by opening the document');
 });
@@ -1473,5 +1475,6 @@ test('an office file queued on the launcher is read by the office converter', as
   context.exports.startup();
   await settle(tiddlers);
   assert.ok(tiddlers.get('budget-text'), 'the spreadsheet words land in the wiki');
+  assert.match(tiddlers.get('budget-text').fields.text, /\| 1 \| Karin \| Lambert \|/);
   assert.match(tiddlers.get('$:/Import')?.fields.text ?? '', /\[\[budget\]\]/);
 });

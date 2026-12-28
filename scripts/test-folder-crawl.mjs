@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { MiniDOMParser } from './xml-dom-stub.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDir = path.join(repoRoot, 'wiki/local-plugins/lithic-import-handler');
 const crawlPath = path.join(pluginDir, 'folder-crawl.js.tid');
 const uncPathFile = path.join(repoRoot, 'wiki/local-plugins/lithic-core/$__lithic_modules_unc-path.js.tid');
 const schemaLibPath = path.join(repoRoot, 'wiki/local-plugins/lithic-tweaks/$__lithic_modules_structuretable_schema.js.tid');
+const dropHandlerPath = path.join(pluginDir, 'pdf-drop-handler.js.tid');
+const emlPath = path.join(pluginDir, 'eml.js.tid');
+const epubPath = path.join(pluginDir, 'epub.js.tid');
+const fixtureDir = path.join(repoRoot, 'scripts/fixtures/crawl');
+const fixtureManifestPath = path.join(repoRoot, 'scripts/fixtures/crawl-manifest.json');
 
 const SCHEMA_TITLE = '$:/lithic/schemas/folder-crawl-file';
 
@@ -41,6 +48,92 @@ function loadSchemaLib() {
   return module.exports;
 }
 
+/** The pinned crawl fixtures, as recorded with their source, licence and hash. */
+function fixtureManifest() {
+  return JSON.parse(readFileSync(fixtureManifestPath, 'utf8')).fixtures;
+}
+
+/**
+ * The import handler's real text readers, for a crawl test that runs over real files instead of a
+ * stub returning canned words. pdf.js is replaced with one fixed page, because the Node test has
+ * no browser to render PDF pixels; every other reader unpacks the real fixture bytes.
+ */
+function loadRealTextReader() {
+  const emlModule = { exports: {} };
+  vm.runInNewContext(moduleBody(emlPath), { exports: emlModule.exports });
+  const fileReader = class {
+    readAsDataURL(blob) {
+      blob.arrayBuffer().then((data) => {
+        this.result = `data:${blob.type};base64,${Buffer.from(data).toString('base64')}`;
+        if (this.onload) this.onload({ target: this });
+      });
+    }
+  };
+  const epubModule = { exports: {} };
+  vm.runInNewContext(moduleBody(epubPath), {
+    exports: epubModule.exports,
+    TextDecoder,
+    DecompressionStream,
+    Blob,
+    Response,
+    DOMParser: MiniDOMParser,
+    FileReader: fileReader,
+    console
+  });
+  const context = {
+    exports: {},
+    require: (title) => {
+      if (title === '$:/lithic/modules/unc-path.js') return loadUncPath();
+      if (title === '$:/plugins/lithic/lithic-import-handler/eml.js') return emlModule.exports;
+      if (title === '$:/plugins/lithic/lithic-import-handler/epub.js') return epubModule.exports;
+      if (title === '$:/plugins/lithic/lithic-import-handler/packed.js') {
+        return {
+          loadPdfJs: async () => ({
+            GlobalWorkerOptions: {},
+            getDocument: () => ({
+              promise: Promise.resolve({
+                numPages: 1,
+                getPage: async () => ({
+                  rotate: 0,
+                  getTextContent: async () => ({
+                    items: [{ str: 'PDF attachment words', transform: [1, 0, 0, 1, 0, 0] }]
+                  })
+                })
+              })
+            })
+          }),
+          loadPdfWorker: async () => ({}),
+          loadOcrad: async () => () => ''
+        };
+      }
+      throw new Error(`unexpected require ${title}`);
+    },
+    $tw: {
+      Tiddler: class {},
+      wiki: { getTiddlerText: () => null },
+      utils: { stringifyList: (items) => items.join(' ') }
+    },
+    window: {},
+    TextDecoder,
+    DecompressionStream,
+    Blob,
+    Response,
+    DOMParser: MiniDOMParser,
+    FileReader: fileReader,
+    console,
+    atob,
+    btoa,
+    Uint8Array,
+    Promise,
+    setTimeout,
+    Date,
+    Math
+  };
+  vm.runInNewContext(moduleBody(dropHandlerPath), context, { filename: dropHandlerPath });
+  assert.equal(typeof context.$tw.lithic.readFileText, 'function', 'the importer published its text reader');
+  return context.$tw.lithic.readFileText;
+}
+
 /**
  * Run the crawl startup module over a fake wiki and a fake desktop bridge. The listing, the
  * files' bytes and the text readers are the inputs; the tiddlers, saves and invokes are what
@@ -53,6 +146,7 @@ function loadCrawl({
   folderPath = BS + BS + ['files', 'share', 'team'].join(BS),
   files = [],
   readText = () => null,
+  bytesFor = null,
   listError = null,
   existing = [],
   mode = 'fresh',
@@ -95,7 +189,8 @@ function loadCrawl({
       return { files, total: files.length };
     }
     if (command === 'read_file_base64') {
-      return Buffer.from('fake bytes').toString('base64');
+      const bytes = typeof bytesFor === 'function' ? bytesFor(args.path) : 'fake bytes';
+      return Buffer.from(bytes).toString('base64');
     }
     throw new Error(`unexpected command ${command}`);
   };
@@ -625,4 +720,103 @@ test('a failed refresh leaves the saved index unchanged and says why', async () 
   assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined);
   assert.match(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, /Could not update the index: share is offline/);
   assert.match(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, /left unchanged/);
+});
+
+test('every pinned crawl fixture matches its recorded CC0 licence, size and SHA-256', () => {
+  const entries = fixtureManifest();
+  assert.ok(entries.length >= 20, 'the fixture set is large enough to cover the readers');
+  for (const entry of entries) {
+    assert.equal(entry.license, 'CC0-1.0', `${entry.file} is CC0`);
+    assert.match(entry.url, /^https:\/\//, `${entry.file} records its source URL`);
+    const bytes = readFileSync(path.join(fixtureDir, entry.file));
+    assert.equal(bytes.length, entry.bytes, `${entry.file} byte length`);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256, `${entry.file} SHA-256`);
+  }
+  assert.deepEqual(
+    readdirSync(fixtureDir).sort(),
+    entries.map((entry) => entry.file).sort(),
+    'the crawl fixture folder holds exactly the files in the manifest'
+  );
+});
+
+test('a crawl reads the real mixed-media fixtures through the real readers', async () => {
+  const readFileText = loadRealTextReader();
+  // The Node readers cannot render a real PDF page without a browser; PDF rendering is covered
+  // by test-pdf-import-artifact.mjs. The other real files are read end to end here, with a tiny
+  // XML DOM standing in for the browser DOMParser the DOCX and EPUB readers use.
+  const browserOnly = new Set(['loremfile-pdf-a4-1page.pdf']);
+  const entries = fixtureManifest().filter((entry) => !browserOnly.has(entry.file));
+  const folderPath = BS + BS + ['files', 'share', 'fixtures'].join(BS);
+  const filePath = (name) => [folderPath, name].join(BS);
+  const bytes = new Map(entries.map((entry) => [filePath(entry.file), readFileSync(path.join(fixtureDir, entry.file))]));
+  const files = entries.map((entry) => ({
+    path: filePath(entry.file),
+    relative: entry.file,
+    name: entry.file,
+    size: bytes.get(filePath(entry.file)).length,
+    modified: 1700000000000
+  }));
+  const crawl = loadCrawl({
+    folder: 'fixtures',
+    folderPath,
+    files,
+    bytesFor: (file) => bytes.get(file),
+    readText: async (name, data, progress) => readFileText(name, data, progress)
+  });
+  await crawl.settle();
+
+  const text = (name) => crawl.fileTiddler(name).text;
+  const expectIndexed = (name, pattern) => {
+    assert.equal(crawl.fileTiddler(name).Status, 'Indexed', `${name} is indexed`);
+    assert.match(text(name), pattern, `${name} carries its extracted text`);
+  };
+
+  expectIndexed('loremfile-docx-1page.docx', /^# Loremfile sample document\n\nAutem aute laborum/);
+  expectIndexed('loremfile-xlsx-1sheet-10rows.xlsx', /^## People\n\n\| id \| first_name \|/);
+  expectIndexed('loremfile-xlsx-1sheet-10rows.xlsx', /\| 1 \| Karin \| Lambert \|/);
+  expectIndexed('exceltool-macro-extension.xlsm', /^## Summary\n\n\| Category \| Budget \| Actual \| Variance \|/);
+  expectIndexed('exceltool-macro-extension.xlsm', /\| Housing \| 1800 \| 1800 \| 0 \|/);
+  expectIndexed('loremfile-pptx-1slide.pptx', /^## Slide 1\n\nSlide 1\n\nProident culpa/);
+  expectIndexed('loremfile-epub3.epub', /^Chapter 1\n\nSapiente perferendis architecto/);
+  expectIndexed('loremfile-epub3.epub', /\n\nChapter 2\n\nAute molestiae/);
+  expectIndexed('loremfile-epub3.epub', /\n\nChapter 3\n\nAspernatur doloremque/);
+  expectIndexed('openpreserve-libreoffice-writer.odt', /^This is an example document$/);
+  expectIndexed('openpreserve-libreoffice-calc.ods', /^## Sheet1\n\n\| This \| is \| an \| example \| spreadsheet \|\n\| --- \| --- \| --- \| --- \| --- \|\n\| 0 \| 1 \| 2 \| 3 \| 4 \|$/);
+  expectIndexed('openpreserve-libreoffice-impress.odp', /^## page1\n\nThis is\n\nAn example Impress file$/);
+  expectIndexed('loremfile-rtf-sample.rtf', /^Sint laboris in reprehenderit/);
+  expectIndexed('loremfile-rtf-sample.rtf', /\n\nAspernatur totam quae nesciunt/);
+  expectIndexed('loremfile-eml-plain.eml', /From: Alex Fixture <alex@example\.com>/);
+  expectIndexed('loremfile-eml-plain.eml', /Subject: A plain text message/);
+  expectIndexed('loremfile-eml-plain.eml', /Lorem ipsum dolor sit amet/);
+  expectIndexed('loremfile-eml-attachments.eml', /## Attachment: minimal\.pdf/);
+  expectIndexed('loremfile-eml-attachments.eml', /PDF attachment words/);
+  expectIndexed('loremfile-html-all-elements.html', /Every common element/);
+  assert.ok(!text('loremfile-html-all-elements.html').includes('<h1>'), 'HTML tags are stripped');
+  expectIndexed('loremfile-html-inline-css.html', /^Inline styles/);
+  assert.ok(!text('loremfile-html-inline-css.html').includes('font-size'), 'inline CSS is stripped');
+  expectIndexed('loremfile-html-inline-js.html', /^Inline script/);
+  assert.ok(!text('loremfile-html-inline-js.html').includes('console.log'), 'inline JS is stripped');
+
+  const plain = [
+    ['loremfile-ipynb.ipynb', 'loremfile-ipynb.ipynb'],
+    ['loremfile-ics.ics', 'loremfile-ics.ics'],
+    ['loremfile-vcf.vcf', 'loremfile-vcf.vcf'],
+    ['loremfile-md.md', 'loremfile-md.md'],
+    ['loremfile-txt.txt', 'loremfile-txt.txt'],
+    ['loremfile-csv.csv', 'loremfile-csv.csv'],
+    ['loremfile-json.json', 'loremfile-json.json'],
+    ['loremfile-xml.xml', 'loremfile-xml.xml'],
+    ['loremfile-svg.svg', 'loremfile-svg.svg']
+  ];
+  for (const [name, fixture] of plain) {
+    assert.equal(text(name), readFileSync(path.join(fixtureDir, fixture), 'utf8'), `${name} is read unchanged`);
+  }
+  for (const image of ['loremfile-png.png', 'loremfile-jpg.jpg', 'loremfile-webp.webp']) {
+    assert.equal(crawl.fileTiddler(image).Status, 'No text', `${image} is listed without text`);
+    assert.equal(text(image), '');
+  }
+  assert.equal(
+    crawl.tiddler('$:/lithic/folder-crawl/status-text').text,
+    `Indexed ${files.length} files. 3 files have no text.`
+  );
 });

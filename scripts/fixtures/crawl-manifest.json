@@ -1,0 +1,250 @@
+{
+  "description": "Pinned CC0 fixtures for the folder-crawl and importer tests. Every file is stored under scripts/fixtures/crawl and its SHA-256 is checked by the test suite.",
+  "fixtures": [
+    {
+      "file": "loremfile-pdf-a4-1page.pdf",
+      "format": "pdf",
+      "bytes": 1795,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/pdf/a4-1page.pdf",
+      "license": "CC0-1.0",
+      "sha256": "0c547013439f2cf2c21e675485907ce0809da702dd75921afcc81a5fb46721e9"
+    },
+    {
+      "file": "loremfile-docx-1page.docx",
+      "format": "docx",
+      "bytes": 37209,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/docx/1page.docx",
+      "license": "CC0-1.0",
+      "sha256": "955ad6f8d4da5ce212dc0ce961598e2ccc8cfe26a5940ed925da59941e29f3c8"
+    },
+    {
+      "file": "loremfile-xlsx-1sheet-10rows.xlsx",
+      "format": "xlsx",
+      "bytes": 7150,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/xlsx/1sheet-10rows.xlsx",
+      "license": "CC0-1.0",
+      "sha256": "e5987a192162d29bd6b01a13a78179481f1b08c41152094af1c086bd65613392"
+    },
+    {
+      "file": "loremfile-pptx-1slide.pptx",
+      "format": "pptx",
+      "bytes": 28621,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/pptx/1slide.pptx",
+      "license": "CC0-1.0",
+      "sha256": "4b5e7d13384211f5f1287f5ff9118849fb824c6e723d7838ab5ad2b2078c1069"
+    },
+    {
+      "file": "loremfile-rtf-sample.rtf",
+      "format": "rtf",
+      "bytes": 1694,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/rtf/sample.rtf",
+      "license": "CC0-1.0",
+      "sha256": "c7d9d289bfe739af9adcc14890294c2aea3d3b3d69d3cb4c751d1624ab8792e0"
+    },
+    {
+      "file": "loremfile-epub3.epub",
+      "format": "epub",
+      "bytes": 4871,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/epub/epub3-3chapters.epub",
+      "license": "CC0-1.0",
+      "sha256": "a4e177da44becedc8cfe1016d37b4b0a7c3e447b892842d9814c9cbecfc18090"
+    },
+    {
+      "file": "loremfile-eml-plain.eml",
+      "format": "eml",
+      "bytes": 1531,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/eml/plain-text.eml",
+      "license": "CC0-1.0",
+      "sha256": "3e56b059b9255395a67a74d341fab5b72a6e5b3e5682e9d3e9fc71c021ad44f8"
+    },
+    {
+      "file": "loremfile-eml-attachments.eml",
+      "format": "eml",
+      "bytes": 4089,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/eml/with-attachments.eml",
+      "license": "CC0-1.0",
+      "sha256": "8c8972bbe8b0b4e1a28c0627bb0607ac23ced5cb96e2ea2fd1fb228bffdc2853"
+    },
+    {
+      "file": "loremfile-html-all-elements.html",
+      "format": "html",
+      "bytes": 2609,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/html/all-elements.html",
+      "license": "CC0-1.0",
+      "sha256": "b58484daa1c7316038715dcecbca9ec324d5ce456bcc7825fe78a1f207e47901"
+    },
+    {
+      "file": "loremfile-html-inline-css.html",
+      "format": "html",
+      "bytes": 696,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/html/with-inline-css.html",
+      "license": "CC0-1.0",
+      "sha256": "025f933b4f2d4219651eebea1ef6ccc6fff9221c8e8b4285b27b2a570cd85fc2"
+    },
+    {
+      "file": "loremfile-html-inline-js.html",
+      "format": "html",
+      "bytes": 947,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/html/with-inline-js.html",
+      "license": "CC0-1.0",
+      "sha256": "d23612abb8d09e0cab9d8063eee4eec986fa7aeef70832f85ab5c502038bb0cd"
+    },
+    {
+      "file": "loremfile-ipynb.ipynb",
+      "format": "ipynb",
+      "bytes": 1094,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/ipynb/simple-with-outputs.ipynb",
+      "license": "CC0-1.0",
+      "sha256": "2233f68dec9e15f341bb94aede12648220f599641702e8bcf18206382d69aa58"
+    },
+    {
+      "file": "loremfile-ics.ics",
+      "format": "ics",
+      "bytes": 403,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/ics/single-event.ics",
+      "license": "CC0-1.0",
+      "sha256": "ea484fff8efeef8be380a84184b91f991c6ba1a9773f1480d7ddf7ec85fad1bc"
+    },
+    {
+      "file": "loremfile-vcf.vcf",
+      "format": "vcf",
+      "bytes": 377,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/vcf/vcard4-single-v2.vcf",
+      "license": "CC0-1.0",
+      "sha256": "9ff97b88051e9a7ea0547de491696c01363c3051ee3cb6cb46bdb371b336d8e9"
+    },
+    {
+      "file": "loremfile-md.md",
+      "format": "md",
+      "bytes": 920,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/md/all-elements.md",
+      "license": "CC0-1.0",
+      "sha256": "2ca6240ea3aceb259413b32bf6d60994567e897c8520660048e43011f6ba5221"
+    },
+    {
+      "file": "loremfile-txt.txt",
+      "format": "txt",
+      "bytes": 1000,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/txt/lorem-1kb.txt",
+      "license": "CC0-1.0",
+      "sha256": "c69d094dae487a6ce9de7ab9799d434f8e854d954483a8f651ec724f25c7db90"
+    },
+    {
+      "file": "loremfile-csv.csv",
+      "format": "csv",
+      "bytes": 2679,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/csv/people-10.csv",
+      "license": "CC0-1.0",
+      "sha256": "5b51c9c031ef0c7d098909ce79cd573300e75cb922ffe485bc47ebb8c8ea118b"
+    },
+    {
+      "file": "loremfile-json.json",
+      "format": "json",
+      "bytes": 5186,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/json/people-10.json",
+      "license": "CC0-1.0",
+      "sha256": "f7d7ab0e1247de87ab92d0bfe52166cc9b56a5e18bdb06f559759762a64bfad1"
+    },
+    {
+      "file": "loremfile-xml.xml",
+      "format": "xml",
+      "bytes": 913,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/xml/with-namespaces.xml",
+      "license": "CC0-1.0",
+      "sha256": "04cd8c9a27b781647ca874f4c3dad82d7119c746bcf4cde532157e6402f948e5"
+    },
+    {
+      "file": "loremfile-svg.svg",
+      "format": "svg",
+      "bytes": 683,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/svg/simple-shapes.svg",
+      "license": "CC0-1.0",
+      "sha256": "55a2a8d63fdef8350da3bd380634b1a9b603e276786736e8f806342129e7924e"
+    },
+    {
+      "file": "loremfile-png.png",
+      "format": "png",
+      "bytes": 1387,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/png/100x100.png",
+      "license": "CC0-1.0",
+      "sha256": "aad08c4f806eefeccf9bcec1430b4fe2a55ee176ff154c3999541f971b178b56"
+    },
+    {
+      "file": "loremfile-jpg.jpg",
+      "format": "jpg",
+      "bytes": 4615,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/jpg/100x100.jpg",
+      "license": "CC0-1.0",
+      "sha256": "5c738d2f9ffa80a8294e2dde32ebfd400a71ae5db26cc9742de982b4ea53a3b3"
+    },
+    {
+      "file": "loremfile-webp.webp",
+      "format": "webp",
+      "bytes": 938,
+      "source": "loremfile.dev",
+      "url": "https://loremfile.dev/webp/lossless-640x480.webp",
+      "license": "CC0-1.0",
+      "sha256": "481ffbbcedf9ae8273be1b6f37fa1a2daebbfa7976143eea08af66e75cbe2bbc"
+    },
+    {
+      "file": "openpreserve-libreoffice-writer.odt",
+      "format": "odt",
+      "bytes": 9683,
+      "source": "openpreserve/format-corpus",
+      "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/76f8bf33f3806b6e161b805a83304d494b70b938/office-examples/LibreOffice7-ODF-1.3/LibreOfficeWriter_odt_1.3.odt",
+      "license": "CC0-1.0",
+      "sha256": "3f0241958a222058664cf981f7cc1565a22dce01a8b6b8102c6aa4ea3352c8c0"
+    },
+    {
+      "file": "openpreserve-libreoffice-calc.ods",
+      "format": "ods",
+      "bytes": 8812,
+      "source": "openpreserve/format-corpus",
+      "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/76f8bf33f3806b6e161b805a83304d494b70b938/office-examples/LibreOffice7-ODF-1.3/LibreOfficeCalc_ods_1.3.ods",
+      "license": "CC0-1.0",
+      "sha256": "f75caa9ca8d088f4875b38dfc2f6f6e408e13ee8b3d0d8b7130a99c5a2cb7f84"
+    },
+    {
+      "file": "openpreserve-libreoffice-impress.odp",
+      "format": "odp",
+      "bytes": 24035,
+      "source": "openpreserve/format-corpus",
+      "url": "https://raw.githubusercontent.com/openpreserve/format-corpus/76f8bf33f3806b6e161b805a83304d494b70b938/office-examples/LibreOffice7-ODF-1.3/LibreOfficeImpress_odp_1.3.odp",
+      "license": "CC0-1.0",
+      "sha256": "ecc8129a5b22c77b378504d87774ef26245d9e4146e8b15ec30a2f58fd0ebb93"
+    },
+    {
+      "file": "exceltool-macro-extension.xlsm",
+      "format": "xlsm",
+      "bytes": 21318,
+      "source": "exceltool.io",
+      "url": "https://exceltool.io/fixtures/macro-extension.xlsm",
+      "source_manifest": "https://exceltool.io/fixtures/manifest.json",
+      "license": "CC0-1.0",
+      "note": "Macro-enabled package with no VBA project; generated fixture manifest dated 2026-07-26.",
+      "sha256": "6f217a93840f139ffe3cf3ee93d6290ef0ec20d58e6754e4dc881de1203cad23"
+    }
+  ]
+}

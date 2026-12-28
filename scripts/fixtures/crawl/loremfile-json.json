@@ -1,0 +1,182 @@
+[
+  {
+    "id": 1,
+    "first_name": "Karin",
+    "last_name": "Lambert",
+    "email": "karin.lambert1@example.com",
+    "phone": "+44 7700 900689",
+    "street": "7771 Hollybrook Lane",
+    "city": "Bristol",
+    "country": "GB",
+    "birth_date": "1988-05-20",
+    "signup_at": "2018-07-02T22:19:01Z",
+    "balance": 152.74,
+    "is_active": true,
+    "tags": [
+      "lambda"
+    ],
+    "bio": "cañada fugit dol"
+  },
+  {
+    "id": 2,
+    "first_name": "Nora",
+    "last_name": "Koch",
+    "email": "nora.koch2@example.com",
+    "phone": "+44 7700 900692",
+    "street": "7248 Oakhaven Drive",
+    "city": "Athens",
+    "country": "GR",
+    "birth_date": "1997-10-25",
+    "signup_at": "2015-11-14T03:41:04Z",
+    "balance": 638.04,
+    "is_active": true,
+    "tags": [],
+    "bio": "naïf accusantium ex nulla inventore bureau doloremque jérôme plaît consectetur laboris vitae forêt e"
+  },
+  {
+    "id": 3,
+    "first_name": "Jonas",
+    "last_name": "Chandra",
+    "email": "jonas.chandra3@example.com",
+    "phone": "+44 7700 900809",
+    "street": "2535 Birchwood Drive",
+    "city": "Porto",
+    "country": "PT",
+    "birth_date": "1976-03-08",
+    "signup_at": "2017-06-06T05:07:54Z",
+    "balance": 174.53,
+    "is_active": true,
+    "tags": [
+      "eta"
+    ],
+    "bio": "qui sint incididunt deserunt porro aliqua qui rêve esse eius sit aut veritatis laudantium ambiguë sequi nulla incidunt préface non delectus itaque qui père"
+  },
+  {
+    "id": 4,
+    "first_name": "Kai",
+    "last_name": "Bianchi",
+    "email": "kai.bianchi4@example.com",
+    "phone": "+44 7700 900916",
+    "street": "8038 Redkite Lane",
+    "city": "Bucharest",
+    "country": "RO",
+    "birth_date": "1956-05-05",
+    "signup_at": "2016-10-25T20:08:13Z",
+    "balance": 465.84,
+    "is_active": true,
+    "tags": [],
+    "bio": "océan sint naïf aeroporto culpa voluptatem nemo année région alias aspernatur laborum désert idée enim in dicta velit similique adipisci temporibus numquam culpa détail amet ambiguë veniam per"
+  },
+  {
+    "id": 5,
+    "first_name": "Fatima",
+    "last_name": "Cohen",
+    "email": "fatima.cohen5@example.com",
+    "phone": "+44 7700 900691",
+    "street": "1235 Sunnybank Rise",
+    "city": "Amsterdam",
+    "country": "NL",
+    "birth_date": "1958-06-22",
+    "signup_at": "2015-12-28T08:37:42Z",
+    "balance": 437.61,
+    "is_active": true,
+    "tags": [
+      "kappa",
+      "alpha",
+      "mu"
+    ],
+    "bio": "nemo océan voluptates voluptates officiis sit pañuel"
+  },
+  {
+    "id": 6,
+    "first_name": "Fatima",
+    "last_name": "Clarke",
+    "email": "fatima.clarke6@example.com",
+    "phone": "+44 7700 900746",
+    "street": "4643 Quarryman Way",
+    "city": "Nagoya",
+    "country": "JP",
+    "birth_date": "1963-06-20",
+    "signup_at": "2019-12-24T22:19:46Z",
+    "balance": 100.18,
+    "is_active": false,
+    "tags": [
+      "lambda",
+      "eta"
+    ],
+    "bio": "reprehenderit eaque dépêche dépôt naïve généreux sint cupidatat dépôt proident eñe odit dolorem lorem lächeln béton delectus esse forêt pât"
+  },
+  {
+    "id": 7,
+    "first_name": "Astrid",
+    "last_name": "Elias",
+    "email": "astrid.elias7@example.com",
+    "phone": "+44 7700 900041",
+    "street": "6345 Quarryman Way",
+    "city": "Gothenburg",
+    "country": "SE",
+    "birth_date": "1968-12-10",
+    "signup_at": "2016-08-15T03:50:49Z",
+    "balance": 2117.97,
+    "is_active": true,
+    "tags": [
+      "kappa"
+    ],
+    "bio": "offic"
+  },
+  {
+    "id": 8,
+    "first_name": "Jens",
+    "last_name": "Cohen",
+    "email": "jens.cohen8@example.com",
+    "phone": "+44 7700 900274",
+    "street": "6962 Brookvale Avenue",
+    "city": "Tallinn",
+    "country": "EE",
+    "birth_date": "1970-01-16",
+    "signup_at": "2015-09-18T12:43:54Z",
+    "balance": 333.49,
+    "is_active": true,
+    "tags": [
+      "zeta",
+      "mu"
+    ],
+    "bio": "id pièce ab piñata prêt résumé nostrud kärnten est eu château porro désert earum modi dolore ménage velit molestiae eveniet tenetur façade explicabo aeroporto necessitatibus recusandae nôtre qu"
+  },
+  {
+    "id": 9,
+    "first_name": "Nora",
+    "last_name": "Borg",
+    "email": "nora.borg9@example.com",
+    "phone": "+44 7700 900472",
+    "street": "9451 Chapel Rise",
+    "city": "Fukuoka",
+    "country": "JP",
+    "birth_date": "1994-08-13",
+    "signup_at": "2016-03-15T22:30:22Z",
+    "balance": 44.75,
+    "is_active": true,
+    "tags": [
+      "iota"
+    ],
+    "bio": "modi idée porro facere doloribus nesciunt est sunt naïf et océan fugit aut repellendus ménage velit repellendus modi commodo qui rerum magna dolor lumière assumenda jalapeño q"
+  },
+  {
+    "id": 10,
+    "first_name": "Eva",
+    "last_name": "Bellini",
+    "email": "eva.bellini10@example.org",
+    "phone": "+44 7700 900946",
+    "street": "8393 Whitethorn Rise",
+    "city": "Montreal",
+    "country": "CA",
+    "birth_date": "1996-03-11",
+    "signup_at": "2019-04-09T19:24:23Z",
+    "balance": 209.56,
+    "is_active": true,
+    "tags": [
+      "gamma"
+    ],
+    "bio": "quis château mañana hic similique jardín possimus reiciendis voluptate asperiores nulla reprehenderit duis ea"
+  }
+]

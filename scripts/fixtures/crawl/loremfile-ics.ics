@@ -1,0 +1,15 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//loremfile//fixtures//EN
+CALSCALE:GREGORIAN
+BEGIN:VEVENT
+SUMMARY:Quarterly fixture review
+DTSTART:20200101T090000Z
+DTEND:20200101T100000Z
+DTSTAMP:20200101T000000Z
+UID:e8a8fddedfe4f481d8fc89790000@example.com
+DESCRIPTION:Hic velit nostrud repellat aperiam doloremque ratione perferen
+ dis ex rerum labore illo.
+LOCATION:Room 1
+END:VEVENT
+END:VCALENDAR
