@@ -1320,6 +1320,759 @@ async function convertEmlToTiddlers(arrayBuffer, fileName, setProgress) {
     return tiddlers;
 }
 
+// --- Office documents, OpenDocument and RTF --------------------------------
+//
+// These formats carry their words in a zip of XML (`xlsx`/`xlsm`, `pptx`, `odt`, `ods`, `odp`)
+// or in a plain-text stream with control words (`rtf`). The zip ones reuse the archive reader
+// `epub.js` already gives the Word converter, so no new library is added, and the text is
+// pulled out with a small tag reader rather than a DOM parser: only the words a person wrote
+// matter here, not formatting.
+//
+// `readOfficeText` is shared by the drop converter and the folder crawl: a dropped file
+// becomes one `-text` tiddler under its container, the way a Word document does, and the crawl
+// indexes the same words without making a Lith.
+
+var OFFICE_EXTENSIONS = { xlsx: 1, xlsm: 1, pptx: 1, odt: 1, ods: 1, odp: 1, rtf: 1 };
+
+function isOfficeFileName(name) {
+    return /\.(xlsx|xlsm|pptx|odt|ods|odp|rtf)$/i.test(String(name || ""));
+}
+
+// A tag name with any namespace prefix optional: `table:table-cell` and `table-cell` are one
+// element, and a producer is free to write either.
+function xmlTagPattern(localName) {
+    return "(?:[A-Za-z_][\\w.-]*:)?" + localName;
+}
+
+function decodeXmlEntities(text) {
+    return String(text || "").replace(/&(#x[0-9a-fA-F]+|#[0-9]+|lt|gt|quot|apos|amp);/g, function(match, body) {
+        if (body === "lt") return "<";
+        if (body === "gt") return ">";
+        if (body === "quot") return "\"";
+        if (body === "apos") return "'";
+        if (body === "amp") return "&";
+        var code = body.charAt(1) === "x" || body.charAt(1) === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+        return isNaN(code) ? match : String.fromCodePoint(code);
+    });
+}
+
+// An attribute by its local name, so `r:id`, `r`, `table:name` and `name` are each found the
+// way the format's own vocabulary names them.
+function xmlAttribute(attrs, localName) {
+    var pattern = new RegExp("(?:^|\\s)(?:[A-Za-z_][\\w.-]*:)?" + localName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
+    var match = pattern.exec(String(attrs || ""));
+    if (!match) {
+        return "";
+    }
+    return decodeXmlEntities(match[1] !== undefined ? match[1] : match[2]);
+}
+
+// An attribute by its full qualified name, for the places where a prefixed attribute and an
+// unprefixed one sit side by side and mean different things (a slide's own id and its r:id).
+function xmlNamedAttribute(attrs, qualifiedName) {
+    var pattern = new RegExp("(?:^|\\s)" + qualifiedName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
+    var match = pattern.exec(String(attrs || ""));
+    if (!match) {
+        return "";
+    }
+    return decodeXmlEntities(match[1] !== undefined ? match[1] : match[2]);
+}
+
+// The attributes of every tag with this local name, in document order.
+function xmlTagAttributes(xml, localName) {
+    var pattern = new RegExp("<" + xmlTagPattern(localName) + "(?=[\\s/>])([^>]*)>", "g");
+    var found = [];
+    var match;
+    while ((match = pattern.exec(String(xml || "")))) {
+        found.push(match[1].replace(/\/\s*$/, ""));
+    }
+    return found;
+}
+
+// The inner XML of every element with this local name, in document order. The formats read
+// here do not nest an element inside another of its own name, so a lazy match is enough.
+function xmlElementBodies(xml, localName) {
+    var tag = xmlTagPattern(localName);
+    var pattern = new RegExp("<" + tag + "(?=[\\s/>])[^>]*?(?:\\/>|>([\\s\\S]*?)<\\/" + tag + ">)", "g");
+    var found = [];
+    var match;
+    while ((match = pattern.exec(String(xml || "")))) {
+        found.push(match[1] === undefined ? "" : match[1]);
+    }
+    return found;
+}
+
+// Every `<t>` run inside one fragment, concatenated: a string can be split over several runs
+// when part of it is styled, and they are one value.
+function xmlTextRuns(fragment) {
+    var tag = xmlTagPattern("t");
+    var pattern = new RegExp("<" + tag + "(?=[\\s/>])[^>]*?(?:\\/>|>([\\s\\S]*?)<\\/" + tag + ">)", "g");
+    var text = "";
+    var match;
+    while ((match = pattern.exec(String(fragment || "")))) {
+        if (match[1] !== undefined) {
+            text += decodeXmlEntities(match[1]);
+        }
+    }
+    return text;
+}
+
+function markdownCell(value) {
+    return String(value === undefined || value === null ? "" : value)
+        .replace(/\|/g, "\\|")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+// Rows of cells as a markdown table. The first row is the header, which is what a spreadsheet
+// normally carries and what makes the result readable in a Lith without inventing one.
+function markdownTable(rows) {
+    var width = 0;
+    for (var r = 0; r < rows.length; r++) {
+        width = Math.max(width, rows[r].length);
+    }
+    if (width === 0) {
+        return "";
+    }
+    function line(cells) {
+        var padded = [];
+        for (var c = 0; c < width; c++) {
+            padded.push(markdownCell(cells[c]));
+        }
+        return "| " + padded.join(" | ") + " |";
+    }
+    var lines = [line(rows[0])];
+    var rule = [];
+    for (var d = 0; d < width; d++) {
+        rule.push("---");
+    }
+    lines.push("| " + rule.join(" | ") + " |");
+    for (var i = 1; i < rows.length; i++) {
+        lines.push(line(rows[i]));
+    }
+    return lines.join("\n");
+}
+
+function xlsxColumnIndex(reference) {
+    var match = /^([A-Za-z]+)/.exec(String(reference || ""));
+    if (!match) {
+        return -1;
+    }
+    var index = 0;
+    for (var i = 0; i < match[1].length; i++) {
+        index = index * 26 + (match[1].toUpperCase().charCodeAt(i) - 64);
+    }
+    return index - 1;
+}
+
+// The shared string table: one entry per `<si>`, whose `<t>` runs make the value.
+function xlsxSharedStrings(xml) {
+    return xmlElementBodies(xml, "si").map(xmlTextRuns);
+}
+
+function xlsxCellText(attrs, inner, shared) {
+    var type = xmlAttribute(attrs, "t");
+    if (type === "inlineStr") {
+        var inline = xmlElementBodies(inner, "is")[0];
+        return xmlTextRuns(inline || "");
+    }
+    var value = xmlElementBodies(inner, "v")[0];
+    var text = value === undefined ? "" : decodeXmlEntities(value.replace(/<[^>]*>/g, ""));
+    if (type === "s") {
+        var index = parseInt(text, 10);
+        return isNaN(index) ? "" : (shared[index] || "");
+    }
+    if (type === "b") {
+        return text === "1" ? "TRUE" : (text === "0" ? "FALSE" : text);
+    }
+    return text;
+}
+
+function xlsxSheetRows(xml, shared) {
+    var rows = [];
+    var rowBodies = xmlElementBodies(xml, "row");
+    for (var r = 0; r < rowBodies.length; r++) {
+        var rowXml = rowBodies[r];
+        if (!rowXml) {
+            continue;
+        }
+        var cells = [];
+        var cellTag = xmlTagPattern("c");
+        var cellPattern = new RegExp("<" + cellTag + "(?=[\\s/>])([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/" + cellTag + ">)", "g");
+        var match;
+        var next = 0;
+        while ((match = cellPattern.exec(rowXml))) {
+            var attrs = match[1] || "";
+            var inner = match[2] === undefined ? "" : match[2];
+            var reference = xmlAttribute(attrs, "r");
+            var column = reference ? xlsxColumnIndex(reference) : -1;
+            if (column < 0) {
+                column = next;
+            }
+            while (cells.length < column) {
+                cells.push("");
+            }
+            cells[column] = xlsxCellText(attrs, inner, shared);
+            next = column + 1;
+        }
+        while (cells.length && cells[cells.length - 1] === "") {
+            cells.pop();
+        }
+        if (cells.length) {
+            rows.push(cells);
+        }
+    }
+    return rows;
+}
+
+async function readXlsxSheets(bytes, entries) {
+    var sharedText = await readText(bytes, entries, "xl/sharedStrings.xml");
+    var shared = xlsxSharedStrings(sharedText || "");
+    var targets = {};
+    var rels = await readText(bytes, entries, "xl/_rels/workbook.xml.rels");
+    if (rels) {
+        var relationPattern = new RegExp("<" + xmlTagPattern("Relationship") + "(?=[\\s/>])([^>]*)>", "g");
+        var relation;
+        while ((relation = relationPattern.exec(rels))) {
+            var relAttrs = relation[1].replace(/\/\s*$/, "");
+            var relId = xmlAttribute(relAttrs, "Id");
+            var relTarget = xmlAttribute(relAttrs, "Target");
+            if (relId && relTarget) {
+                targets[relId] = resolveHref("xl/workbook.xml", relTarget);
+            }
+        }
+    }
+    var listing = [];
+    var workbook = await readText(bytes, entries, "xl/workbook.xml");
+    if (workbook) {
+        var sheetTags = xmlTagAttributes(workbook, "sheet");
+        for (var s = 0; s < sheetTags.length; s++) {
+            var sheetName = xmlAttribute(sheetTags[s], "name") || ("Sheet " + (s + 1));
+            var sheetId = xmlNamedAttribute(sheetTags[s], "r:id") || xmlAttribute(sheetTags[s], "id");
+            var sheetTarget = targets[sheetId] || "";
+            if (sheetTarget && findEntry(entries, sheetTarget)) {
+                listing.push({ name: sheetName, target: sheetTarget });
+            }
+        }
+    }
+    if (!listing.length) {
+        var numbered = [];
+        for (var key in entries) {
+            var found = /^xl\/worksheets\/sheet(\d+)\.xml$/i.exec(key);
+            if (found) {
+                numbered.push({ name: "Sheet " + found[1], target: key, order: parseInt(found[1], 10) });
+            }
+        }
+        numbered.sort(function(a, b) { return a.order - b.order; });
+        listing = numbered;
+    }
+    var sheets = [];
+    for (var i = 0; i < listing.length; i++) {
+        var markup = await readText(bytes, entries, listing[i].target);
+        if (!markup) {
+            continue;
+        }
+        var rows = xlsxSheetRows(markup, shared);
+        if (rows.length) {
+            sheets.push({ name: listing[i].name, rows: rows });
+        }
+    }
+    if (!sheets.length) {
+        throw new Error("The spreadsheet has nothing to read");
+    }
+    return sheets;
+}
+
+async function readXlsxText(arrayBuffer, fileName) {
+    var bytes = new Uint8Array(arrayBuffer);
+    var entries = readEntries(bytes);
+    if (!entries) {
+        throw new Error("Not a spreadsheet");
+    }
+    var sheets = await readXlsxSheets(bytes, entries);
+    return sheets.map(function(sheet) {
+        return "## " + sheet.name + "\n\n" + markdownTable(sheet.rows);
+    }).join("\n\n");
+}
+
+async function readPptxText(arrayBuffer, fileName) {
+    var bytes = new Uint8Array(arrayBuffer);
+    var entries = readEntries(bytes);
+    if (!entries) {
+        throw new Error("Not a presentation");
+    }
+    var relMap = {};
+    var rels = await readText(bytes, entries, "ppt/_rels/presentation.xml.rels");
+    if (rels) {
+        var relationPattern = new RegExp("<" + xmlTagPattern("Relationship") + "(?=[\\s/>])([^>]*)>", "g");
+        var relation;
+        while ((relation = relationPattern.exec(rels))) {
+            var relAttrs = relation[1].replace(/\/\s*$/, "");
+            var relId = xmlAttribute(relAttrs, "Id");
+            var relTarget = xmlAttribute(relAttrs, "Target");
+            if (relId && relTarget && /\/slide$/.test(xmlAttribute(relAttrs, "Type") || "")) {
+                relMap[relId] = resolveHref("ppt/presentation.xml", relTarget);
+            }
+        }
+    }
+    var slideTargets = [];
+    var presentation = await readText(bytes, entries, "ppt/presentation.xml");
+    if (presentation) {
+        var slideTags = xmlTagAttributes(presentation, "sldId");
+        for (var s = 0; s < slideTags.length; s++) {
+            var target = relMap[xmlNamedAttribute(slideTags[s], "r:id")];
+            if (target && findEntry(entries, target)) {
+                slideTargets.push(target);
+            }
+        }
+    }
+    if (!slideTargets.length) {
+        var numbered = [];
+        for (var key in entries) {
+            var found = /^ppt\/slides\/slide(\d+)\.xml$/i.exec(key);
+            if (found) {
+                numbered.push({ target: key, order: parseInt(found[1], 10) });
+            }
+        }
+        numbered.sort(function(a, b) { return a.order - b.order; });
+        slideTargets = numbered.map(function(item) { return item.target; });
+    }
+    var sections = [];
+    for (var i = 0; i < slideTargets.length; i++) {
+        var markup = await readText(bytes, entries, slideTargets[i]);
+        if (!markup) {
+            continue;
+        }
+        var lines = [];
+        var paragraphs = xmlElementBodies(markup, "p");
+        for (var p = 0; p < paragraphs.length; p++) {
+            var line = xmlTextRuns(paragraphs[p]).replace(/\s+/g, " ").trim();
+            if (line) {
+                lines.push(line);
+            }
+        }
+        if (lines.length) {
+            sections.push("## Slide " + (sections.length + 1) + "\n\n" + lines.join("\n\n"));
+        }
+    }
+    if (!sections.length) {
+        throw new Error("The presentation has nothing to read");
+    }
+    return sections.join("\n\n");
+}
+
+function odfInlineText(fragment) {
+    var text = String(fragment || "")
+        .replace(/<(?:[A-Za-z_][\w.-]*:)?s(?=[\s/>])[^>]*?\/?>/g, " ")
+        .replace(/<(?:[A-Za-z_][\w.-]*:)?tab(?=[\s/>])[^>]*?\/?>/g, " ")
+        .replace(/<(?:[A-Za-z_][\w.-]*:)?line-break(?=[\s/>])[^>]*?\/?>/g, "\n")
+        .replace(/<[^>]*>/g, "");
+    return decodeXmlEntities(text)
+        .replace(/[ \t]+/g, " ")
+        .replace(/ *\n */g, "\n")
+        .trim();
+}
+
+function readOdtText(xml) {
+    var cleaned = String(xml || "").replace(/<(?:[A-Za-z_][\w.-]*:)?annotation(?=[\s/>])[^>]*>[\s\S]*?<\/(?:[A-Za-z_][\w.-]*:)?annotation>/g, "");
+    var pattern = /<(?:[A-Za-z_][\w.-]*:)?(p|h)(?=[\s/>])([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?\1>)/g;
+    var blocks = [];
+    var match;
+    while ((match = pattern.exec(cleaned))) {
+        var kind = match[1];
+        var text = odfInlineText(match[3] || "");
+        if (!text) {
+            continue;
+        }
+        if (kind === "h") {
+            var level = parseInt(xmlAttribute(match[2] || "", "outline-level"), 10);
+            if (isNaN(level) || level < 1) {
+                level = 1;
+            }
+            if (level > 6) {
+                level = 6;
+            }
+            blocks.push(new Array(level + 1).join("#") + " " + text);
+        } else {
+            blocks.push(text);
+        }
+    }
+    return blocks.join("\n\n");
+}
+
+function odsCellText(attrs, inner) {
+    if (inner) {
+        var paragraphs = xmlElementBodies(inner, "p").map(odfInlineText).filter(function(part) { return part; });
+        if (paragraphs.length) {
+            return paragraphs.join(" ");
+        }
+    }
+    var keys = ["string-value", "date-value", "boolean-value", "value"];
+    for (var i = 0; i < keys.length; i++) {
+        var value = xmlAttribute(attrs, keys[i]);
+        if (value !== "") {
+            return value;
+        }
+    }
+    return "";
+}
+
+function readOdsText(xml) {
+    var tables = [];
+    var tableTag = xmlTagPattern("table");
+    var tablePattern = new RegExp("<" + tableTag + "(?=[\\s/>])([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/" + tableTag + ">)", "g");
+    var rowTag = xmlTagPattern("table-row");
+    var rowPattern = new RegExp("<" + rowTag + "(?=[\\s/>])([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/" + rowTag + ">)", "g");
+    var cellTag = "(?:[A-Za-z_][\\w.-]*:)?(?:table-cell|covered-table-cell)";
+    var cellPattern = new RegExp("<" + cellTag + "(?=[\\s/>])([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/" + cellTag + ">)", "g");
+    var tableMatch;
+    while ((tableMatch = tablePattern.exec(String(xml || "")))) {
+        var tableAttrs = tableMatch[1] || "";
+        var tableInner = tableMatch[2] || "";
+        var name = xmlAttribute(tableAttrs, "name") || ("Sheet " + (tables.length + 1));
+        var rows = [];
+        var rowMatch;
+        rowPattern.lastIndex = 0;
+        while ((rowMatch = rowPattern.exec(tableInner))) {
+            var rowAttrs = rowMatch[1] || "";
+            var rowInner = rowMatch[2] || "";
+            if (!rowInner) {
+                continue;
+            }
+            var rowRepeat = parseInt(xmlAttribute(rowAttrs, "number-rows-repeated"), 10) || 1;
+            var cells = [];
+            var cellMatch;
+            cellPattern.lastIndex = 0;
+            while ((cellMatch = cellPattern.exec(rowInner))) {
+                var cellAttrs = cellMatch[1] || "";
+                var cellInner = cellMatch[2] || "";
+                var value = odsCellText(cellAttrs, cellInner);
+                var colRepeat = parseInt(xmlAttribute(cellAttrs, "number-columns-repeated"), 10) || 1;
+                colRepeat = Math.min(colRepeat, value === "" ? 256 : 100);
+                for (var c = 0; c < colRepeat; c++) {
+                    cells.push(value);
+                }
+            }
+            while (cells.length && cells[cells.length - 1] === "") {
+                cells.pop();
+            }
+            if (!cells.length) {
+                continue;
+            }
+            rowRepeat = Math.min(rowRepeat, 100);
+            for (var rr = 0; rr < rowRepeat; rr++) {
+                rows.push(cells.slice());
+            }
+        }
+        if (rows.length) {
+            tables.push({ name: name, rows: rows });
+        }
+    }
+    return tables.map(function(table) {
+        return "## " + table.name + "\n\n" + markdownTable(table.rows);
+    }).join("\n\n");
+}
+
+function readOdpText(xml) {
+    var pages = [];
+    var pageTag = xmlTagPattern("page");
+    var pagePattern = new RegExp("<" + pageTag + "(?=[\\s/>])([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/" + pageTag + ">)", "g");
+    var match;
+    while ((match = pagePattern.exec(String(xml || "")))) {
+        var name = xmlAttribute(match[1] || "", "name") || ("Slide " + (pages.length + 1));
+        var paragraphs = xmlElementBodies(match[2] || "", "p").map(odfInlineText).filter(function(part) { return part; });
+        if (paragraphs.length) {
+            pages.push("## " + name + "\n\n" + paragraphs.join("\n\n"));
+        }
+    }
+    return pages.join("\n\n");
+}
+
+async function readOdfText(arrayBuffer, fileName) {
+    var bytes = new Uint8Array(arrayBuffer);
+    var entries = readEntries(bytes);
+    if (!entries) {
+        throw new Error("Not an OpenDocument file");
+    }
+    var content = await readText(bytes, entries, "content.xml");
+    if (!content) {
+        throw new Error("The OpenDocument file has no content");
+    }
+    var match = /\.([^.]+)$/.exec(String(fileName || ""));
+    var ext = match ? match[1].toLowerCase() : "";
+    var text = ext === "ods" ? readOdsText(content) : (ext === "odp" ? readOdpText(content) : readOdtText(content));
+    if (!text || !text.trim()) {
+        throw new Error("The document has nothing to read");
+    }
+    return text;
+}
+
+// --- RTF ---------------------------------------------------------------------
+//
+// RTF is plain bytes with control words: `\par` ends a paragraph, `\'hh` names a byte in the
+// document code page, `\uN` names a Unicode code point, and groups in braces carry tables
+// (fonts, colours, styles, pictures) that are not the document's words. A group naming one of
+// those destinations is skipped whole; everything else has its control words dropped and its
+// literal text kept, which turns a letter written in WordPad or TextEdit into readable text.
+
+var RTF_CP1252 = {
+    0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026,
+    0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02c6, 0x89: 0x2030, 0x8a: 0x0160,
+    0x8b: 0x2039, 0x8c: 0x0152, 0x8e: 0x017d, 0x91: 0x2018, 0x92: 0x2019,
+    0x93: 0x201c, 0x94: 0x201d, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+    0x98: 0x02dc, 0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a, 0x9c: 0x0153,
+    0x9e: 0x017e, 0x9f: 0x0178
+};
+
+var RTF_SKIP_DESTINATIONS = {
+    fonttbl: 1, colortbl: 1, stylesheet: 1, info: 1, pict: 1, header: 1, headerl: 1,
+    headerr: 1, headerf: 1, footerl: 1, footerr: 1, footerf: 1, listtable: 1,
+    listoverridetable: 1, revtbl: 1, rsidtbl: 1, generator: 1, xmlnstbl: 1, themedata: 1,
+    colorschememapping: 1, datastore: 1, latentstyles: 1, mmathPr: 1, fldinst: 1,
+    object: 1, objdata: 1, filetbl: 1, pn: 1, pntext: 1, bkmkstart: 1, bkmkend: 1,
+    nonshppict: 1
+};
+
+function rtfToText(raw) {
+    var out = "";
+    var stack = [{ skip: false, uc: 1, emitted: false }];
+    var pendingSkip = 0;
+    var i = 0;
+    function state() {
+        return stack[stack.length - 1];
+    }
+    function rawEmit(ch) {
+        if (state().skip) {
+            return;
+        }
+        out += ch;
+        state().emitted = true;
+    }
+    function emit(ch) {
+        if (pendingSkip > 0) {
+            pendingSkip -= String(ch).length;
+            if (pendingSkip < 0) {
+                pendingSkip = 0;
+            }
+            return;
+        }
+        rawEmit(ch);
+    }
+    function handleWord(word, param) {
+        var current = state();
+        if (word === "uc") {
+            current.uc = param === null ? 1 : Math.max(0, param);
+            return;
+        }
+        if (word === "u") {
+            var code = param === null ? 0 : param;
+            if (code < 0) {
+                code += 65536;
+            }
+            if (!current.skip) {
+                out += String.fromCharCode(code);
+                current.emitted = true;
+                pendingSkip = current.uc;
+            }
+            return;
+        }
+        if (current.skip) {
+            if (word === "bin" && param) {
+                i += Math.max(0, param);
+            }
+            return;
+        }
+        if (RTF_SKIP_DESTINATIONS[word]) {
+            current.skip = true;
+            return;
+        }
+        if (word === "bin") {
+            i += Math.max(0, param || 0);
+            return;
+        }
+        if (word === "par" || word === "sect" || word === "page") {
+            rawEmit("\n\n");
+        } else if (word === "line") {
+            rawEmit("\n");
+        } else if (word === "tab") {
+            rawEmit(" ");
+        } else if (word === "emdash") {
+            rawEmit(String.fromCharCode(0x2014));
+        } else if (word === "endash") {
+            rawEmit(String.fromCharCode(0x2013));
+        } else if (word === "lquote") {
+            rawEmit(String.fromCharCode(0x2018));
+        } else if (word === "rquote") {
+            rawEmit(String.fromCharCode(0x2019));
+        } else if (word === "ldblquote") {
+            rawEmit(String.fromCharCode(0x201c));
+        } else if (word === "rdblquote") {
+            rawEmit(String.fromCharCode(0x201d));
+        } else if (word === "bullet") {
+            rawEmit(String.fromCharCode(0x2022));
+        }
+    }
+    while (i < raw.length) {
+        var ch = raw.charAt(i);
+        if (ch === "{") {
+            stack.push({ skip: state().skip, uc: state().uc, emitted: false });
+            i++;
+            continue;
+        }
+        if (ch === "}") {
+            if (stack.length > 1) {
+                stack.pop();
+            }
+            i++;
+            continue;
+        }
+        if (ch === "\\") {
+            i++;
+            if (i >= raw.length) {
+                break;
+            }
+            var symbol = raw.charAt(i);
+            if (/[A-Za-z]/.test(symbol)) {
+                var start = i;
+                while (i < raw.length && /[A-Za-z]/.test(raw.charAt(i))) {
+                    i++;
+                }
+                var word = raw.slice(start, i);
+                var sign = 1;
+                if (raw.charAt(i) === "-") {
+                    sign = -1;
+                    i++;
+                }
+                var digitsStart = i;
+                while (i < raw.length && /[0-9]/.test(raw.charAt(i))) {
+                    i++;
+                }
+                var param = i > digitsStart ? sign * parseInt(raw.slice(digitsStart, i), 10) : null;
+                if (raw.charAt(i) === " ") {
+                    i++;
+                }
+                handleWord(word, param);
+                continue;
+            }
+            i++;
+            if (symbol === "'") {
+                var hex = raw.substr(i, 2);
+                if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+                    i += 2;
+                    var byte = parseInt(hex, 16);
+                    var mapped = byte >= 0x80 && RTF_CP1252[byte] ? RTF_CP1252[byte] : byte;
+                    emit(String.fromCharCode(mapped));
+                }
+                continue;
+            }
+            if (symbol === "*") {
+                if (!state().skip && !state().emitted) {
+                    state().skip = true;
+                }
+                continue;
+            }
+            if (symbol === "~") {
+                emit(String.fromCharCode(0xa0));
+                continue;
+            }
+            if (symbol === "\\" || symbol === "{" || symbol === "}") {
+                emit(symbol);
+                continue;
+            }
+            if (symbol === "\r" || symbol === "\n") {
+                if (symbol === "\r" && raw.charAt(i) === "\n") {
+                    i++;
+                }
+                continue;
+            }
+            continue;
+        }
+        if (ch === "\r" || ch === "\n") {
+            i++;
+            continue;
+        }
+        emit(ch === "\t" ? " " : ch);
+        i++;
+    }
+    return out
+        .replace(/\u0000/g, "")
+        .replace(/\r\n?/g, "\n")
+        .replace(/[ \t]+/g, " ")
+        .replace(/ *\n */g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+function readRtfText(arrayBuffer) {
+    var bytes = new Uint8Array(arrayBuffer);
+    var binary = "";
+    var chunk = 0x8000;
+    for (var i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return rtfToText(binary);
+}
+
+async function readOfficeText(arrayBuffer, fileName, setProgress) {
+    var match = /\.([^.]+)$/.exec(String(fileName || ""));
+    var ext = match ? match[1].toLowerCase() : "";
+    var note = typeof setProgress === "function" ? setProgress : function() {};
+    note("Reading " + fileName + "...");
+    if (ext === "xlsx" || ext === "xlsm") {
+        return readXlsxText(arrayBuffer, fileName);
+    }
+    if (ext === "pptx") {
+        return readPptxText(arrayBuffer, fileName);
+    }
+    if (ext === "odt" || ext === "ods" || ext === "odp") {
+        return readOdfText(arrayBuffer, fileName);
+    }
+    if (ext === "rtf") {
+        var text = readRtfText(arrayBuffer);
+        if (!text) {
+            throw new Error("The document has nothing to read");
+        }
+        return text;
+    }
+    throw new Error("Unsupported document type");
+}
+
+/**
+ * One office document as the nodestream a document becomes: a container holding one text
+ * tiddler, the same shape a Word document with no pictures arrives in. Spreadsheet and
+ * presentation text is already markdown (headings per sheet or slide, tables for cells).
+ */
+async function convertOfficeToTiddlers(arrayBuffer, fileName, setProgress) {
+    var note = typeof setProgress === "function" ? setProgress : function() {};
+    var name = String(fileName || "document");
+    if (!isOfficeFileName(name)) {
+        throw new Error("Unsupported document type");
+    }
+    note("Reading " + name + "...");
+    var text = await readOfficeText(arrayBuffer, name, note);
+    if (!text || !text.trim()) {
+        throw new Error("The document has nothing to read");
+    }
+    var baseName = name.replace(/\.[^.]+$/, "");
+    var containerTitle = $tw.wiki.generateNewTitle(baseName);
+    var textTitle = $tw.wiki.generateNewTitle(containerTitle + "-text");
+    return [
+        {
+            title: containerTitle,
+            "stream-list": $tw.utils.stringifyList([textTitle]),
+            "stream-type": "default",
+            text: ""
+        },
+        {
+            title: textTitle,
+            parent: containerTitle,
+            text: text,
+            type: "text/x-markdown",
+            "stream-type": "default"
+        }
+    ];
+}
+
 // --- One gesture, one document ------------------------------------------------
 //
 // A selection of pictures, a folder of scans, a deck delivered as one PDF per slide: each
@@ -1483,17 +2236,23 @@ function reportImportedTitles(titles) {
 // built on the same parsers: no canvas, no tiddlers, no boards. A type with no reader answers
 // null, which the crawl lists by name without calling it a failure.
 
-// Extensions read as plain text through TextDecoder. Code, markup, notes and data files are
-// all text; pictures, archives, audio and video are not listed here and answer null.
+// Extensions read as plain text through TextDecoder. Code, notes and data files are all text;
+// HTML is stripped of its markup before indexing (see readFileText). ipynb, ics and vcf are
+// JSON or text formats whose words are worth having. Pictures, archives, audio and video are
+// not listed here and answer null.
 var CRAWL_TEXT_EXTENSIONS = {
     txt: 1, text: 1, log: 1, md: 1, markdown: 1, mdx: 1, rst: 1, adoc: 1, org: 1, tex: 1, bib: 1,
-    csv: 1, tsv: 1, json: 1, jsonl: 1, xml: 1, svg: 1, html: 1, htm: 1, xhtml: 1, css: 1,
-    scss: 1, less: 1, js: 1, mjs: 1, cjs: 1, ts: 1, tsx: 1, jsx: 1, py: 1, rb: 1, go: 1, rs: 1,
+    csv: 1, tsv: 1, json: 1, jsonl: 1, xml: 1, svg: 1, css: 1, scss: 1, less: 1,
+    ipynb: 1, ics: 1, vcf: 1,
+    js: 1, mjs: 1, cjs: 1, ts: 1, tsx: 1, jsx: 1, py: 1, rb: 1, go: 1, rs: 1,
     c: 1, h: 1, cpp: 1, hpp: 1, cs: 1, java: 1, kt: 1, sh: 1, bash: 1, zsh: 1, ps1: 1, bat: 1,
     cmd: 1, sql: 1, yml: 1, yaml: 1, toml: 1, ini: 1, cfg: 1, conf: 1, properties: 1, srt: 1, vtt: 1
 };
 
-// A PDF's words, page by page. No page is drawn: the crawl has no use for the pictures.
+// A PDF's words, page by page. No display page is drawn: the crawl has no use for the pictures.
+// A page whose text layer has fewer than the OCR floor's non-space characters is read with OCR,
+// the same best effort the importer makes, because a scanned statement or contract in a folder
+// has no words to index otherwise.
 async function readPdfText(arrayBuffer, fileName, setProgress) {
     var progress = typeof setProgress === "function" ? setProgress : function() {};
     var pdf = await openPdfWithPdfJs(arrayBuffer, fileName, progress);
@@ -1507,6 +2266,14 @@ async function readPdfText(arrayBuffer, fileName, setProgress) {
             .join(" ")
             .replace(/\s+/g, " ")
             .trim();
+        if (!pageHasText(pageText)) {
+            progress("Reading " + fileName + " - page " + i + "/" + pdf.numPages + " with OCR...");
+            var rotation = (((page.rotate || 0) % 360) + 360) % 360;
+            var ocrText = await ocrPageText(page, rotation);
+            if (ocrText) {
+                pageText = ocrText;
+            }
+        }
         if (pageText) {
             pages.push(pageText);
         }
@@ -1528,8 +2295,12 @@ async function readDocxText(arrayBuffer, fileName) {
     return blocks.join("\n\n");
 }
 
-// An email's headers and body, without its attachments.
-function readEmlText(arrayBuffer) {
+// An email's headers and body, plus the readable attachments it carries. An attachment that is
+// itself a format this wiki has a reader for (a PDF, a Word document, a spreadsheet, an email)
+// has its words appended under its own heading, so the index finds what was sent with the
+// message rather than only the covering note. Nesting stops after two levels.
+var MAX_EML_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+async function readEmlText(arrayBuffer, depth) {
     var message = parseEml(arrayBuffer);
     var body = message.text || (message.html ? (emlFormat.htmlToText ? emlFormat.htmlToText(message.html) : message.html) : "");
     var headers = [];
@@ -1543,16 +2314,49 @@ function readEmlText(arrayBuffer) {
     addHeader("Cc", message.cc);
     addHeader("Date", message.date);
     addHeader("Subject", message.subject);
-    return [headers.join("\n"), body].filter(function(part) { return part; }).join("\n\n");
+    var sections = [];
+    var own = [headers.join("\n"), body].filter(function(part) { return part; }).join("\n\n");
+    if (own) {
+        sections.push(own);
+    }
+    var level = typeof depth === "number" ? depth : 0;
+    if (level < 2) {
+        for (var i = 0; i < message.attachments.length; i++) {
+            var attachment = message.attachments[i];
+            if (!attachment || !attachment.filename || !attachment.bytes || !attachment.bytes.length) {
+                continue;
+            }
+            if (attachment.bytes.length > MAX_EML_ATTACHMENT_BYTES) {
+                continue;
+            }
+            var bytes = attachment.bytes;
+            var buffer = bytes.buffer.slice(bytes.byteOffset || 0, (bytes.byteOffset || 0) + bytes.byteLength);
+            var attachmentText = null;
+            try {
+                attachmentText = await readFileText(attachment.filename, buffer, null, level + 1);
+            } catch (error) {
+                attachmentText = null;
+            }
+            if (attachmentText && String(attachmentText).trim()) {
+                sections.push("## Attachment: " + attachment.filename + "\n\n" + String(attachmentText).trim());
+            }
+        }
+    }
+    return sections.join("\n\n");
 }
 
 // The text of one file, chosen by its extension. Returns a promise of a string, or null when
-// this wiki has no text reader for the type.
-function readFileText(fileName, arrayBuffer, setProgress) {
+// this wiki has no text reader for the type. HTML is indexed as its words, not as markup.
+function readFileText(fileName, arrayBuffer, setProgress, depth) {
     var name = String(fileName || "");
     var match = /\.([^.\/\\]+)$/.exec(name);
     var ext = match ? match[1].toLowerCase() : "";
     var progress = typeof setProgress === "function" ? setProgress : function() {};
+    var level = typeof depth === "number" ? depth : 0;
+    if (ext === "html" || ext === "htm" || ext === "xhtml") {
+        var markup = new TextDecoder("utf-8").decode(new Uint8Array(arrayBuffer));
+        return Promise.resolve(emlFormat.htmlToText ? emlFormat.htmlToText(markup) : markup);
+    }
     if (CRAWL_TEXT_EXTENSIONS[ext]) {
         return Promise.resolve(new TextDecoder("utf-8").decode(new Uint8Array(arrayBuffer)));
     }
@@ -1569,7 +2373,10 @@ function readFileText(fileName, arrayBuffer, setProgress) {
         return bookFormat.readBookText(arrayBuffer, name, progress);
     }
     if (ext === "eml") {
-        return Promise.resolve(readEmlText(arrayBuffer));
+        return readEmlText(arrayBuffer, level);
+    }
+    if (OFFICE_EXTENSIONS[ext]) {
+        return readOfficeText(arrayBuffer, name, progress);
     }
     return Promise.resolve(null);
 }
@@ -1588,6 +2395,8 @@ $tw.lithic.convertDocxToTiddlers = convertDocxToTiddlers;
 // And for an email, which is the same handoff: the launcher cannot unpack MIME parts, so the
 // bytes travel and the reader above makes one document of them.
 $tw.lithic.convertEmlToTiddlers = convertEmlToTiddlers;
+// And for the office documents and RTF a drop already converts, through one published reader.
+$tw.lithic.convertOfficeToTiddlers = convertOfficeToTiddlers;
 // The pieces a gesture carrying several files is built from, published for the handoff in
 // `pdf-open-request.js`: the same readers the one-file paths use, so a selection dropped on the
 // launcher and a double-click cannot produce two different documents.
@@ -1758,7 +2567,8 @@ exports.startup = function() {
         const epubFiles = Array.from(files).filter(f => f.type === "application/epub+zip" || f.name.toLowerCase().endsWith(".epub"));
         const docxFiles = Array.from(files).filter(f => f.type === DOCX_MIME || f.name.toLowerCase().endsWith(".docx"));
         const emlFiles = Array.from(files).filter(f => f.type === "message/rfc822" || f.name.toLowerCase().endsWith(".eml"));
-        if (pdfFiles.length > 0 || imageFiles.length > 0 || notebookFiles.length > 0 || epubFiles.length > 0 || docxFiles.length > 0 || emlFiles.length > 0) {
+        const officeFiles = Array.from(files).filter(f => isOfficeFileName(f.name));
+        if (pdfFiles.length > 0 || imageFiles.length > 0 || notebookFiles.length > 0 || epubFiles.length > 0 || docxFiles.length > 0 || emlFiles.length > 0 || officeFiles.length > 0) {
             // We found a file this handler converts, so intercept this event completely
             event.preventDefault();
             event.stopPropagation();
@@ -1861,6 +2671,22 @@ exports.startup = function() {
                     }
                 }
 
+                for (const file of officeFiles) {
+                    setProgress("Importing " + file.name + " as a document...");
+                    const arrayBuffer = await file.arrayBuffer();
+                    const tiddlers = await convertOfficeToTiddlers(arrayBuffer, file.name, setProgress);
+                    for (const fields of tiddlers) {
+                        $tw.wiki.addTiddler(new $tw.Tiddler(
+                            $tw.wiki.getCreationFields(),
+                            $tw.wiki.getModificationFields(),
+                            fields
+                        ));
+                        if (!fields.parent) { // It's the container
+                            createdTitles.push(fields.title);
+                        }
+                    }
+                }
+
                 for (const file of notebookFiles) {
                     setProgress("Importing " + file.name + " as a nodestream...");
                     const tiddlers = await convertNotebookToTiddlers(file);
@@ -1943,7 +2769,7 @@ exports.startup = function() {
                 reportImportedTitles(createdTitles);
 
                 // Handle other (non-PDF/image/notebook) files that were part of the same selection
-                const otherFiles = Array.from(files).filter(f => !pdfFiles.includes(f) && !imageFiles.includes(f) && !notebookFiles.includes(f) && !epubFiles.includes(f) && !docxFiles.includes(f) && !emlFiles.includes(f));
+                const otherFiles = Array.from(files).filter(f => !pdfFiles.includes(f) && !imageFiles.includes(f) && !notebookFiles.includes(f) && !epubFiles.includes(f) && !docxFiles.includes(f) && !emlFiles.includes(f) && !officeFiles.includes(f));
                 if (otherFiles.length > 0) {
                     $tw.utils.each(otherFiles, function(file) {
                         $tw.utils.deserializeTiddlers(file.type, file, {}, function(tiddlers) {

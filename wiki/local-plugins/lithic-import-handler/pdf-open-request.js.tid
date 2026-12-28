@@ -101,6 +101,10 @@ var DOCX_REQUEST = "__LITHIC_DOCX_IMPORT__";
 // is the message's own words.
 var EML_REQUEST = "__LITHIC_EML_IMPORT__";
 
+// The sixth handoff: an office document or an RTF file (xlsx, xlsm, pptx, odt, ods, odp, rtf).
+// The launcher sends the bytes, and the engine picks the reader from the file's own name.
+var OFFICE_REQUEST = "__LITHIC_OFFICE_IMPORT__";
+
 // The handoff for a gesture that carried several of them at once: files dropped on the launcher
 // together. Entries keep the order they arrived in, which is the order of the pages, and each
 // carries its own name so the kind is read from the file rather than from a property beside it
@@ -295,6 +299,9 @@ function kindOfFile(name) {
     }
     if (/\.eml$/i.test(name)) {
         return "eml";
+    }
+    if (/\.(xlsx|xlsm|pptx|odt|ods|odp|rtf)$/i.test(name)) {
+        return "office";
     }
     return "image";
 }
@@ -510,6 +517,43 @@ function openRequestedEml(request) {
     });
 }
 
+/**
+ * An office document or RTF file: convert it, then open its words.
+ *
+ * One route for the zip-based formats and RTF, because each becomes the same shape: a
+ * container holding one text tiddler. The words are what a person opened, so that text node is
+ * what the river holds, the way a Word document opens.
+ */
+function importOffice(request) {
+    var base64 = request.base64;
+    var filename = request.filename || "document.xlsx";
+    var convert = $tw.lithic && $tw.lithic.convertOfficeToTiddlers;
+    if (typeof base64 !== "string" || base64 === "" || typeof convert !== "function") {
+        return Promise.resolve(null);
+    }
+    setProgress("Importing " + filename + " as a document...");
+    return Promise.resolve(convert(base64ToArrayBuffer(base64), filename, setProgress)).then(function(tiddlers){
+        clearProgress();
+        return addDocument(tiddlers);
+    });
+}
+
+function openRequestedOffice(request) {
+    importOffice(request).then(function(opened){
+        if (!opened) {
+            return;
+        }
+        if (opened.words) {
+            showInRiver([opened.words]);
+        } else if (opened.board) {
+            openBoard(opened.board);
+        }
+    }).catch(function(error){
+        clearProgress();
+        setProgress("Could not open the document: " + (error && error.message ? error.message : error));
+    });
+}
+
 // A file's name without its extension, which is the container the importer titles it with.
 function containerNameOf(filename) {
     return String(filename).replace(/\.[^/.]+$/, "");
@@ -616,6 +660,11 @@ function openRequestedFiles(queued) {
                 opened = mergeOpened(opened, await importEml(entries[m].file));
             }
         }
+        for (var o = 0; o < entries.length; o++) {
+            if (entries[o].kind === "office") {
+                opened = mergeOpened(opened, await importOffice(entries[o].file));
+            }
+        }
 
         clearProgress();
         if (!open) {
@@ -679,6 +728,12 @@ exports.startup = function() {
         // Taken off the window for the same reason every handoff above is.
         window[EML_REQUEST] = null;
         openRequestedEml(email);
+        return;
+    }
+    var office = window[OFFICE_REQUEST];
+    if (office) {
+        window[OFFICE_REQUEST] = null;
+        openRequestedOffice(office);
         return;
     }
     var files = window[FILES_REQUEST];

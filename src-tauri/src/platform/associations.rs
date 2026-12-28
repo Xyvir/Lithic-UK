@@ -165,7 +165,10 @@ mod tests {
             .collect();
         assert_eq!(
             imported,
-            vec!["pdf", "epub", "docx", "eml", "png", "jpg", "jpeg", "bmp", "webp"]
+            vec![
+                "pdf", "epub", "docx", "eml", "xlsx", "xlsm", "pptx", "odt", "ods", "odp", "rtf", "png", "jpg",
+                "jpeg", "bmp", "webp"
+            ]
         );
         assert!(
             !imported.contains(&"lith"),
