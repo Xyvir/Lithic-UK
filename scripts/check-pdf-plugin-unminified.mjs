@@ -1,18 +1,20 @@
 /**
- * Does the built artifact ship the PDF import plugin's JavaScript unmodified?
+ * Does the built artifact ship the PDF import plugin's files unmodified?
  *
  * Why this exists: the prod build runs the flibbles/uglify pass. The import handler
- * carries its own pdfjs-dist build, which is *already* minified by terser, and
- * re-minifying it produced blank white pages on every imported PDF page from
- * build-2026.09.16-1658 onward while the import still reported success. The fix is
- * an entry in $:/config/flibbles/uglify/blacklist (xyvir/lithic-default-configs)
- * that keeps the three tiddlers out of that pass.
+ * carries pdf.js, its worker and OCRad, which are *already* minified (or compiled) upstream,
+ * and re-minifying pdf.js produced blank white pages on every imported PDF page from
+ * build-2026.09.16-1658 onward while the import still reported success. The fix is an entry
+ * in $:/config/flibbles/uglify/blacklist (xyvir/lithic-default-configs) that keeps the
+ * plugin's JavaScript tiddlers out of that pass. The three large dependencies are no longer
+ * JavaScript tiddlers at all: they are gzip+base64 payloads of type application/octet-stream
+ * (`vendored.yml`, `pack: gzip-base64`), which the uglify pass does not read. Either way the
+ * artifact's text must equal the tracked source's body (line endings normalized), for every
+ * file the plugin ships: the payloads, the hand-written modules and the licence text.
  *
- * A blacklist entry is matched by exact title, so this check is the thing that
- * notices when it stops matching: a renamed tiddler, a lost config tiddler, or a
- * changed uglify setting all put the minifier back on the plugin, and the symptom
- * is visual rather than an error. The artifact's text must equal the tracked
- * source's body (line endings normalized).
+ * A blacklist entry is matched by exact title, so this check is the thing that notices when
+ * it stops matching: a renamed tiddler, a lost config tiddler, or a changed uglify setting all
+ * put the minifier back on the plugin, and the symptom is visual rather than an error.
  *
  * scripts/test-pdf-import-artifact.mjs is the behavioural half: it drops a real PDF
  * on the artifact and measures the ink on every rendered page.
@@ -54,13 +56,12 @@ function parseTid(text) {
 const sources = readdirSync(pluginSource)
   .filter((name) => name.endsWith('.tid'))
   .map((name) => parseTid(readFileSync(path.join(pluginSource, name), 'utf8')))
-  .map(({ fields, body }) => ({ title: fields.title, body }));
+  .map(({ fields, body }) => ({ title: fields.title, type: fields.type, body }));
 
 assert.ok(existsSync(blacklistSource), `the uglify blacklist tiddler is missing: ${path.relative(repoRoot, blacklistSource)}`);
 assert.ok(existsSync(artifact), `no artifact at ${artifact}`);
 const blacklist = parseTid(readFileSync(blacklistSource, 'utf8')).fields.text;
 
-assert.ok(existsSync(artifact), `no artifact at ${artifact}`);
 const html = readFileSync(artifact, 'utf8');
 const storeMatch = /<script class="tiddlywiki-tiddler-store" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
 assert.ok(storeMatch, `${path.basename(artifact)} carries no tiddler store`);
@@ -74,7 +75,7 @@ if (!pluginEntry) {
 const bundled = JSON.parse(pluginEntry.text).tiddlers;
 
 const problems = [];
-for (const { title, body } of sources) {
+for (const { title, type, body } of sources) {
   const shipped = bundled[title];
   if (!shipped) {
     problems.push(`${title} is not in the plugin bundle at all`);
@@ -86,7 +87,9 @@ for (const { title, body } of sources) {
     `  ${intact ? 'intact  ' : 'REWRITTEN'}  source ${String(body.length).padStart(8)}  artifact ${String(shippedText.length).padStart(8)}  ${title}`
   );
   if (!intact) problems.push(`${title} does not match its source (${body.length} chars in source, ${shippedText.length} in the artifact)`);
-  if (!blacklist.includes(`[[${title}]]`)) {
+  // Only JavaScript tiddlers are what the uglify pass would touch; the packed payloads are
+  // application/octet-stream and the licence and readme are text/plain / wikitext.
+  if (type === 'application/javascript' && !blacklist.includes(`[[${title}]]`)) {
     problems.push(`$:/config/flibbles/uglify/blacklist does not name ${title}`);
   }
 }
@@ -95,7 +98,7 @@ if (problems.length) {
   console.error(
     `\nFAIL: the uglify pass rewrote the PDF import plugin, which is how imported PDF pages went white:\n  * ` +
       problems.join('\n  * ') +
-      `\nCheck that $:/config/flibbles/uglify/blacklist names every shipped title in ${path.relative(repoRoot, pluginSource)}.\n`
+      `\nCheck that $:/config/flibbles/uglify/blacklist names every JavaScript tiddler in ${path.relative(repoRoot, pluginSource)}.\n`
   );
   process.exit(1);
 }

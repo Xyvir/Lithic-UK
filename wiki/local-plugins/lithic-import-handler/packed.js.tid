@@ -1,0 +1,131 @@
+title: $:/plugins/lithic/lithic-import-handler/packed.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/plugins/lithic/lithic-import-handler/packed.js
+type: application/javascript
+module-type: library
+
+The importer's large JavaScript payloads, stored compressed.
+
+`pdf.js`, `pdf.worker.js` and `ocrad.js` are too large to ship as plain source in a portable
+wiki: about 4.6 MB of text against about 1.3 MB of base64 gzip. They are stored as base64 gzip
+in `application/octet-stream` tiddlers (see `vendored.yml`, `pack: gzip-base64`) and inflated
+the first time something asks for them, then kept for the session:
+
+* pdf.js and its worker inflate on the first PDF import or open;
+* OCRad inflates only when a page with no text layer is met, so a PDF whose pages all have text
+  never pays for it.
+
+TiddlyWiki's module loader is synchronous, so a compressed module cannot be `require`d: these
+loaders return promises that the already-async import path awaits. Inflation uses the browser's
+own `DecompressionStream("gzip")` (the archive reader already relies on the sibling
+`deflate-raw`), so no decompressor is vendored. The source is evaluated with the same
+`new Function(text)()` pattern the worker used before it was packed: each UMD bundle writes
+itself to `globalThis`, and OCRad's `var OCRAD` is returned from the function.
+
+A failed load is not cached, so a later attempt can try again; a successful one is a single
+promise for the rest of the session.
+\*/
+(function(){
+"use strict";
+
+var TITLES = {
+    pdfjs: "$:/plugins/lithic/lithic-import-handler/pdf.js",
+    pdfjsWorker: "$:/plugins/lithic/lithic-import-handler/pdf.worker.js",
+    ocrad: "$:/plugins/lithic/lithic-import-handler/ocrad.js"
+};
+
+var loaded = {};
+
+function globalObject() {
+    return typeof globalThis !== "undefined" ? globalThis : window;
+}
+
+function base64ToBytes(base64) {
+    var binary = atob(base64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+}
+
+/** The source text of one packed tiddler, inflated with the browser's own gzip. */
+function inflate(title) {
+    var packed = $tw.wiki.getTiddlerText(title, "");
+    if (!packed) {
+        return Promise.reject(new Error("Packed library is missing: " + title));
+    }
+    if (typeof DecompressionStream !== "function") {
+        return Promise.reject(new Error("This browser cannot unpack the PDF importer (DecompressionStream is missing)"));
+    }
+    try {
+        var stream = new Blob([base64ToBytes(packed.trim())]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return new Response(stream).arrayBuffer().then(function(buffer){
+            return new TextDecoder("utf-8").decode(new Uint8Array(buffer));
+        });
+    } catch (error) {
+        return Promise.reject(error);
+    }
+}
+
+/** pdf.worker.js, evaluated once: its UMD build writes `globalThis.pdfjsWorker`. */
+function loadPdfWorker() {
+    if (!loaded.pdfjsWorker) {
+        loaded.pdfjsWorker = inflate(TITLES.pdfjsWorker).then(function(source){
+            (new Function(source))();
+            if (!globalObject().pdfjsWorker) {
+                throw new Error("pdf.worker.js did not register pdfjsWorker");
+            }
+            return globalObject().pdfjsWorker;
+        }).catch(function(error){
+            delete loaded.pdfjsWorker;
+            throw error;
+        });
+    }
+    return loaded.pdfjsWorker;
+}
+
+/** The pdf.js API build, with the worker installed first; its UMD writes `globalThis.pdfjsLib`. */
+function loadPdfJs() {
+    if (!loaded.pdfjs) {
+        loaded.pdfjs = Promise.all([loadPdfWorker(), inflate(TITLES.pdfjs)]).then(function(parts){
+            (new Function(parts[1]))();
+            var lib = globalObject().pdfjsLib;
+            if (!lib) {
+                throw new Error("pdf.js did not register pdfjsLib");
+            }
+            return lib;
+        }).catch(function(error){
+            delete loaded.pdfjs;
+            throw error;
+        });
+    }
+    return loaded.pdfjs;
+}
+
+/** OCRad, evaluated once; its source ends with `var OCRAD = ...`, returned from the function. */
+function loadOcrad() {
+    if (!loaded.ocrad) {
+        loaded.ocrad = inflate(TITLES.ocrad).then(function(source){
+            var ocrad = (new Function(source + "\n;return OCRAD;"))();
+            if (typeof ocrad !== "function") {
+                throw new Error("ocrad.js did not define OCRAD");
+            }
+            return ocrad;
+        }).catch(function(error){
+            delete loaded.ocrad;
+            throw error;
+        });
+    }
+    return loaded.ocrad;
+}
+
+exports.TITLES = TITLES;
+exports.loadPdfJs = loadPdfJs;
+exports.loadPdfWorker = loadPdfWorker;
+exports.loadOcrad = loadOcrad;
+
+})();

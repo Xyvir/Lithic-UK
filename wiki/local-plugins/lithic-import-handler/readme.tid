@@ -1,0 +1,10 @@
+title: $:/plugins/lithic/lithic-import-handler/readme
+type: text/vnd.tiddlywiki
+
+Import Handler turns dropped or opened files (PDF, Word, EPUB, email, images, Jupyter notebooks) into native Lithic tiddlers, and reads text from files for the folder crawl.
+
+PDF pages are drawn on a whiteboard at display resolution. When a page has no usable text layer, its words are read with OCR at about 350 DPI as a best effort; the page image used for OCR is drawn in memory and discarded, so only the text joins the Lith. A page read this way is marked "(OCR)" in the text extract. A PDF whose pages all carry text never loads the OCR library.
+
+The plugin bundles pdf.js 3.11.174 (Apache-2.0) and OCRad (GPL-3.0). Because of OCRad, this plugin is distributed under GPL-3.0; the full licence text is the plugin's `COPYING` tiddler (`$:/plugins/lithic/lithic-import-handler/COPYING`).
+
+The three large libraries (pdf.js, its worker and OCRad) are stored gzipped inside the plugin and inflated only when first needed.

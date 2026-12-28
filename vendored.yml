@@ -32,6 +32,9 @@
 #   pin: <version>        freeze this entry; without it the entry follows upstream's latest
 #   minBytes: <n>         a fetched body smaller than this is refused
 #   expect: [<text>, ...] every string must appear in the fetched body
+#   pack: gzip-base64     store the body as base64 gzip -9 instead of plain text; the loader
+#                         in the plugin inflates it on first use (pdf.js, its worker, OCRad).
+#                         minBytes and expect still measure the unpacked source.
 #   transform:
 #     replace: [{ from: <text>, to: <text> }, ...]   each `from` must be present
 #     append:  [<line>, ...]                         added after the library's last line
@@ -64,13 +67,15 @@
 - name: pdfjs
   # Pinned on purpose, and the pin is a ceiling rather than a bookmark. pdfjs-dist 4 moved to
   # `.mjs` builds and dropped `build/pdf.min.js`; this plugin loads a UMD global (`pdfjsLib`)
-  # through a TW library module and hands the worker tiddler its own copy of the worker script, so
+  # that the importer's `packed.js` loader inflates and evaluates on the first PDF import, so
   # moving past 3.x is a migration of the import handler, not a version bump. Remove the pin only
   # as part of that migration (see $:/plugins/lithic/lithic-import-handler/pdf-drop-handler.js).
+  # Packed: 320 KB of source becomes 119 KB of base64 gzip in the tiddler and the artifact.
   package: pdfjs-dist
   file: build/pdf.min.js
   pin: 3.11.174
   target: wiki/local-plugins/lithic-import-handler/pdf.js.tid
+  pack: gzip-base64
   minBytes: 300000
   expect:
     - "pdfjs-dist/build/pdf"
@@ -93,10 +98,38 @@
 - name: pdfjs-worker
   # The same package and version as the entry above, and pinned for the same reason: the worker
   # and the API build have to be the SAME version or the message protocol between them drifts.
+  # Packed for the same reason too: 1.09 MB of source becomes 389 KB of base64 gzip, inflated
+  # and evaluated beside the API build on the first PDF import.
   package: pdfjs-dist
   file: build/pdf.worker.min.js
   pin: 3.11.174
   target: wiki/local-plugins/lithic-import-handler/pdf.worker.js.tid
+  pack: gzip-base64
   minBytes: 1000000
   expect:
     - "pdfjs-dist/build/pdf.worker"
+
+- name: ocrad
+  # OCRad, the pure JavaScript (Emscripten/asm.js) OCR by antimatter15: a port of GNU Ocrad,
+  # GPL-3.0. It reads image-only PDF pages at import time as a best effort, rendered around
+  # 350 DPI in memory and thrown away; pages whose text layer already has words never load it.
+  # Packed: 3.2 MB of source becomes about 820 KB of base64 gzip, inflated on the first page
+  # that needs OCR. The whole import plugin is distributed under GPL-3.0 because of this
+  # library; the licence text travels in the plugin's COPYING tiddler.
+  url: https://raw.githubusercontent.com/antimatter15/ocrad.js/master/ocrad.js
+  target: wiki/local-plugins/lithic-import-handler/ocrad.js.tid
+  pack: gzip-base64
+  minBytes: 1000000
+  expect:
+    - "OCRAD"
+
+- name: gpl-3.0
+  # The licence text the importer plugin must carry now that it bundles OCRad (GPL-3.0): the
+  # canonical text from gnu.org, written into the plugin as a text/plain tiddler so a reader of
+  # the plugin (or of the built wiki) has it with the code.
+  url: https://www.gnu.org/licenses/gpl-3.0.txt
+  target: wiki/local-plugins/lithic-import-handler/copying.tid
+  minBytes: 30000
+  expect:
+    - "GNU GENERAL PUBLIC LICENSE"
+    - "Version 3"

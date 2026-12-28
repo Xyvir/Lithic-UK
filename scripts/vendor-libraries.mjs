@@ -128,6 +128,35 @@ export function applyTransform(body, transform) {
 }
 
 /**
+ * Pack a body for storage when the entry asks for it.
+ *
+ * `pack: gzip-base64` stores the body as gzip -9 of its UTF-8 bytes, base64 encoded, instead of
+ * as plain text. It exists for the few very large modules the wiki inflates lazily (pdf.js,
+ * its worker, OCRad): the raw artifact and the repo get one third of the gzip size rather than
+ * the whole source, and the loader pays the inflate only on the first use. The plausibility
+ * checks still run on the SOURCE text before packing, so `expect` and `minBytes` keep meaning
+ * what they meant.
+ */
+export function packBody(entry, body) {
+  if (!entry.pack) return body;
+  if (entry.pack !== 'gzip-base64') throw new Error(`${entry.name}: unknown pack ${JSON.stringify(entry.pack)}`);
+  return zlib.gzipSync(Buffer.from(body, 'utf8'), { level: 9 }).toString('base64');
+}
+
+/** Unpack a stored body back to source text, so checks that read the source run on disk too. */
+export function unpackBody(entry, body) {
+  if (!entry.pack) return body;
+  if (entry.pack !== 'gzip-base64') throw new Error(`${entry.name}: unknown pack ${JSON.stringify(entry.pack)}`);
+  let unpacked;
+  try {
+    unpacked = zlib.gunzipSync(Buffer.from(body, 'base64')).toString('utf8');
+  } catch (error) {
+    throw new Error('the body is packed and is not valid base64 gzip data');
+  }
+  return unpacked;
+}
+
+/**
  * The declarations that make a fetched body plausible, checked before anything is written.
  *
  * An upstream package can be renamed, hijacked or replaced by a stub, and a build that quietly
@@ -352,7 +381,7 @@ export async function refresh({ manifest, lockPath, only, dryRun, bestEffort, pi
       const transformed = applyTransform(body, entry.transform);
       const problems = assertLooksRight(entry, transformed);
       if (problems.length > 0) throw new Error(problems.join('; '));
-      const text = buildTiddler(frontMatter, transformed);
+      const text = buildTiddler(frontMatter, packBody(entry, transformed));
       const bodyHash = sha256(splitTiddler(text).body);
       const current = fs.existsSync(absoluteTarget) ? fs.readFileSync(absoluteTarget, 'utf8') : '';
       const changed = current !== text;
@@ -465,7 +494,7 @@ export function verifyEntry(entry, recorded, absoluteTarget) {
   if (sha256(body) !== recorded.bodySha256) {
     throw new Error('the body on disk is not the body the lock describes (edited by hand, or never refreshed)');
   }
-  const problems = assertLooksRight(entry, body);
+  const problems = assertLooksRight(entry, unpackBody(entry, body));
   if (problems.length > 0) throw new Error(problems.join('; '));
   return body;
 }
@@ -481,7 +510,7 @@ export function adoptEntry(entry, previous, absoluteTarget) {
   readTargetFrontMatter(absoluteTarget, entry.name);
   const text = fs.readFileSync(absoluteTarget, 'utf8');
   const { body } = splitTiddler(text);
-  const problems = assertLooksRight(entry, body);
+  const problems = assertLooksRight(entry, unpackBody(entry, body));
   if (problems.length > 0) throw new Error(problems.join('; '));
   return {
     source: previous?.source ?? `${entry.package ?? entry.url ?? entry.name} (adopted from the repo)`,
@@ -614,6 +643,9 @@ function readManifest(manifestPath) {
     if (!entry.target) throw new Error(`${entry.name}: every entry needs a target .tid`);
     if (!entry.package && !entry.url) throw new Error(`${entry.name}: needs package + file, or url`);
     if (entry.package && !entry.file) throw new Error(`${entry.name}: an npm entry needs the file inside the package`);
+    if (entry.pack && !['gzip-base64'].includes(entry.pack)) {
+      throw new Error(`${entry.name}: unknown pack ${JSON.stringify(entry.pack)} (only gzip-base64 is supported)`);
+    }
   }
   return parsed;
 }

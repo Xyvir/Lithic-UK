@@ -210,6 +210,13 @@ const OPEN_DRIVER = async ([layout, progressTitle]) => {
   // the core is still building, so this is the number to look at if the deck ever goes odd.
   stats.bootComplete = wiki.getTiddlerText('$:/state/Lithic/BootComplete') || '';
   if (stats.layout !== layout) return { ...stats, status: 'timeout' };
+  // The layout tiddler flips before React mounts the board canvas, so give the paint a
+  // moment to arrive rather than reading the DOM in the same tick the state changed.
+  const paintDeadline = Date.now() + 5000;
+  while (Date.now() < paintDeadline) {
+    if (document.querySelector('.tw-whiteboard-layout-main-area .tl-canvas')) break;
+    await new Promise((done) => setTimeout(done, 100));
+  }
   // The board itself, and how many pages the document it points at carries.
   const board = wiki.getTiddler(stats.board);
   stats.boardType = board?.fields.type || '';

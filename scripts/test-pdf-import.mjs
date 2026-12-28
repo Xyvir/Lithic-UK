@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,14 +33,17 @@ function moduleBody(file) {
  * `viewports` records the rotation each render asks for, which is how the uprighting is judged:
  * the importer never turns the pixels it has already drawn, it asks pdf.js for a turned viewport.
  */
-function fakePage(spec, viewports) {
+function fakePage(spec, viewports, scales) {
   const rotate = spec.rotate || 0;
-  const items = spec.items || [{ str: 'Rasterized PDF text', transform: [1, 0, 0, 1, 0, 0] }];
+  // Long enough to clear the importer's OCR text floor (40 non-space characters), so the
+  // ordinary pages in these tests are never handed to OCR.
+  const items = spec.items || [{ str: 'Rasterized PDF text that clears the OCR floor on every page', transform: [1, 0, 0, 1, 0, 0] }];
   return {
     rotate,
-    getViewport: ({ rotation } = {}) => {
+    getViewport: ({ scale, rotation } = {}) => {
       const applied = (((rotation === undefined ? rotate : rotation) % 360) + 360) % 360;
       viewports.push(applied);
+      if (scales) scales.push(scale);
       // A quarter turn swaps the sides, which is what makes a sideways page a wide one.
       return applied % 180 === 0 ? { width: 600, height: 800 } : { width: 800, height: 600 };
     },
@@ -48,9 +52,13 @@ function fakePage(spec, viewports) {
   };
 }
 
-function createPdfContext({ pages = [{}], window: windowStub } = {}) {
+function createPdfContext({ pages = [{}], window: windowStub, ocrText = '' } = {}) {
   const listeners = {};
   const viewports = [];
+  const scales = [];
+  // OCR is a stub here: whether it was loaded at all is the half that matters, because a PDF
+  // whose pages all have text must never inflate OCRad.
+  const ocr = { loads: 0, calls: 0 };
   const tiddlers = new Map();
   const canvasRequests = [];
   const errors = [];
@@ -68,7 +76,7 @@ function createPdfContext({ pages = [{}], window: windowStub } = {}) {
     }
   }
 
-  const documentPages = pages.map((spec) => fakePage(spec, viewports));
+  const documentPages = pages.map((spec) => fakePage(spec, viewports, scales));
   const pdfjsLib = {
     GlobalWorkerOptions: {},
     getDocument: () => ({
@@ -109,7 +117,9 @@ function createPdfContext({ pages = [{}], window: windowStub } = {}) {
   const canvas = {
     getContext: () => ({
       drawImage: () => {},
-      getImageData: () => ({ data: [220, 25, 20, 255] }),
+      fillRect: () => {},
+      fillStyle: '',
+      getImageData: () => ({ data: [220, 25, 20, 255], width: 600, height: 800 }),
     }),
     toDataURL(type, quality) {
       canvasRequests.push([type, quality]);
@@ -151,8 +161,20 @@ function createPdfContext({ pages = [{}], window: windowStub } = {}) {
           resolveHref: unused,
         };
       }
-      assert.equal(title, '$:/plugins/lithic/lithic-import-handler/pdf.js');
-      return pdfjsLib;
+      if (title === '$:/plugins/lithic/lithic-import-handler/packed.js') {
+        return {
+          loadPdfJs: async () => pdfjsLib,
+          loadPdfWorker: async () => ({}),
+          loadOcrad: async () => {
+            ocr.loads += 1;
+            return (imageData) => {
+              ocr.calls += 1;
+              return ocrText;
+            };
+          },
+        };
+      }
+      throw new Error('unexpected require: ' + title);
     },
     $tw: {
       Tiddler,
@@ -223,7 +245,7 @@ function createPdfContext({ pages = [{}], window: windowStub } = {}) {
     setTimeout,
   };
 
-  return { context, listeners, tiddlers, canvasRequests, errors, saves, saveStates, canvas, viewports };
+  return { context, listeners, tiddlers, canvasRequests, errors, saves, saveStates, canvas, viewports, scales, ocr };
 }
 
 function loadPdfImportPlugin(options) {
@@ -661,11 +683,17 @@ test('a document whose pages disagree about direction is left as it is', async (
 // strength of two words.
 test('a page with almost no text is not turned', async () => {
   const stamp = { str: 'DRAFT', transform: [0, 1, -1, 0, 0, 0] };
-  const { context, viewports } = loadPdfImportPlugin({ pages: [{ items: [stamp] }] });
+  const { context, viewports, ocr } = loadPdfImportPlugin({ pages: [{ items: [stamp] }] });
 
-  await context.$tw.lithic.convertPdfToTiddlers(new ArrayBuffer(8), 'stamped-doc.pdf', () => {});
+  const imported = await context.$tw.lithic.convertPdfToTiddlers(new ArrayBuffer(8), 'stamped-doc.pdf', () => {});
 
-  assert.deepEqual(viewports, [0], 'five letters on one page are not a document direction');
+  assert.ok(viewports.every((turn) => turn === 0), 'five letters on one page are not a document direction');
+  assert.equal(ocr.loads, 1, 'five letters are below the OCR floor, so OCR is offered the page');
+  assert.match(
+    imported.find((tiddler) => tiddler.title === 'stamped-doc-text').text,
+    /#### Page 1\n\nDRAFT/,
+    'an empty OCR answer leaves the original text unmarked'
+  );
 });
 
 // --- One gesture, one document ------------------------------------------------
@@ -1051,4 +1079,162 @@ test('the folder crawl reads PDF page text and plain text through the shared rea
     null,
     'a type with no reader answers null rather than failing'
   );
+});
+
+// --- OCR on pages with no text layer -----------------------------------------
+//
+// The page image OCR reads is drawn at about 350 DPI on a temporary canvas and thrown away;
+// the marker in the extract is how a reader knows those words are a best effort.
+test('a page with no text layer is read with OCR and marked in the extract', async () => {
+  const loaded = loadPdfImportPlugin({ pages: [{ items: [] }], ocrText: 'Scanned page words' });
+
+  const imported = await loaded.context.$tw.lithic.convertPdfToTiddlers(new ArrayBuffer(8), 'scan.pdf', () => {});
+
+  assert.equal(loaded.ocr.loads, 1, 'OCR is loaded for the page with no text');
+  assert.equal(loaded.ocr.calls, 1, 'and asked for the page once');
+  assert.equal(loaded.scales[0], 2, 'the display page is still drawn at the normal scale');
+  assert.equal(loaded.scales[1], 350 / 72, 'the OCR page is drawn at 350 DPI');
+  const text = imported.find((tiddler) => tiddler.title === 'scan-text');
+  assert.match(text.text, /#### Page 1 \(OCR\)\n\nScanned page words/);
+});
+
+test('a PDF whose pages all have text never loads OCR', async () => {
+  const loaded = loadPdfImportPlugin({ pages: [{}, {}], ocrText: 'should not be used' });
+
+  const imported = await loaded.context.$tw.lithic.convertPdfToTiddlers(new ArrayBuffer(8), 'typed.pdf', () => {});
+
+  assert.equal(loaded.ocr.loads, 0, 'OCRad stays packed and unloaded when every page has words');
+  assert.equal(loaded.ocr.calls, 0);
+  const text = imported.find((tiddler) => tiddler.title === 'typed-text');
+  assert.equal(/\(OCR\)/.test(text.text), false, 'and no page is marked as OCR');
+  assert.equal(loaded.scales.length, 2, 'only the two display pages are drawn');
+});
+
+test('a page with only a few words keeps them when OCR finds nothing', async () => {
+  const loaded = loadPdfImportPlugin({
+    pages: [{ items: [{ str: 'Page 7', transform: [1, 0, 0, 1, 0, 0] }] }],
+    ocrText: '',
+  });
+
+  const imported = await loaded.context.$tw.lithic.convertPdfToTiddlers(new ArrayBuffer(8), 'sparse.pdf', () => {});
+
+  assert.equal(loaded.ocr.calls, 1, 'a page number is below the text floor, so OCR is offered the page');
+  const text = imported.find((tiddler) => tiddler.title === 'sparse-text');
+  assert.match(text.text, /#### Page 1\n\nPage 7/, 'the words the PDF carried are kept, unmarked, when OCR answers nothing');
+});
+
+test('a linked PDF import reads an image-only page with OCR and saves no page image', async () => {
+  const loaded = loadPdfImportPlugin({
+    pages: [{ items: [] }],
+    ocrText: 'Linked scan words',
+    window: {
+      __LITHIC_LITH_PATH__: 'C:\\work\\notes.lith',
+      __TAURI__: { core: { invoke: async (command) => {
+        if (command === 'lith_relative_path') return 'scan.pdf';
+        throw new Error('unexpected command ' + command);
+      } } },
+    },
+  });
+
+  const imported = await loaded.context.$tw.lithic.convertPdfToTiddlers(
+    new ArrayBuffer(8),
+    'scan.pdf',
+    () => {},
+    { sourcePath: 'C:\\work\\scan.pdf' }
+  );
+
+  assert.equal(loaded.ocr.calls, 1, 'the image-only page is read at import time even in linked-PDF mode');
+  assert.equal(loaded.canvasRequests.length, 0, 'no page image is encoded or saved for a linked PDF');
+  const text = imported.find((tiddler) => tiddler.title === 'scan-text');
+  assert.match(text.text, /#### Page 1 \(OCR\)\n\nLinked scan words/);
+  const whiteboard = imported.find((tiddler) => tiddler.title === 'scan-whiteboard');
+  const asset = Object.values(JSON.parse(whiteboard.text).document.assets)[0];
+  assert.equal(asset.src, '', 'the board still references the PDF rather than storing pixels');
+});
+
+// --- The packed loader ---------------------------------------------------------
+//
+// pdf.js, its worker and OCRad ship gzipped; `packed.js` inflates each once with the browser's
+// DecompressionStream and evaluates it. These tests use tiny stand-ins for the three sources
+// (the real bundles are exercised in a browser by scripts/test-pdf-import-artifact.mjs) and
+// check the contract: first use inflates and evaluates, later uses reuse the same result, a
+// failure is not cached, and creating the loader inflates nothing.
+function gzipSource(source) {
+  return zlib.gzipSync(Buffer.from(source, 'utf8'), { level: 9 }).toString('base64');
+}
+
+const PACKED_TITLES = {
+  pdfjs: '$:/plugins/lithic/lithic-import-handler/pdf.js',
+  pdfjsWorker: '$:/plugins/lithic/lithic-import-handler/pdf.worker.js',
+  ocrad: '$:/plugins/lithic/lithic-import-handler/ocrad.js',
+};
+
+function loadPackedModule(tiddlers) {
+  const reads = [];
+  const context = {
+    $tw: {
+      wiki: {
+        getTiddlerText(title) {
+          reads.push(title);
+          return tiddlers[title] ?? '';
+        },
+      },
+    },
+    atob,
+    Blob,
+    Response,
+    DecompressionStream,
+    TextDecoder,
+    Uint8Array,
+    Promise,
+    Error,
+    console,
+  };
+  const module = { exports: {} };
+  vm.runInNewContext(
+    moduleBody(path.join(pluginDir, 'packed.js.tid')),
+    { ...context, exports: module.exports },
+    { filename: 'packed.js.tid' }
+  );
+  return { packed: module.exports, reads };
+}
+
+test('the packed loader inflates and evaluates a library once, then reuses it', async () => {
+  const { packed, reads } = loadPackedModule({
+    [PACKED_TITLES.pdfjsWorker]: gzipSource('globalThis.pdfjsWorker = { worker: true };'),
+    [PACKED_TITLES.pdfjs]: gzipSource('globalThis.pdfjsLib = { getDocument: function() { return "fake"; } };'),
+  });
+
+  const first = await packed.loadPdfJs();
+  const second = await packed.loadPdfJs();
+  assert.equal(first, second, 'the evaluated library is kept for the session');
+  assert.equal(first.getDocument(), 'fake');
+  assert.equal(
+    reads.filter((title) => title === PACKED_TITLES.pdfjs).length,
+    1,
+    'the packed API tiddler is read once'
+  );
+});
+
+test('the packed loader inflates OCRad only when asked, and keeps the loaded function', async () => {
+  const { packed, reads } = loadPackedModule({
+    [PACKED_TITLES.ocrad]: gzipSource('var OCRAD = function(image) { return "words:" + (image ? 1 : 0); };'),
+  });
+
+  assert.equal(reads.length, 0, 'creating the loader inflates nothing');
+  const ocrad = await packed.loadOcrad();
+  const again = await packed.loadOcrad();
+  assert.equal(ocrad, again);
+  assert.equal(ocrad({}), 'words:1');
+  assert.equal(reads.length, 1, 'one inflate for the session');
+});
+
+test('a failed packed load is not cached, so a later attempt can try again', async () => {
+  const tiddlers = {};
+  const { packed } = loadPackedModule(tiddlers);
+  await assert.rejects(packed.loadOcrad(), /Packed library is missing/);
+
+  tiddlers[PACKED_TITLES.ocrad] = gzipSource('var OCRAD = function() { return "ok"; };');
+  const ocrad = await packed.loadOcrad();
+  assert.equal(ocrad({}), 'ok', 'the retry succeeds once the tiddler is there');
 });

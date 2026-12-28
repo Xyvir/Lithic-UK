@@ -1,4 +1,13 @@
 {
+  "gpl-3.0": {
+    "source": "https://www.gnu.org/licenses/gpl-3.0.txt",
+    "version": null,
+    "url": "https://www.gnu.org/licenses/gpl-3.0.txt",
+    "target": "wiki/local-plugins/lithic-import-handler/copying.tid",
+    "upstreamSha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "bodySha256": "81cbae84a29ce7e770bf2bc7b178e50bda0ce8de6067aba661b0bc7b05b562f8",
+    "fetchedAt": "2026-12-28T06:10:41.789Z"
+  },
   "jspython": {
     "source": "jspython-interpreter@2.2.2 dist/jspython-interpreter.min.js",
     "version": "2.2.2",
@@ -8,14 +17,23 @@
     "bodySha256": "904389bf807a564acf7445170bac41095c08db8915e1a72e53a39b5f8f3d0cf3",
     "fetchedAt": "2026-12-10T15:41:04.863Z"
   },
+  "ocrad": {
+    "source": "https://raw.githubusercontent.com/antimatter15/ocrad.js/master/ocrad.js",
+    "version": null,
+    "url": "https://raw.githubusercontent.com/antimatter15/ocrad.js/master/ocrad.js",
+    "target": "wiki/local-plugins/lithic-import-handler/ocrad.js.tid",
+    "upstreamSha256": "efcaa129e524217ffd21bd26dbd9a091c30b7b3e20ee9ab77be4c4a9f3fb9db8",
+    "bodySha256": "5e4733acf310cdaca5132b863c83a7818ef512f8ecb5ae9be665118b2d02e034",
+    "fetchedAt": "2026-12-28T06:10:41.603Z"
+  },
   "pdfjs": {
     "source": "pdfjs-dist@3.11.174 build/pdf.min.js",
     "version": "3.11.174",
     "url": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-3.11.174.tgz",
     "target": "wiki/local-plugins/lithic-import-handler/pdf.js.tid",
     "upstreamSha256": "5b5799e6f8c680663207ac5b42ee14eed2a406fa7af48f50c154f0c0b1566946",
-    "bodySha256": "86791280654fb3403853a2e3a39212941fd1c4af0c7e3608ae8f85cead458be0",
-    "fetchedAt": "2026-10-21T22:08:15.884Z"
+    "bodySha256": "c590cc69ce092af88c91a69f68ca1639a4f58f85de09a04a7ec285573bb42347",
+    "fetchedAt": "2026-12-28T06:10:39.971Z"
   },
   "pdfjs-worker": {
     "source": "pdfjs-dist@3.11.174 build/pdf.worker.min.js",
@@ -23,8 +41,8 @@
     "url": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-3.11.174.tgz",
     "target": "wiki/local-plugins/lithic-import-handler/pdf.worker.js.tid",
     "upstreamSha256": "feabdf309770ed24bba31a5467836cdc8cf639c705af27d52b585b041bb8527b",
-    "bodySha256": "6195a19b81679dfb8fbd6c387aa37cf212c83f02628d768d142925fddc3d88fb",
-    "fetchedAt": "2026-10-21T22:08:16.412Z"
+    "bodySha256": "123dd5689198bf8d57be0bf5eaedae1635126eae45854bf748be95c92622384c",
+    "fetchedAt": "2026-12-28T06:10:40.703Z"
   },
   "pele": {
     "source": "pele@1.13.0 dist/pele.global.js",

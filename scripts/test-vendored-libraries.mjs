@@ -24,11 +24,13 @@ import {
   extractTarEntry,
   latestVersion,
   normalizeNewlines,
+  packBody,
   readTargetFrontMatter,
   renderSummary,
   resolvedPackage,
   sha256,
   splitTiddler,
+  unpackBody,
   verifyEntry
 } from './vendor-libraries.mjs';
 
@@ -211,6 +213,41 @@ test('the check refuses a tiddler that ends with a newline', () => {
     writeFileSync(file, `${tiddler(FRONT_MATTER, 'var lib=1;')}\r\n`);
     const recorded = { target: entry.target, bodySha256: sha256('var lib=1;'), version: '1.0.0' };
     assert.throws(() => verifyEntry(entry, recorded, file), /ends with a newline/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pack gzip-base64 stores base64 gzip and still checks the source text', () => {
+  const entry = { name: 'example', pack: 'gzip-base64', minBytes: 10, expect: ['var lib'] };
+  const source = 'var lib=(()=>{})();\r\n'.repeat(100);
+  const packed = packBody(entry, source);
+  assert.match(packed, /^[A-Za-z0-9+/]+=*$/, 'the stored body is base64 text');
+  assert.equal(unpackBody(entry, packed), source, 'the source comes back byte for byte');
+  assert.ok(packed.length < source.length / 4, 'a repetitive source shrinks far below its text size');
+  assert.deepEqual(assertLooksRight(entry, unpackBody(entry, packed)), [], 'expect is measured on the unpacked source');
+  assert.equal(packBody({ name: 'plain' }, source), source, 'an entry without pack is untouched');
+  assert.throws(() => packBody({ name: 'bad', pack: 'brotli' }, source), /unknown pack/);
+});
+
+test('the offline check verifies a packed tiddler through its gzip body', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'vendor-test-'));
+  try {
+    const file = join(dir, 'packed.tid');
+    const entry = {
+      name: 'packed',
+      target: 'wiki/local-plugins/x/packed.tid',
+      pack: 'gzip-base64',
+      expect: ['var lib'],
+      minBytes: 4
+    };
+    writeFileSync(file, tiddler(FRONT_MATTER, packBody(entry, 'var lib=1;')));
+    const recorded = adoptEntry(entry, null, file);
+    assert.doesNotThrow(() => verifyEntry(entry, recorded, file));
+
+    writeFileSync(file, tiddler(FRONT_MATTER, 'not base64 gzip'));
+    const badRecorded = { ...recorded, bodySha256: sha256('not base64 gzip') };
+    assert.throws(() => verifyEntry(entry, badRecorded, file), /not valid base64 gzip data/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

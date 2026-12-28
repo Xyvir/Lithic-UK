@@ -31,6 +31,10 @@ var resolveHref = bookFormat.resolveHref;
 // which no archive holds, so it lives in its own module beside the book reader.
 var emlFormat = require("$:/plugins/lithic/lithic-import-handler/eml.js");
 var parseEml = emlFormat.parseEml;
+// pdf.js, its worker and OCRad are stored gzipped and are inflated on first use; this small
+// module is the loader. Nothing large is inflated until a PDF is opened or a page with no
+// text layer is met.
+var packed = require("$:/plugins/lithic/lithic-import-handler/packed.js");
 
 function generateUUID() {
     if (typeof crypto !== "undefined" && crypto.randomUUID) {
@@ -69,13 +73,9 @@ function base64ToArrayBuffer(base64) {
 }
 
 async function openPdfWithPdfJs(arrayBuffer, fileName, setProgress) {
-    const pdfjsLib = require("$:/plugins/lithic/lithic-import-handler/pdf.js");
-    if (!globalThis.pdfjsWorker) {
-        var workerText = $tw.wiki.getTiddlerText("$:/plugins/lithic/lithic-import-handler/pdf.worker.js");
-        if (workerText) {
-            (new Function(workerText))();
-        }
-    }
+    // Inflated from the packed tiddlers on the first PDF this session; the loader installs the
+    // worker before the API build because pdf.js picks the worker global up when it starts.
+    const pdfjsLib = await packed.loadPdfJs();
     if (pdfjsLib.GlobalWorkerOptions && !pdfjsLib.GlobalWorkerOptions.workerSrc) {
         pdfjsLib.GlobalWorkerOptions.workerSrc = "data:application/javascript,";
     }
@@ -631,6 +631,77 @@ function uprightTurn(readings) {
     return turn;
 }
 
+// --- Reading pages that have no text layer -------------------------------------
+//
+// A scanned page is a picture: the PDF carries no words to extract, and a Lith made from it
+// would be searchable for nothing. When the extracted words fall short of a text layer, the
+// page is read with OCRad (a best effort; GPL-3.0, vendored and packed in this plugin). The
+// pixels are drawn in memory at about 350 DPI and thrown away: only the words are kept, so an
+// OCR pass adds text to the Lith and no image bytes to its size.
+//
+// 350 DPI is what the tests that picked OCRad measured: clean 10-12 pt serif text came out at
+// roughly 90-100% word match around 325-350 DPI, and much worse at the importer's 144 DPI
+// display render. OCRad takes about 1.5-2 s per page at this size and its own heap is a fixed
+// 32 MB, so only one page is drawn at a time and its canvas is released straight after.
+
+// A page needs OCR when its extracted text has fewer non-space characters than this. It is the
+// same floor the direction reading uses: a stamp, page number or form field is not a text layer.
+var OCR_TEXT_FLOOR = 40;
+var OCR_SCALE = 350 / 72;
+var OCR_BACKGROUND = "#ffffff";
+
+function pageHasText(pageText) {
+    return String(pageText || "").replace(/\s+/g, "").length >= OCR_TEXT_FLOOR;
+}
+
+// The heading one page's words sit under. An OCR page says so, because its words are a best
+// effort and may carry mistakes the text layer would not.
+function pageHeading(entry) {
+    return "#### Page " + entry.page + (entry.ocr ? " (OCR)" : "");
+}
+
+/**
+ * The words OCRad reads from one page, or "" when OCR is unavailable or finds nothing.
+ *
+ * Best effort by design: a browser without DecompressionStream, a missing tiddler or a page
+ * that runs out of memory all answer "" rather than fail the import, so the page keeps whatever
+ * words it already had (possibly none). OCRad is asked for only when this function is called,
+ * which is what keeps a text PDF from ever inflating it.
+ */
+async function ocrPageText(page, rotation) {
+    var text = "";
+    var canvas = null;
+    try {
+        var ocrad = await packed.loadOcrad();
+        var viewport = page.getViewport({ scale: OCR_SCALE, rotation: rotation });
+        canvas = document.createElement("canvas");
+        canvas.width = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        var context = canvas.getContext("2d");
+        // The render is transparent where the page is blank, and OCRad reads a transparent
+        // pixel as black: paint the paper first or the page arrives inverted.
+        context.fillStyle = OCR_BACKGROUND;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: context, viewport: viewport }).promise;
+        var imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+        text = String(ocrad(imageData) || "")
+            .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
+            .split(/\r?\n/)
+            .map(function(line) { return line.replace(/\s+/g, " ").trim(); })
+            .filter(function(line) { return line.length > 0; })
+            .join("\n");
+    } catch (error) {
+        text = "";
+    } finally {
+        if (canvas) {
+            // Release the megapixel bitmap now rather than waiting for the garbage collector.
+            canvas.width = 0;
+            canvas.height = 0;
+        }
+    }
+    return text;
+}
+
 /**
  * A PDF as the pieces a document is built from: every page drawn once at the angle the
  * document is written at, and the words each page carries.
@@ -681,8 +752,18 @@ async function readPdfPages(arrayBuffer, fileName, setProgress) {
             .join(" ")
             .replace(/\s+/g, " ")
             .trim();
+        var pageRotation = ((page.rotate || 0) + turn) % 360;
+        var usedOcr = false;
+        if (!pageHasText(pageText)) {
+            setProgress("Converting " + fileName + " — reading page " + i + "/" + pdf.numPages + " with OCR...");
+            var ocrText = await ocrPageText(page, pageRotation);
+            if (ocrText) {
+                pageText = ocrText;
+                usedOcr = true;
+            }
+        }
         if (pageText) {
-            texts.push({ page: i, text: pageText });
+            texts.push({ page: i, text: pageText, ocr: usedOcr });
         }
     }
 
@@ -714,8 +795,17 @@ async function readPdfMetadata(arrayBuffer, fileName, setProgress) {
             .join(" ")
             .replace(/\s+/g, " ")
             .trim();
+        var usedOcr = false;
+        if (!pageHasText(pageText)) {
+            progress("Reading " + fileName + " — page " + i + "/" + pdf.numPages + " with OCR...");
+            var ocrText = await ocrPageText(page, appliedRotation);
+            if (ocrText) {
+                pageText = ocrText;
+                usedOcr = true;
+            }
+        }
         if (pageText) {
-            texts.push({ page: i, text: pageText });
+            texts.push({ page: i, text: pageText, ocr: usedOcr });
         }
     }
     return { pages: pages, texts: texts };
@@ -759,7 +849,7 @@ async function convertPdfDataToTiddlers(arrayBuffer, fileName, setProgress, opti
     var read = await readPdfDocument(arrayBuffer, fileName, setProgress, options);
     var images = read.pages;
     var pageTexts = read.texts.map(function(entry) {
-        return "#### Page " + entry.page + "\n\n" + entry.text;
+        return pageHeading(entry) + "\n\n" + entry.text;
     });
 
     const baseName = fileName.replace(/\.pdf$/i, "");
@@ -1262,7 +1352,7 @@ function mergedTextBody(containerTitle, documents) {
             section += "### " + doc.fileName + "\n\n";
         }
         section += doc.texts.map(function(entry) {
-            return "#### Page " + entry.page + "\n\n" + entry.text;
+            return pageHeading(entry) + "\n\n" + entry.text;
         }).join("\n\n");
         sections.push(section);
     });

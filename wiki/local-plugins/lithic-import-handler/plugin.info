@@ -1,11 +1,13 @@
 {
     "title": "$:/plugins/xyvir/lithic-import-handler",
     "name": "Import Handler",
-    "description": "Intercepts file drops (PDFs, Word documents, EPUBs, emails, images, notebooks) and converts them into native Lithic tiddlers.",
+    "description": "Intercepts file drops (PDFs, Word documents, EPUBs, emails, images, notebooks) and converts them into native Lithic tiddlers. Image-only PDF pages are read with OCR as a best effort.",
     "author": "Antigravity",
     "core-version": ">=5.3.0",
     "plugin-type": "plugin",
-    "version": "0.0.8",
+    "version": "0.0.9",
+    "license": "GPL-3.0-only",
+    "list": "readme",
     "dependents": [
         "$:/plugins/linonetwo/tw-whiteboard"
     ]
