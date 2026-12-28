@@ -33,8 +33,11 @@ var MAX_TEXT_PER_FILE = 120000;
 var MAX_TOTAL_TEXT = 4000000;
 
 var SEARCH_TITLE = "Search";
-var STATUS_TITLE = "$:/temp/lithic-crawl/status";
-var STATUS_TEXT_TITLE = "$:/temp/lithic-crawl/status-text";
+// The summary line lives under $:/lithic rather than $:/temp so the saved index keeps it:
+// a search.html opened on its own still says how many files were indexed, skipped or cut.
+// The running mark and the query stay in $:/temp, so a save never carries them.
+var STATUS_TITLE = "$:/lithic/folder-crawl/status";
+var STATUS_TEXT_TITLE = "$:/lithic/folder-crawl/status-text";
 var RUNNING_TITLE = "$:/temp/lithic-crawl/running";
 var QUERY_TITLE = "$:/temp/lithic-crawl/query";
 var STYLES_TITLE = "$:/lithic/folder-crawl/styles";

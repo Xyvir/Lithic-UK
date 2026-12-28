@@ -81,7 +81,11 @@ function loadCrawl({ folder = 'team', folderPath = '\\\\files\\share\\team', fil
         saveWiki: (options) => {
           saves.push({
             query: wiki.getTiddlerText('$:/temp/lithic-crawl/query'),
-            status: wiki.getTiddlerText('$:/temp/lithic-crawl/status-text'),
+            status: wiki.getTiddlerText('$:/lithic/folder-crawl/status-text'),
+            // What $:/core/save/all keeps: every tiddler except $:/temp and $:/state.
+            persisted: [...tiddlers.values()]
+              .map((entry) => entry.fields.title)
+              .filter((title) => !/^\$:\/(?:temp|state)\//.test(title)),
             files: [...tiddlers.values()].filter((tiddler) => String(tiddler.fields.tags || '').includes('File')).map((tiddler) => tiddler.fields.title)
           });
           if (options && typeof options.callback === 'function') options.callback();
@@ -114,7 +118,7 @@ function loadCrawl({ folder = 'team', folderPath = '\\\\files\\share\\team', fil
   async function settle(timeout = 3000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
-      const status = wiki.getTiddlerText('$:/temp/lithic-crawl/status-text');
+      const status = wiki.getTiddlerText('$:/lithic/folder-crawl/status-text');
       const last = saves.at(-1);
       if (!tiddlers.has('$:/temp/lithic-crawl/running') && saves.length >= 2 && last && last.status === status) {
         return;
@@ -166,10 +170,11 @@ test('a crawl creates the index first, then lists each file with its text and a 
   assert.equal(crawl.saves.at(-1).files.length, 5);
 
   const search = crawl.tiddler('Search').text;
-  assert.match(search, /\$:\/temp\/lithic-crawl\/status/);
-  assert.match(crawl.tiddler('$:/temp/lithic-crawl/status').text, /\{\{\$:\/temp\/lithic-crawl\/status-text\}\}/);
+  assert.match(search, /\$:\/lithic\/folder-crawl\/status/);
+  assert.match(crawl.tiddler('$:/lithic/folder-crawl/status').text, /\{\{\$:\/lithic\/folder-crawl\/status-text\}\}/);
+  assert.ok(!/\$:\/temp\/lithic-crawl\/status/.test(search), 'the status tiddlers are not under $:/temp');
   assert.match(search, /tag\[File\]search\{\$:\/temp\/lithic-crawl\/query\}sort\[title\]limit\[200\]/);
-  assert.match(crawl.tiddler('$:/temp/lithic-crawl/status').text, /tm-lithic-crawl-cancel/);
+  assert.match(crawl.tiddler('$:/lithic/folder-crawl/status').text, /tm-lithic-crawl-cancel/);
   const styles = crawl.tiddler('$:/lithic/folder-crawl/styles');
   assert.equal(styles.type, 'text/css');
   assert.deepEqual([...styles.tags], ['$:/tags/Stylesheet']);
@@ -204,10 +209,13 @@ test('a crawl creates the index first, then lists each file with its text and a 
 
   assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined, 'the running mark is gone when done');
   assert.equal(
-    crawl.tiddler('$:/temp/lithic-crawl/status-text').text,
+    crawl.tiddler('$:/lithic/folder-crawl/status-text').text,
     'Indexed 5 files. 1 file could not be read. 1 file has no text. 1 file was cut.'
   );
-  assert.equal(crawl.saves.at(-1).status, crawl.tiddler('$:/temp/lithic-crawl/status-text').text);
+  assert.equal(crawl.saves.at(-1).status, crawl.tiddler('$:/lithic/folder-crawl/status-text').text);
+  assert.ok(crawl.saves.at(-1).persisted.includes('$:/lithic/folder-crawl/status'), 'the saved index keeps the status page');
+  assert.ok(crawl.saves.at(-1).persisted.includes('$:/lithic/folder-crawl/status-text'), 'the saved index keeps the summary line');
+  assert.ok(!crawl.saves.at(-1).persisted.includes('$:/temp/lithic-crawl/running'), 'the running mark is not saved');
   assert.ok(crawl.listeners['tm-lithic-crawl-cancel'], 'the cancel message has a listener');
 });
 
@@ -249,7 +257,7 @@ test('a crawl cuts one huge text to the per-file cap and says so', async () => {
   assert.equal(huge.text.length, 120000);
   assert.match(huge['file-summary'], /text was cut to fit/);
   assert.equal(crawl.fileTiddler('small.txt').text, 'small words');
-  assert.equal(crawl.tiddler('$:/temp/lithic-crawl/status-text').text, 'Indexed 2 files. 1 file was cut.');
+  assert.equal(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, 'Indexed 2 files. 1 file was cut.');
 });
 
 test('a folder over the file limit shows the refusal and indexes nothing', async () => {
@@ -257,7 +265,7 @@ test('a folder over the file limit shows the refusal and indexes nothing', async
   const crawl = loadCrawl({ listError: message });
   await crawl.settle();
 
-  assert.equal(crawl.tiddler('$:/temp/lithic-crawl/status-text').text, message);
+  assert.equal(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, message);
   assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined);
   assert.equal(crawl.saves.at(-1).status, message);
   assert.equal(crawl.saves.at(-1).files.length, 0);
@@ -282,7 +290,7 @@ test('Cancel stops the crawl and keeps the files already listed', async () => {
   assert.equal(crawl.fileTiddler('two.txt').text, 'words of two.txt');
   assert.equal(crawl.tiddlers.has('three.txt'), false);
   assert.equal(
-    crawl.tiddler('$:/temp/lithic-crawl/status-text').text,
+    crawl.tiddler('$:/lithic/folder-crawl/status-text').text,
     'Stopped. 2 of 4 files are listed.'
   );
   assert.equal(crawl.tiddler('$:/temp/lithic-crawl/running'), undefined);
