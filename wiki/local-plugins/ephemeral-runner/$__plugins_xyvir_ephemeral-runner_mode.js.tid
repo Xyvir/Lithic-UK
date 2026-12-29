@@ -60,7 +60,33 @@ function defaultEnabled() {
     return detectMode() === "self-host" ? "yes" : "no";
 }
 
+// Where a locally installed Ephemeral server answers: the desktop tray service and a
+// self-host container on this machine both listen on the fixed loopback port 8787, with
+// the same POST body as the same-origin API.
+var LOCAL_ENDPOINT = "http://localhost:8787/ephemeral/api/v1/run";
+
+function localEndpoint() {
+    return LOCAL_ENDPOINT;
+}
+
+// The desktop app's own API (the invoke function), or null outside it. Tauri v2 puts
+// it on __TAURI__.core, v1 on __TAURI__.tauri, and some builds on __TAURI__ itself;
+// the bare __TAURI_INTERNALS__ is the last shape accepted, the same set the wiki's
+// import handler reads.
+function tauriInvoke() {
+    var win = (typeof window !== "undefined") ? window : null;
+    if (!win) return null;
+    var root = win.__TAURI__;
+    var invoke = root && (root.core && root.core.invoke || root.invoke || root.tauri && root.tauri.invoke);
+    if (typeof invoke !== "function" && win.__TAURI_INTERNALS__ && typeof win.__TAURI_INTERNALS__.invoke === "function") {
+        invoke = win.__TAURI_INTERNALS__.invoke;
+    }
+    return typeof invoke === "function" ? invoke : null;
+}
+
 exports.MODE_TIDDLER = MODE_TIDDLER;
 exports.detectMode = detectMode;
 exports.defaultEnabled = defaultEnabled;
+exports.localEndpoint = localEndpoint;
+exports.tauriInvoke = tauriInvoke;
 })();

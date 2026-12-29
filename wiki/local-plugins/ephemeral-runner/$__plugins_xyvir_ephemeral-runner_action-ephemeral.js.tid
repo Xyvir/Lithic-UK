@@ -96,16 +96,54 @@ class ActionEphemeralWidget extends Widget {
             }
             const base64code = window.btoa(binary);
             
-            // Tauri and webapp use the paper-light public swarm. The tray
-            // remains a completely invisible, user-controlled sidecar:
-            // users copy code, press its existing hotkey, and paste results
-            // wherever they choose. Lithic never detects or controls it.
-            const endpoint = await _resolveEphemeralEndpoint();
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ document_blob: base64code, timeout: 300 })
-            });
+            // Where the job runs, in order:
+            //   1. A local Ephemeral server on localhost:8787 (desktop app and webapp).
+            //   2. If nothing answers and the page is inside the desktop app, ask Rust to
+            //      start an ephemeral.exe that the user already has (nothing is downloaded),
+            //      wait briefly for it, and try localhost:8787 once more.
+            //   3. The paper-light swarm for paper-light mode, or the same-origin API for
+            //      a self-host instance.
+            const body = JSON.stringify({ document_blob: base64code, timeout: 300 });
+            const local = ephemeralMode.localEndpoint();
+            let response = null;
+            let lastErr = null;
+            if (local && ephemeralMode.detectMode() === "paper-light") {
+                try {
+                    response = await fetch(local, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: body
+                    });
+                } catch (err) {
+                    lastErr = err;
+                    response = null;
+                }
+                if (!response) {
+                    const invoke = ephemeralMode.tauriInvoke();
+                    if (invoke) {
+                        try {
+                            await invoke("local_ephemeral_start");
+                            await new Promise(function(resolve) { setTimeout(resolve, 1500); });
+                            response = await fetch(local, {
+                                method: 'POST',
+                                headers: {'Content-Type': 'application/json'},
+                                body: body
+                            });
+                        } catch (err) {
+                            lastErr = err;
+                            response = null;
+                        }
+                    }
+                }
+            }
+            if (!response) {
+                const endpoint = await _resolveEphemeralEndpoint();
+                response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: body
+                });
+            }
 
             // Surface HTTP errors instead of silently swallowing them: the
             // bastion answers 422 with {"detail": "..."} when a job cannot be

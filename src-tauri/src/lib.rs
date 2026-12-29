@@ -554,6 +554,34 @@ fn platform_capabilities() -> platform::Capabilities {
     platform::capabilities()
 }
 
+/// Starts an Ephemeral executable the user already has on this machine, if one is
+/// present, and returns its path. Nothing is downloaded or resolved on PATH: the copy
+/// beside the program is tried first, then the two install locations the Windows tray
+/// uses. The wiki calls this only after `localhost:8787` did not answer, and tries that
+/// loopback address again once the executable has been started.
+#[tauri::command]
+fn local_ephemeral_start() -> Result<String, String> {
+    let path = local_ephemeral_path().ok_or_else(|| "No local Ephemeral executable found".to_string())?;
+    std::process::Command::new(&path)
+        .spawn()
+        .map_err(|error| format!("Could not start {}: {}", path.display(), error))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn local_ephemeral_path() -> Option<std::path::PathBuf> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(dir) = platform::program_dir() {
+        candidates.push(dir.join("ephemeral.exe"));
+        candidates.push(dir.join("Ephemeral.exe"));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let local = std::path::PathBuf::from(local);
+        candidates.push(local.join("Ephemeral").join("Ephemeral.exe"));
+        candidates.push(local.join("Ephemeral-Distributed").join("Ephemeral-Distributed.exe"));
+    }
+    candidates.into_iter().find(|path| path.is_file())
+}
+
 /// The board this app was asked to open, if it was asked, and only once.
 ///
 /// A tap in a board's sign-in window hands this app a `lithic://` address, which the phone's own
@@ -4210,6 +4238,7 @@ pub fn run() {
             install_monolith,
             install_status,
             platform_capabilities,
+            local_ephemeral_start,
             take_deep_link,
             take_shared_text,
             take_open_document,

@@ -5,5 +5,5 @@ tags: $:/tags/Lithic/SettingsSection
   <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Private Ephemeral Runner" default:"yes" hint:"(takes effect immediately)">>
 </$reveal>
 <$reveal type="nomatch" state="$:/state/lithic/ephemeral-runner/mode" text="self-host">
-  <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Public Ephemeral Runner" default:"no" hint:"(takes effect immediately)">>
+  <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Ephemeral Runner" default:"no" hint:"(uses a local ephemeral.exe or localhost:8787 first, then the public swarm; takes effect immediately)">>
 </$reveal>
