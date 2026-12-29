@@ -18,7 +18,7 @@ const epubPath = path.join(pluginDir, 'epub.js.tid');
 const fixtureDir = path.join(repoRoot, 'scripts/fixtures/crawl');
 const fixtureManifestPath = path.join(repoRoot, 'scripts/fixtures/crawl-manifest.json');
 
-const SCHEMA_TITLE = '$:/lithic/schemas/folder-crawl-file';
+const SCHEMA_TITLE = '$:/lithic/schemas/directory';
 const ROW_BODY_STUB = `{{${SCHEMA_TITLE}!!row-body}}`;
 const withRowBody = (text) => (text ? `${ROW_BODY_STUB}\n\n${text}` : ROW_BODY_STUB);
 

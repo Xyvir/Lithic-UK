@@ -60,7 +60,7 @@ var SOURCE_TITLE = "$:/lithic/folder-crawl/source";
 
 // The file schema the crawled rows use. Rows carry it in `structure-schema`, belong to the
 // Search table in `structure-table`, and put the extracted text in their own body.
-var SCHEMA_TITLE = "$:/lithic/schemas/folder-crawl-file";
+var SCHEMA_TITLE = "$:/lithic/schemas/directory";
 var SCHEMA_DESCRIPTION = "Directory";
 var FOLDER_STATUS = "Folder";
 var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed", FOLDER_STATUS];
