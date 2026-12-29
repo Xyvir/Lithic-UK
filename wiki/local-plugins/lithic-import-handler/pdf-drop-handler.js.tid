@@ -2353,7 +2353,8 @@ async function readEmlText(arrayBuffer, depth) {
 
 // The text of one file, chosen by its extension. Returns a promise of a string, or null when
 // this wiki has no text reader for the type. HTML is indexed as its words, not as markup.
-function readFileText(fileName, arrayBuffer, setProgress, depth) {
+// `status` is an optional object the SQLite reader marks with `clipped: true` when its cap cuts rows.
+function readFileText(fileName, arrayBuffer, setProgress, depth, status) {
     var name = String(fileName || "");
     var match = /\.([^.\/\\]+)$/.exec(name);
     var ext = match ? match[1].toLowerCase() : "";
@@ -2394,7 +2395,7 @@ function readFileText(fileName, arrayBuffer, setProgress, depth) {
         if (typeof sqliteFormat.readSqliteText !== "function") {
             return Promise.resolve(null);
         }
-        return Promise.resolve(sqliteFormat.readSqliteText(new Uint8Array(arrayBuffer)));
+        return Promise.resolve(sqliteFormat.readSqliteText(new Uint8Array(arrayBuffer), status));
     }
     return Promise.resolve(null);
 }

@@ -488,7 +488,9 @@ async function readTextOf(file, budget) {
     try {
         var base64 = await invoke("read_file_base64", { path: file.path });
         var bytes = base64ToArrayBuffer(base64);
-        var text = await $tw.lithic.readFileText(file.name, bytes, null);
+        // This status also covers readers that apply their own cap, such as the SQLite reader.
+        var readStatus = {};
+        var text = await $tw.lithic.readFileText(file.name, bytes, null, 0, readStatus);
         if (text === null || typeof text === "undefined") {
             return { text: "", note: "no text in this file type", counted: "empty" };
         }
@@ -497,7 +499,7 @@ async function readTextOf(file, budget) {
             return { text: "", note: "no text found", counted: "empty" };
         }
         var cap = Math.min(MAX_TEXT_PER_FILE, budget.remaining);
-        var clipped = text.length > cap;
+        var clipped = text.length > cap || readStatus.clipped === true;
         if (clipped) text = text.slice(0, cap);
         budget.remaining -= text.length;
         return {

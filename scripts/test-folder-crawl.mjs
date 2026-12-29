@@ -303,7 +303,7 @@ function loadCrawl({
         }
       },
       lithic: {
-        readFileText: async (name, bytes, progress) => readText(name, bytes, progress)
+        readFileText: async (name, bytes, progress, depth, status) => readText(name, bytes, progress, status)
       }
     },
     window: Object.assign(
@@ -763,6 +763,23 @@ test('a crawl cuts one huge text to the per-file cap and says so', async () => {
   assert.equal(huge.Status, 'Cut');
   assert.equal(crawl.fileTiddler('small.txt').text, withRowBody('small words'));
   assert.equal(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, 'Indexed 2 files. 1 file was cut.');
+});
+
+test('a reader that reports its own clip makes the crawl row Cut', async () => {
+  const databaseText = 'database row '.repeat(6000);
+  const crawl = loadCrawl({
+    files: [file('project.dcf')],
+    readText: (name, bytes, progress, status) => {
+      status.clipped = true;
+      return databaseText;
+    }
+  });
+  await crawl.settle();
+
+  const row = crawl.fileTiddler('project.dcf');
+  assert.equal(row.Status, 'Cut');
+  assert.equal(row.text, withRowBody(databaseText), 'the text is kept when the reader clipped it below the crawl cap');
+  assert.equal(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, 'Indexed 1 file. 1 file was cut.');
 });
 
 test('a folder over the file limit shows the refusal and indexes nothing', async () => {

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
@@ -35,6 +37,48 @@ function dwgFixtureArrayBuffer(name) {
 function plant3dFixtureArrayBuffer(name) {
   const bytes = readFileSync(path.join(plant3dFixtureDir, name));
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+
+/**
+ * A temporary SQLite database with Plant 3D schema tables first and a long data table after
+ * the core project tables. The schema rows alone exceed the reader's 120000-character cap when
+ * read first, so this pins that project data wins the cap and the reader reports the clip.
+ */
+function schemaFirstPlant3dDatabase() {
+  const dir = mkdtempSync(path.join(tmpdir(), 'lithic-plant3d-'));
+  const file = path.join(dir, 'schema-first.dcf');
+  try {
+    const db = new DatabaseSync(file);
+    try {
+      db.exec(`
+        CREATE TABLE PnPTables (TableName TEXT, BaseTable TEXT, Note TEXT);
+        CREATE TABLE PnPProperties (TableName TEXT, PropertyName TEXT);
+        CREATE TABLE PnPProject (Project_Name TEXT, Project_Number TEXT);
+        CREATE TABLE PnPDrawings ("Dwg Name" TEXT, Path TEXT);
+        CREATE TABLE Equipment (PnPID INTEGER, Tag TEXT, Type TEXT);
+        CREATE TABLE EngineeringItems (PnPID INTEGER, Description TEXT);
+      `);
+      const schemaTable = db.prepare('INSERT INTO PnPTables VALUES (?, ?, ?)');
+      const schemaProperty = db.prepare('INSERT INTO PnPProperties VALUES (?, ?)');
+      const item = db.prepare('INSERT INTO EngineeringItems VALUES (?, ?)');
+      db.exec('BEGIN');
+      for (let i = 0; i < 2500; i++) {
+        schemaTable.run(`SchemaTable${i}`, 'PnPBase', 'schema metadata for a Plant 3D table '.repeat(2));
+        item.run(i + 1, `Valve assembly for line 100-CW-01 item ${i} with description text`);
+      }
+      for (let i = 0; i < 100; i++) schemaProperty.run(`SchemaTable${i}`, `SchemaProperty${i}`);
+      db.prepare('INSERT INTO PnPProject VALUES (?, ?)').run('Schema First Plant', 'P-2026-014');
+      db.prepare('INSERT INTO PnPDrawings VALUES (?, ?)').run('Grade.dwg', 'Plant_3D_Models/Grade.dwg');
+      db.prepare('INSERT INTO Equipment VALUES (?, ?, ?)').run(1, 'P-1004', 'P');
+      db.exec('COMMIT');
+    } finally {
+      db.close();
+    }
+    const bytes = readFileSync(file);
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -1384,7 +1428,9 @@ test('the crawl reads DWG drawings by inflating their compressed section pages',
 
 test('the crawl reads Plant 3D project databases and PCF piping files', async () => {
   const { context } = loadPdfImportPlugin();
-  const database = await context.$tw.lithic.readFileText('plant3d-sample.dcf', plant3dFixtureArrayBuffer('plant3d-sample.dcf'), null);
+  const status = {};
+  const database = await context.$tw.lithic.readFileText('plant3d-sample.dcf', plant3dFixtureArrayBuffer('plant3d-sample.dcf'), null, 0, status);
+  assert.equal(status.clipped, false, 'a small database is not marked clipped');
   assert.match(database, /^## Project\nProjectName \| ProjectNumber \| Description\nNorth Plant Expansion \| P-2026-014/m);
   assert.match(database, /## TagRegister\nId \| TagNumber \| Description \| LineNumber \| Service/);
   assert.match(database, / \| P-101A \| Feed transfer pump \| 100-CW-01 \| Cooling Water/);
@@ -1402,6 +1448,20 @@ test('the crawl reads Plant 3D project databases and PCF piping files', async ()
   const pcf = await context.$tw.lithic.readFileText('plant3d-sample.pcf', plant3dFixtureArrayBuffer('plant3d-sample.pcf'), null);
   assert.match(pcf, /PIPELINE-REFERENCE 100-CW-01/);
   assert.match(pcf, /COMPONENT-ATTRIBUTE3 P-101A/);
+});
+
+test('the crawl reads Plant 3D project data before schema tables and marks clipped output', async () => {
+  const { context } = loadPdfImportPlugin();
+  const status = {};
+  const text = await context.$tw.lithic.readFileText('schema-first.dcf', schemaFirstPlant3dDatabase(), null, 0, status);
+
+  assert.match(text, /^## PnPProject\nProject_Name \| Project_Number\nSchema First Plant \| P-2026-014/);
+  assert.match(text, /^## PnPDrawings\nDwg Name \| Path\nGrade\.dwg \| Plant_3D_Models\/Grade\.dwg$/m);
+  assert.match(text, /^## Equipment\nPnPID \| Tag \| Type\n1 \| P-1004 \| P$/m);
+  assert.match(text, /^## EngineeringItems\n/m, 'readable project data follows the core project tables');
+  assert.ok(!text.includes('## PnPTables'), 'schema tables do not take the character cap');
+  assert.equal(text.length, 120000, 'the database text stops at the reader cap');
+  assert.equal(status.clipped, true, 'the reader reports that the cap cut rows');
 });
 
 // The loremfile RTF is plain prose; this small hand-written file keeps the escape, hex and

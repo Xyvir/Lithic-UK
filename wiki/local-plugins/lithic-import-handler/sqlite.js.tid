@@ -12,8 +12,11 @@ used by AutoCAD Plant 3D projects.
 
 The reader parses the SQLite file header, walks each user table's B-tree (including WITHOUT
 ROWID tables), decodes its records and writes plain rows under each table name and column
-list. It does not execute SQL or follow indexes. Damaged pages, cycles and oversized payloads
-are skipped, and the returned text is capped to keep a damaged or huge database safe to crawl.
+list. Project data tables are written before Plant 3D schema tables, so the text cap does not
+stop at schema definitions. When the cap leaves content out, the optional status object's
+`clipped` field is set to true. It does not execute SQL or follow indexes. Damaged pages,
+cycles and oversized payloads are skipped, and the returned text is capped to keep a damaged
+or huge database safe to crawl.
 \*/
 (function() {
 "use strict";
@@ -539,9 +542,92 @@ function cleanCell(value) {
     return String(value).replace(/\s+/g, " ").trim();
 }
 
-function renderDatabase(db) {
+var SCHEMA_TABLES = {
+    pnpdatabase: 1,
+    pnptables: 1,
+    pnpproperties: 1,
+    pnprelationshiptypes: 1,
+    pnproletypes: 1,
+    pnprelationshipproperties: 1,
+    pnptableattributes: 1,
+    pnpcolumnattributes: 1,
+    pnprowrelations: 1,
+    pnpindexes: 1,
+    pnpindexcolumns: 1
+};
+
+var CORE_TABLES = {
+    pnpprojectcategories: 1,
+    pnpproject: 1,
+    pnpdrawingcategories: 1,
+    pnpdrawings: 1,
+    pnpprojectvariables: 1,
+    pnptagformat: 1,
+    pnpworkhistory: 1,
+    pnptagregistry: 1,
+    equipment: 1,
+    heatexchangers: 1,
+    heatexchanger: 1,
+    pumps: 1,
+    pump: 1,
+    tanks: 1,
+    tank: 1,
+    vessels: 1,
+    vessel: 1,
+    handvalves: 1,
+    valve: 1,
+    instrumentation: 1,
+    instrument: 1,
+    pipelines: 1,
+    signallines: 1,
+    pipelinelinegroup: 1,
+    p3dlinegroup: 1,
+    nozzles: 1,
+    nozzle: 1
+};
+
+var BULK_TABLES = {
+    pnpbase: 1,
+    pnpdatalinks: 1,
+    assetownership: 1,
+    p3dconnector: 1,
+    p3dpartconnection: 1,
+    partport: 1
+};
+
+var READABLE_COLUMN = /(tag|name|description|title|path|dwg|comment|note|author|value|type|spec|code|service|area|manufacturer|model|supplier|material|standard|number|classname|label|category|picklist|project|status)/i;
+
+function tablePriority(table) {
+    var name = String(table.name || "").toLowerCase();
+    if (SCHEMA_TABLES[name]) {
+        return 3;
+    }
+    if (CORE_TABLES[name]) {
+        return 0;
+    }
+    if (BULK_TABLES[name] || /relationship$|relations$/.test(name)) {
+        return 2;
+    }
+    for (var i = 0; i < table.columns.length; i++) {
+        if (READABLE_COLUMN.test(table.columns[i])) {
+            return 1;
+        }
+    }
+    return 2;
+}
+
+function renderDatabase(db, status) {
     var output = "";
     var full = false;
+    if (status && typeof status === "object") {
+        status.clipped = false;
+    }
+
+    function markClipped() {
+        if (status && typeof status === "object") {
+            status.clipped = true;
+        }
+    }
 
     function append(text) {
         if (full) {
@@ -553,11 +639,13 @@ function renderDatabase(db) {
         var room = MAX_TEXT_CHARS - output.length;
         if (room <= 0) {
             full = true;
+            markClipped();
             return false;
         }
         if (text.length > room) {
             output += text.slice(0, room);
             full = true;
+            markClipped();
             return false;
         }
         output += text;
@@ -565,8 +653,10 @@ function renderDatabase(db) {
     }
 
     var tables = [];
+    var tableOrder = 0;
     walkBtree(db, 1, function(record) {
         if (tables.length >= MAX_TABLES) {
+            markClipped();
             return false;
         }
         if (record.length < 5) {
@@ -584,14 +674,21 @@ function renderDatabase(db) {
             return true;
         }
         var createSql = typeof sql === "string" ? sql : "";
-        tables.push({
+        var table = {
             name: name,
             rootPage: rootPage,
             columns: parseColumnNames(createSql),
-            withoutRowid: /WITHOUT\s+ROWID/i.test(createSql)
-        });
+            withoutRowid: /WITHOUT\s+ROWID/i.test(createSql),
+            order: tableOrder++
+        };
+        table.priority = tablePriority(table);
+        tables.push(table);
         return true;
     }, false);
+
+    tables.sort(function(a, b) {
+        return a.priority !== b.priority ? a.priority - b.priority : a.order - b.order;
+    });
 
     for (var t = 0; t < tables.length && !full; t++) {
         var table = tables[t];
@@ -631,7 +728,7 @@ function renderDatabase(db) {
     return output.trim();
 }
 
-function readSqliteText(input) {
+function readSqliteText(input, status) {
     var bytes = toBytes(input);
     if (!bytes) {
         return null;
@@ -640,7 +737,7 @@ function readSqliteText(input) {
     if (!db) {
         return null;
     }
-    return renderDatabase(db);
+    return renderDatabase(db, status);
 }
 
 exports.readSqliteText = readSqliteText;
