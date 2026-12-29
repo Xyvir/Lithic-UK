@@ -23,8 +23,8 @@
     "url": "https://raw.githubusercontent.com/antimatter15/ocrad.js/master/ocrad.js",
     "target": "wiki/local-plugins/lithic-import-handler/ocrad.js.tid",
     "upstreamSha256": "efcaa129e524217ffd21bd26dbd9a091c30b7b3e20ee9ab77be4c4a9f3fb9db8",
-    "bodySha256": "5e4733acf310cdaca5132b863c83a7818ef512f8ecb5ae9be665118b2d02e034",
-    "fetchedAt": "2026-12-28T06:10:41.603Z"
+    "bodySha256": "59da88549058c730ee3c80a287d57f7e12164d04e90d83902e8910011f0c9974",
+    "fetchedAt": "2026-12-28T21:35:33.353Z"
   },
   "pdfjs": {
     "source": "pdfjs-dist@3.11.174 build/pdf.min.js",
@@ -32,8 +32,8 @@
     "url": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-3.11.174.tgz",
     "target": "wiki/local-plugins/lithic-import-handler/pdf.js.tid",
     "upstreamSha256": "5b5799e6f8c680663207ac5b42ee14eed2a406fa7af48f50c154f0c0b1566946",
-    "bodySha256": "c590cc69ce092af88c91a69f68ca1639a4f58f85de09a04a7ec285573bb42347",
-    "fetchedAt": "2026-12-28T06:10:39.971Z"
+    "bodySha256": "5bab09dbb00aca4609a12f1aa7e5aa8807807393039193abdd8f3292195b8193",
+    "fetchedAt": "2026-12-28T21:35:32.332Z"
   },
   "pdfjs-worker": {
     "source": "pdfjs-dist@3.11.174 build/pdf.worker.min.js",
@@ -41,8 +41,8 @@
     "url": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-3.11.174.tgz",
     "target": "wiki/local-plugins/lithic-import-handler/pdf.worker.js.tid",
     "upstreamSha256": "feabdf309770ed24bba31a5467836cdc8cf639c705af27d52b585b041bb8527b",
-    "bodySha256": "123dd5689198bf8d57be0bf5eaedae1635126eae45854bf748be95c92622384c",
-    "fetchedAt": "2026-12-28T06:10:40.703Z"
+    "bodySha256": "9fb121f3f21f2168e06c2fc3aa5a5d4b97bd48534fb5071aa64515e3e130c01b",
+    "fetchedAt": "2026-12-28T21:35:32.875Z"
   },
   "pele": {
     "source": "pele@1.13.0 dist/pele.global.js",
