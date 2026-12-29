@@ -1,0 +1,442 @@
+title: $:/plugins/lithic/lithic-import-handler/lithify.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/plugins/lithic/lithic-import-handler/lithify.js
+type: application/javascript
+module-type: library
+
+Turns the Markdown content of a crawled folder into one `.lith` wiki: a Logseq
+graph or journal becomes Streams nodes, and a Jekyll post or page becomes a
+content tiddler with its YAML front matter as fields. Plain Markdown folders
+with no front matter become plain content tiddlers too.
+\*/
+(function() {
+"use strict";
+
+var LITH_REMINDER = "To experience this content interactively, navigate to https://lithic.uk and paste this entire text document there.";
+var DELIMITER = "\n\u2042\u2042\u2042\n";
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var IGNORED_DIRS = {
+    "_layouts": true,
+    "_includes": true,
+    "_sass": true,
+    "_data": true,
+    "_plugins": true,
+    "_site": true,
+    "logseq": true,
+    "node_modules": true,
+    "vendor": true
+};
+
+function extensionOf(name) {
+    var match = /\.([^.\/\\]+)$/.exec(String(name || ""));
+    return match ? match[1].toLowerCase() : "";
+}
+
+function normalizeRelative(value) {
+    return String(value || "").replace(/\\/g, "/");
+}
+
+function isContentMarkdown(relative) {
+    var value = normalizeRelative(relative);
+    var ext = extensionOf(value);
+    if (ext !== "md" && ext !== "markdown") return false;
+    var parts = value.split("/");
+    for (var i = 0; i < parts.length - 1; i++) {
+        if (IGNORED_DIRS[parts[i].toLowerCase()]) return false;
+    }
+    return true;
+}
+
+function pad2(value) {
+    return value < 10 ? "0" + value : String(value);
+}
+
+function ordinal(day) {
+    var mod100 = day % 100;
+    if (mod100 >= 11 && mod100 <= 13) return "th";
+    if (day % 10 === 1) return "st";
+    if (day % 10 === 2) return "nd";
+    if (day % 10 === 3) return "rd";
+    return "th";
+}
+
+function journalTitle(year, month, day) {
+    var monthName = MONTHS[month - 1] || pad2(month);
+    return day + ordinal(day) + " " + monthName + " " + year;
+}
+
+function dateCode(year, month, day) {
+    return String(year) + pad2(month) + pad2(day) + "000000000";
+}
+
+function parseScalar(value) {
+    var text = String(value === null || value === undefined ? "" : value).trim();
+    if (text.length >= 2) {
+        var first = text.charAt(0);
+        var last = text.charAt(text.length - 1);
+        if ((first === "\"" && last === "\"") || (first === "'" && last === "'")) {
+            text = text.slice(1, -1);
+        }
+    }
+    return text;
+}
+
+function parseInlineList(value) {
+    var inner = String(value || "").trim().replace(/^\[|\]$/g, "");
+    if (!inner.trim()) return [];
+    return inner.split(",").map(parseScalar).filter(function(item) { return item !== ""; });
+}
+
+function parseYaml(block) {
+    var fields = {};
+    var lines = String(block || "").split(/\r?\n/);
+    var listKey = null;
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        if (!line.trim() || /^\s*#/.test(line)) continue;
+        var listItem = /^\s*-\s+(.*)$/.exec(line);
+        if (listItem && listKey) {
+            if (!Array.isArray(fields[listKey])) fields[listKey] = [];
+            fields[listKey].push(parseScalar(listItem[1]));
+            continue;
+        }
+        var match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+        if (!match) continue;
+        var key = match[1].toLowerCase();
+        var value = match[2].trim();
+        listKey = null;
+        if (!value) {
+            fields[key] = [];
+            listKey = key;
+        } else if (/^\[.*\]$/.test(value)) {
+            fields[key] = parseInlineList(value);
+        } else {
+            fields[key] = parseScalar(value);
+        }
+    }
+    return fields;
+}
+
+function splitFrontMatter(source) {
+    var text = String(source || "").replace(/^\uFEFF/, "");
+    var match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+    if (!match) return { fields: {}, body: text, present: false };
+    return {
+        fields: parseYaml(match[1]),
+        body: text.slice(match[0].length),
+        present: true
+    };
+}
+
+function textValue(value) {
+    if (Array.isArray(value)) return value.join(" ");
+    if (value === null || value === undefined) return "";
+    return String(value).trim();
+}
+
+function addTag(tags, seen, value) {
+    if (Array.isArray(value)) {
+        for (var i = 0; i < value.length; i++) addTag(tags, seen, value[i]);
+        return;
+    }
+    var text = textValue(value);
+    if (!text) return;
+    var pieces = text.split(/[\s,]+/);
+    for (var j = 0; j < pieces.length; j++) {
+        var tag = pieces[j].replace(/^#/, "");
+        if (!tag) continue;
+        var key = tag.toLowerCase();
+        if (seen[key]) continue;
+        seen[key] = true;
+        tags.push(tag);
+    }
+}
+
+function tagsFromFields(fields, extraTags) {
+    var tags = [];
+    var seen = {};
+    if (fields) {
+        addTag(tags, seen, fields.tags);
+        addTag(tags, seen, fields.categories);
+    }
+    for (var i = 0; i < (extraTags || []).length; i++) addTag(tags, seen, extraTags[i]);
+    return tags;
+}
+
+function tagField(tags) {
+    return tags.map(function(tag) {
+        return /^[^\s\[\]{}]+$/.test(tag) ? tag : "[[" + tag + "]]";
+    }).join(" ");
+}
+
+function stringList(items) {
+    return items.map(function(item) { return "[[" + item + "]]"; }).join(" ");
+}
+
+function baseStem(value) {
+    var clean = normalizeRelative(value).replace(/^.*\//, "");
+    return clean.replace(/\.[^.]+$/, "");
+}
+
+function humanizeSlug(value) {
+    return String(value || "").replace(/[-_]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function parseDateParts(value) {
+    var match = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(value || "").trim());
+    if (!match) return null;
+    return { year: Number(match[1]), month: Number(match[2]), day: Number(match[3]) };
+}
+
+function defuseBraces(text) {
+    return String(text || "")
+        .replace(/\{\{/g, "&#123;&#123;")
+        .replace(/\}\}/g, "&#125;&#125;")
+        .replace(/\{%/g, "&#123;%")
+        .replace(/%\}/g, "%&#125;");
+}
+
+function trimBody(text) {
+    return String(text || "").replace(/^\s+|\s+$/g, "");
+}
+
+function uniqueTitle(base, taken) {
+    var title = String(base || "Untitled").trim() || "Untitled";
+    if (!taken[title]) {
+        taken[title] = true;
+        return title;
+    }
+    var suffix = 2;
+    while (taken[title + " (" + suffix + ")"]) suffix++;
+    var resolved = title + " (" + suffix + ")";
+    taken[resolved] = true;
+    return resolved;
+}
+
+// A Logseq page can begin with `key:: value` page properties before its first
+// bullet. They are metadata, not body text, so take only the leading block.
+function leadingLogseqProperties(body) {
+    var fields = {};
+    var kept = [];
+    var started = false;
+    var lines = String(body || "").split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        if (!started) {
+            if (!line.trim()) continue;
+            var match = /^([A-Za-z][A-Za-z0-9_-]*)::[ \t]*(.*)$/.exec(line);
+            if (match) {
+                var key = match[1].toLowerCase();
+                if (!fields[key]) fields[key] = [];
+                fields[key].push(parseScalar(match[2]));
+                continue;
+            }
+            started = true;
+        }
+        kept.push(line);
+    }
+    return { fields: fields, body: kept.join("\n") };
+}
+
+function indentWidth(value) {
+    var width = 0;
+    for (var i = 0; i < value.length; i++) width += value.charAt(i) === "\t" ? 4 : 1;
+    return width;
+}
+
+// Logseq files are outline bullets. Each bullet becomes a Streams child
+// tiddler, with nested bullets as its own children and its text as the body.
+function addLogseqOutline(body, pageTitle, pageFields, taken, tiddlers) {
+    var lines = String(body || "").split(/\r?\n/);
+    var rootChildren = [];
+    var preamble = [];
+    var nodes = [];
+    var stack = [];
+    var current = null;
+    var counter = 0;
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        var bullet = /^([ \t]*)[-*+][ \t]+(.*)$/.exec(line);
+        if (bullet) {
+            var indent = indentWidth(bullet[1]);
+            while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+            var parent = stack.length ? stack[stack.length - 1] : null;
+            var title = uniqueTitle(pageTitle + " \u00b7 " + (++counter), taken);
+            var node = {
+                title: title,
+                indent: indent,
+                parentTitle: parent ? parent.title : pageTitle,
+                children: [],
+                lines: [bullet[2].replace(/\s+$/, "")]
+            };
+            if (parent) parent.children.push(title);
+            else rootChildren.push(title);
+            nodes.push(node);
+            stack.push(node);
+            current = node;
+        } else if (!line.trim()) {
+            if (current) current.lines.push("");
+        } else if (current) {
+            current.lines.push(line.replace(/^[ \t]+/, ""));
+        } else {
+            preamble.push(line);
+        }
+    }
+    if (rootChildren.length) pageFields["stream-list"] = stringList(rootChildren);
+    pageFields.text = defuseBraces(trimBody(preamble.join("\n")));
+    for (var j = 0; j < nodes.length; j++) {
+        var entry = nodes[j];
+        var fields = {
+            title: entry.title,
+            type: "text/x-markdown",
+            parent: entry.parentTitle,
+            "stream-type": "default",
+            text: defuseBraces(trimBody(entry.lines.join("\n")))
+        };
+        if (entry.children.length) fields["stream-list"] = stringList(entry.children);
+        tiddlers.push(fields);
+    }
+    return nodes.length;
+}
+
+function folderTitleOf(folder) {
+    var raw = String(folder || "").trim();
+    if (!raw || raw === "/" || /^[A-Za-z]:[\\/]?$/.test(raw)) return "Imported";
+    return raw;
+}
+
+function serialize(tiddlers) {
+    var sorted = tiddlers.slice().sort(function(a, b) {
+        return String(a.title) < String(b.title) ? -1 : String(a.title) > String(b.title) ? 1 : 0;
+    });
+    var blocks = sorted.map(function(tiddler) {
+        var keys = Object.keys(tiddler).filter(function(key) {
+            return key !== "text" && tiddler[key] !== undefined && tiddler[key] !== null && tiddler[key] !== "";
+        }).sort();
+        var fieldText = "";
+        for (var i = 0; i < keys.length; i++) {
+            fieldText += keys[i] + ": " + String(tiddler[keys[i]]) + "\n";
+        }
+        return fieldText + (tiddler.text ? "\n" + String(tiddler.text) : "\n");
+    });
+    return [LITH_REMINDER].concat(blocks).join(DELIMITER);
+}
+
+function build(options) {
+    options = options || {};
+    var folderTitle = folderTitleOf(options.folder);
+    var files = (options.files || []).slice().sort(function(a, b) {
+        var left = normalizeRelative(a && a.relative);
+        var right = normalizeRelative(b && b.relative);
+        return left < right ? -1 : left > right ? 1 : 0;
+    });
+    var taken = {};
+    var rootTitle = uniqueTitle(folderTitle, taken);
+    var tiddlers = [];
+    var pageTitles = [];
+    var counts = { pages: 0, journals: 0, posts: 0, nodes: 0 };
+
+    for (var i = 0; i < files.length; i++) {
+        var file = files[i] || {};
+        var relative = normalizeRelative(file.relative || file.name);
+        if (!isContentMarkdown(relative)) continue;
+        var source = String(file.text || "");
+        var front = splitFrontMatter(source);
+        var fields = front.fields || {};
+        var props = { fields: {}, body: front.body };
+        var journalMatch = /^journals\/(\d{4})[_-](\d{1,2})[_-](\d{1,2})\.(md|markdown)$/i.exec(relative);
+        var pageMatch = /^pages\/(.+)\.(md|markdown)$/i.exec(relative);
+        var postMatch = /^_posts\/(\d{4})-(\d{1,2})-(\d{1,2})-(.+)\.(md|markdown)$/i.exec(relative);
+        var isLogseq = !!(journalMatch || pageMatch);
+        if (isLogseq) {
+            props = leadingLogseqProperties(front.body);
+            fields = Object.assign({}, fields, props.fields || {});
+        }
+        var body = props.body;
+        var kind = "markdown";
+        var title = "";
+        var extraTags = [];
+        var extraFields = {};
+        var dateParts = null;
+
+        if (journalMatch) {
+            kind = "logseq";
+            dateParts = { year: Number(journalMatch[1]), month: Number(journalMatch[2]), day: Number(journalMatch[3]) };
+            title = journalTitle(dateParts.year, dateParts.month, dateParts.day);
+            extraTags.push("Journal");
+            extraFields["raw-date"] = dateCode(dateParts.year, dateParts.month, dateParts.day);
+            counts.journals += 1;
+        } else if (pageMatch) {
+            kind = "logseq";
+            var pageName = pageMatch[1];
+            try { pageName = decodeURIComponent(pageName); } catch (e) {}
+            title = textValue(fields.title) || pageName.replace(/___/g, "/");
+            counts.pages += 1;
+        } else if (postMatch) {
+            kind = "jekyll";
+            dateParts = parseDateParts(fields.date) || {
+                year: Number(postMatch[1]),
+                month: Number(postMatch[2]),
+                day: Number(postMatch[3])
+            };
+            title = textValue(fields.title) || textValue(fields.slug) || humanizeSlug(postMatch[4]);
+            extraTags.push("Post");
+            if (dateParts.year && dateParts.month && dateParts.day) {
+                extraFields.date = dateParts.year + "-" + pad2(dateParts.month) + "-" + pad2(dateParts.day);
+            }
+            counts.posts += 1;
+        } else {
+            kind = front.present ? "jekyll" : "markdown";
+            title = textValue(fields.title) || baseStem(relative);
+            counts.pages += 1;
+        }
+
+        if (!title) title = baseStem(relative) || "Untitled";
+        var pageTitle = uniqueTitle(title, taken);
+        var tags = tagsFromFields(fields, extraTags);
+        var page = {
+            title: pageTitle,
+            type: "text/x-markdown",
+            parent: rootTitle,
+            "stream-type": "default",
+            "source-path": relative,
+            "source-kind": kind
+        };
+        if (tags.length) page.tags = tagField(tags);
+        for (var extraKey in extraFields) {
+            if (Object.prototype.hasOwnProperty.call(extraFields, extraKey)) page[extraKey] = extraFields[extraKey];
+        }
+        if (isLogseq) {
+            counts.nodes += addLogseqOutline(body, pageTitle, page, taken, tiddlers);
+        } else {
+            page.text = defuseBraces(trimBody(body));
+        }
+        tiddlers.push(page);
+        pageTitles.push(pageTitle);
+    }
+
+    tiddlers.push({
+        title: rootTitle,
+        tags: "Favorite",
+        "stream-type": "default",
+        "stream-list": stringList(pageTitles),
+        text: ""
+    });
+    tiddlers.push({ title: "$:/SiteTitle", text: folderTitle });
+    tiddlers.push({ title: "$:/DefaultTiddlers", text: "[[" + rootTitle + "]]" });
+    return {
+        text: serialize(tiddlers),
+        tiddlerCount: tiddlers.length,
+        pageCount: pageTitles.length,
+        rootTitle: rootTitle
+    };
+}
+
+exports.LITH_REMINDER = LITH_REMINDER;
+exports.isContentMarkdown = isContentMarkdown;
+exports.serialize = serialize;
+exports.build = build;
+})();

@@ -3034,7 +3034,9 @@ async fn pick_sync_folder(_app: tauri::AppHandle, _current: Option<String>) -> R
 
 /// The most files one crawl indexes. Over the limit the listing is refused and names the real
 /// count, so the page can say how far over the folder is instead of quietly indexing part of it.
-pub(crate) const CRAWL_FILE_LIMIT: usize = 2000;
+/// It matches StructureTable's two-character row-code capacity (58 * 58 = 3,364;
+/// `ROW_CODE_CAPACITY` in `$:/lithic/modules/structuretable/schema.js`), so one crawl fits in one table.
+pub(crate) const CRAWL_FILE_LIMIT: usize = 3364;
 
 /// One file a crawl found: enough to read it and to name it before reading.
 #[derive(serde::Serialize, Debug, Clone)]
@@ -3065,10 +3067,13 @@ struct CrawlFolder {
 }
 
 #[derive(serde::Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
 struct CrawlListing {
     files: Vec<CrawlFile>,
     folders: Vec<CrawlFolder>,
     total: usize,
+    lith_path: String,
+    lith_exists: bool,
 }
 
 fn crawl_modified(metadata: &fs::Metadata) -> u64 {
@@ -3108,14 +3113,51 @@ async fn pick_crawl_folder(_app: tauri::AppHandle) -> Result<Option<String>, Str
     Ok(None)
 }
 
+/// The companion `.lith` this crawl writes beside the index: `<folder>.lith`, or `search.lith`
+/// for a filesystem root or a folder name that cannot be a file name. The engine uses the same
+/// rule through the `write_crawl_lith` command, and the walk skips this file at the root.
+fn crawl_lith_file_name(root: &Path) -> String {
+    let raw = root.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control())
+        .collect();
+    let trimmed = cleaned.trim_end_matches(|c| c == '.' || c == ' ');
+    if !raw.is_empty() && trimmed == raw && !trimmed.is_empty() {
+        format!("{trimmed}.lith")
+    } else {
+        "search.lith".to_string()
+    }
+}
+
+fn crawl_lith_path(root: &Path) -> PathBuf {
+    root.join(crawl_lith_file_name(root))
+}
+
+/// Where a crawl may write the companion `.lith`. An existing file is kept unless `replace` is
+/// true (an explicit re-import), and a folder that is not there is refused.
+fn crawl_lith_target(root: &Path, replace: bool) -> Result<Option<PathBuf>, String> {
+    if !root.is_dir() {
+        return Err("That folder cannot be read.".to_string());
+    }
+    let target = crawl_lith_path(root);
+    if target.exists() && !replace {
+        if target.is_file() {
+            return Ok(None);
+        }
+        return Err(format!("{} is not a file", target.display()));
+    }
+    Ok(Some(target))
+}
+
 /// Walk `root` and answer every file a crawl should read and every subfolder it holds, sorted by
 /// relative path.
 ///
 /// Skipped on purpose: hidden files and folders (a leading dot), `node_modules`, links (so a link
-/// cannot walk out of the folder or loop), and the index this crawl writes at the root
-/// (`<folder>_search.html`, or the older `search.html`). A folder the walk cannot open is
-/// skipped rather than failing the whole crawl. Over `limit` files the whole listing is refused
-/// with the real count in the message.
+/// cannot walk out of the folder or loop), and the files this crawl writes at the root
+/// (`<folder>_search.html`, the older `search.html`, and the generated companion `<folder>.lith`
+/// or `search.lith`). A folder the walk cannot open is skipped rather than failing the whole
+/// crawl. Over `limit` files the whole listing is refused with the real count in the message.
 fn collect_crawl_files(root: &Path, limit: usize) -> Result<(Vec<CrawlFile>, Vec<CrawlFolder>), String> {
     const MAX_DEPTH: usize = 64;
     let mut files: Vec<CrawlFile> = Vec::new();
@@ -3125,6 +3167,7 @@ fn collect_crawl_files(root: &Path, limit: usize) -> Result<(Vec<CrawlFile>, Vec
         .file_name()
         .and_then(|name| name.to_str())
         .map(|name| format!("{name}_search.html"));
+    let folder_lith = crawl_lith_file_name(root);
     let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
     while let Some((dir, relative_dir, depth)) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else { continue };
@@ -3168,7 +3211,8 @@ fn collect_crawl_files(root: &Path, limit: usize) -> Result<(Vec<CrawlFile>, Vec
             let is_index = name.eq_ignore_ascii_case("search.html")
                 || folder_index
                     .as_deref()
-                    .map_or(false, |index| name.eq_ignore_ascii_case(index));
+                    .map_or(false, |index| name.eq_ignore_ascii_case(index))
+                || name.eq_ignore_ascii_case(&folder_lith);
             if relative_dir.is_empty() && is_index {
                 continue;
             }
@@ -3217,7 +3261,33 @@ fn list_crawl_files(path: String) -> Result<CrawlListing, String> {
         return Err("That folder cannot be read.".to_string());
     }
     let (files, folders) = collect_crawl_files(&root, CRAWL_FILE_LIMIT)?;
-    Ok(CrawlListing { total: files.len(), files, folders })
+    let lith_path = crawl_lith_path(&root);
+    let lith_exists = lith_path.is_file();
+    Ok(CrawlListing {
+        total: files.len(),
+        files,
+        folders,
+        lith_path: lith_path.to_string_lossy().into_owned(),
+        lith_exists,
+    })
+}
+
+/// Write the companion `.lith` inside `path`. The engine passes `replace: false` on a crawl, so
+/// an existing file is kept; only an explicit re-import asks for `replace: true`.
+#[tauri::command]
+fn write_crawl_lith(
+    app: tauri::AppHandle,
+    path: String,
+    text: String,
+    replace: Option<bool>,
+) -> Result<Option<String>, String> {
+    let root = PathBuf::from(&path);
+    let Some(target) = crawl_lith_target(&root, replace.unwrap_or(false))? else {
+        return Ok(None);
+    };
+    let target_text = target.to_string_lossy().into_owned();
+    platform::write_document(&app, &target_text, &text)?;
+    Ok(Some(target_text))
 }
 
 /// Go back to the folder Lithic works out for itself. The recents and the install-offer
@@ -4124,6 +4194,7 @@ pub fn run() {
             pick_crawl_folder,
             clear_sync_folder_override,
             list_crawl_files,
+            write_crawl_lith,
             git_sync_coverage,
             list_folder_liths,
             probe_instance,
@@ -4217,6 +4288,8 @@ mod tests {
             root.file_name().unwrap().to_string_lossy()
         );
         write(&root, &named_index, "the current index\n");
+        let companion_lith = crawl_lith_file_name(&root);
+        write(&root, &companion_lith, "the generated companion\n");
 
         let (files, folders) = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap();
         let relative: Vec<&str> = files.iter().map(|file| file.relative.as_str()).collect();
@@ -4230,8 +4303,41 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// The limit is one named constant, and its two sides are pinned: the 2000th file is allowed,
-    /// the 2001st is refused, and the refusal names how many files the folder really holds.
+    /// The companion `.lith` is a sibling of the index, named after the folder, with `search.lith`
+    /// as the fallback; an existing companion is kept unless the caller explicitly replaces it.
+    #[test]
+    fn a_crawl_names_the_companion_lith_beside_the_index_and_keeps_an_existing_one() {
+        assert_eq!(
+            crawl_lith_path(Path::new("/data/team"))
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("team.lith")
+        );
+        assert_eq!(
+            crawl_lith_path(Path::new("/"))
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("search.lith")
+        );
+        assert_eq!(
+            crawl_lith_path(Path::new("/data/a:b"))
+                .file_name()
+                .and_then(|name| name.to_str()),
+            Some("search.lith")
+        );
+
+        let root = scratch("crawl-lith");
+        let target = crawl_lith_path(&root);
+        assert_eq!(crawl_lith_target(&root, false).unwrap(), Some(target.clone()));
+        fs::write(&target, "existing wiki").unwrap();
+        assert_eq!(crawl_lith_target(&root, false).unwrap(), None);
+        assert_eq!(crawl_lith_target(&root, true).unwrap(), Some(target));
+        let _ = fs::remove_dir_all(&root);
+        assert!(crawl_lith_target(&root, false).is_err(), "a missing folder is refused");
+    }
+
+    /// The limit is one named constant, and its two sides are pinned: the limit-th file is allowed,
+    /// the next is refused, and the refusal names how many files the folder really holds.
     #[test]
     fn a_crawl_allows_the_limit_and_refuses_one_more_with_the_real_count() {
         let root = scratch("crawl-limit");
@@ -4242,8 +4348,10 @@ mod tests {
 
         fs::write(root.join("one-more.txt"), "x").unwrap();
         let refused = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap_err();
-        assert!(refused.contains("2001"), "the refusal names the real count: {refused}");
-        assert!(refused.contains("2000"), "and the limit it crossed: {refused}");
+        let over = (CRAWL_FILE_LIMIT + 1).to_string();
+        let limit = CRAWL_FILE_LIMIT.to_string();
+        assert!(refused.contains(&over), "the refusal names the real count: {refused}");
+        assert!(refused.contains(&limit), "and the limit it crossed: {refused}");
 
         let _ = fs::remove_dir_all(&root);
     }

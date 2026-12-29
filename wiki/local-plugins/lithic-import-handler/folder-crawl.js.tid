@@ -12,7 +12,9 @@ Builds a search index of one folder. The launcher picks the folder and hands it 
 walk listed, takes each file's text with the import handler's readers, writes one
 StructureTable row per file (the metadata in the file schema's fields, the extracted text in
 the tiddler body so wiki search still finds it), and saves the result inside the chosen folder
-named after that folder: `team` becomes `team_search.html`. The page shows the sortable StructureTable over those rows. Network files link
+named after that folder: `team` becomes `team_search.html`, and when the folder holds at least two
+Markdown content files, a companion `team.lith` is written beside it (Logseq outlines and Jekyll
+front-matter posts and pages become native tiddlers). The page shows the sortable StructureTable over those rows. Network files link
 by their canonical UNC path so the index also works as a standalone page; local files link by
 their relative path so the desktop app can resolve them beside the index.
 
@@ -29,6 +31,7 @@ refreshes on its own.
 "use strict";
 
 var uncPath = require("$:/lithic/modules/unc-path.js");
+var lithify = require("$:/plugins/lithic/lithic-import-handler/lithify.js");
 
 exports.name = "lithic-folder-crawl";
 exports.platforms = ["browser"];
@@ -42,6 +45,9 @@ exports.synchronous = true;
 var MAX_READ_BYTES = 25 * 1024 * 1024;
 var MAX_TEXT_PER_FILE = 120000;
 var MAX_TOTAL_TEXT = 4000000;
+
+// A folder with fewer Markdown content files is just a file crawl, not a wiki.
+var LITHIFY_MIN_MARKDOWN = 2;
 
 var SEARCH_TITLE = "Search";
 var GRAPH_TITLE = "Search Graph";
@@ -506,12 +512,34 @@ function savedSource() {
     return { folder: String(folder), path: folderPath };
 }
 
+function isMarkdownContent(file) {
+    return !!(file && lithify && lithify.isContentMarkdown(file.relative));
+}
+
+// The companion `.lith` is only written when the folder has no `.lith` yet. An existing
+// companion is kept on a search-index refresh; the Rust command refuses to overwrite it too.
+async function saveCompanionLith(folder, folderPath, listing, markdownFiles) {
+    if (!listing || listing.lithExists) return "";
+    if (!markdownFiles || markdownFiles.length === 0) return "";
+    try {
+        var built = lithify.build({ folder: folder, files: markdownFiles });
+        if (!built || !built.text) return "";
+        var target = await invoke("write_crawl_lith", { path: folderPath, text: built.text, replace: false });
+        if (!target) return "";
+        return "Saved " + baseName(target) + " from " + built.pageCount + " Markdown " + (built.pageCount === 1 ? "file." : "files.");
+    } catch (error) {
+        return "Could not save the companion .lith file.";
+    }
+}
+
 async function runCrawl(folder, folderPath, updating) {
     var budget = { remaining: MAX_TOTAL_TEXT };
     var taken = {};
     var counts = { text: 0, empty: 0, failed: 0, cut: 0 };
     var listed = 0;
     var total = 0;
+    var markdownFiles = [];
+    var markdownCount = 0;
     var finalText = "";
 
     // A new index is written before any source file is read so the file exists from the
@@ -543,6 +571,9 @@ async function runCrawl(folder, folderPath, updating) {
 
     var files = (listing && listing.files) || [];
     total = files.length;
+    for (var countIndex = 0; countIndex < files.length; countIndex++) {
+        if (isMarkdownContent(files[countIndex])) markdownCount += 1;
+    }
     addFolderTiddlers(folder, files, (listing && listing.folders) || [], taken, SEARCH_TITLE, streams);
     setStatusText((updating ? "Updating " : "Reading ") + total + (total === 1 ? " file..." : " files..."));
 
@@ -552,6 +583,9 @@ async function runCrawl(folder, folderPath, updating) {
         var file = files[i];
         var result = await readTextOf(file, budget);
         addFileTiddler(file, result, taken, SEARCH_TITLE, streams);
+        if (isMarkdownContent(file) && result.text) {
+            markdownFiles.push({ relative: file.relative, name: file.name, text: result.text });
+        }
         listed += 1;
         if (result.counted) counts[result.counted] += 1;
         var now = Date.now();
@@ -563,6 +597,10 @@ async function runCrawl(folder, folderPath, updating) {
     }
 
     $tw.wiki.deleteTiddler(RUNNING_TITLE);
+    var lithNote = "";
+    if (!state.cancelled && markdownCount >= LITHIFY_MIN_MARKDOWN && markdownFiles.length > 0) {
+        lithNote = await saveCompanionLith(folder, folderPath, listing, markdownFiles);
+    }
     if (state.cancelled) {
         finalText = updating
             ? "Stopped. " + listed + " of " + total + " files were updated."
@@ -572,6 +610,7 @@ async function runCrawl(folder, folderPath, updating) {
         }
     } else {
         finalText = summaryLine(counts, listed, total, updating ? "Updated" : "Indexed");
+        if (lithNote) finalText += " " + lithNote;
     }
     setStatusText(finalText);
     await saveIndex();

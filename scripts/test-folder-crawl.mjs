@@ -10,6 +10,7 @@ import { MiniDOMParser } from './xml-dom-stub.mjs';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDir = path.join(repoRoot, 'wiki/local-plugins/lithic-import-handler');
 const crawlPath = path.join(pluginDir, 'folder-crawl.js.tid');
+const lithifyPath = path.join(pluginDir, 'lithify.js.tid');
 const uncPathFile = path.join(repoRoot, 'wiki/local-plugins/lithic-core/$__lithic_modules_unc-path.js.tid');
 const schemaLibPath = path.join(repoRoot, 'wiki/local-plugins/lithic-tweaks/$__lithic_modules_structuretable_schema.js.tid');
 const dropHandlerPath = path.join(pluginDir, 'pdf-drop-handler.js.tid');
@@ -31,6 +32,20 @@ function moduleBody(file) {
 function loadUncPath() {
   const module = { exports: {} };
   vm.runInNewContext(moduleBody(uncPathFile), { exports: module.exports, String, RegExp, decodeURIComponent, encodeURIComponent });
+  return module.exports;
+}
+
+function loadLithify() {
+  const module = { exports: {} };
+  vm.runInNewContext(moduleBody(lithifyPath), {
+    exports: module.exports,
+    Object,
+    Array,
+    String,
+    RegExp,
+    decodeURIComponent,
+    console
+  });
   return module.exports;
 }
 
@@ -154,6 +169,7 @@ function loadCrawl({
   existing = [],
   mode = 'fresh',
   lithPath = null,
+  lithFileExists = false,
   withBridge = true
 } = {}) {
   const tiddlers = new Map();
@@ -189,11 +205,15 @@ function loadCrawl({
     calls.push({ command, args });
     if (command === 'list_crawl_files') {
       if (listError) throw listError;
-      return { files, folders, total: files.length };
+      return { files, folders, total: files.length, lithPath: companionLithPath(folder, folderPath), lithExists: lithFileExists };
     }
     if (command === 'read_file_base64') {
       const bytes = typeof bytesFor === 'function' ? bytesFor(args.path) : 'fake bytes';
       return Buffer.from(bytes).toString('base64');
+    }
+    if (command === 'write_crawl_lith') {
+      if (lithFileExists) return null;
+      return companionLithPath(folder, args.path);
     }
     throw new Error(`unexpected command ${command}`);
   };
@@ -201,8 +221,9 @@ function loadCrawl({
   const context = {
     exports: {},
     require: (title) => {
-      assert.equal(title, '$:/lithic/modules/unc-path.js');
-      return loadUncPath();
+      if (title === '$:/lithic/modules/unc-path.js') return loadUncPath();
+      if (title === '$:/plugins/lithic/lithic-import-handler/lithify.js') return loadLithify();
+      throw new Error(`unexpected require ${title}`);
     },
     $tw: {
       Tiddler,
@@ -272,6 +293,36 @@ function loadCrawl({
   }
 
   return { tiddlers, saves, calls, listeners, wiki, tiddler, fileTiddler, settle };
+}
+
+function companionLithPath(folder, folderPath) {
+  const clean = String(folderPath || '').replace(/[\\/]+$/, '');
+  const sep = String(folderPath || '').includes(BS) ? BS : '/';
+  const safe = folder && folder !== '/' && !/[<>:"/\\|?*\u0000-\u001f]/.test(folder) && !/[. ]$/.test(folder);
+  return clean + sep + (safe ? `${folder}.lith` : 'search.lith');
+}
+
+/** Parse the text `.lith` writer format back into field maps, keeping each body as `text`. */
+function parseLith(text) {
+  const blocks = String(text).split(/\n⁂⁂⁂\n/);
+  assert.equal(blocks.shift(), 'To experience this content interactively, navigate to https://lithic.uk and paste this entire text document there.');
+  return blocks.map((block) => {
+    const lines = block.split('\n');
+    const fields = {};
+    let index = 0;
+    for (; index < lines.length; index++) {
+      if (lines[index] === '') {
+        index += 1;
+        break;
+      }
+      const colon = lines[index].indexOf(':');
+      assert.notEqual(colon, -1, `field line ${lines[index]}`);
+      fields[lines[index].slice(0, colon)] = lines[index].slice(colon + 1).trim();
+    }
+    const body = lines.slice(index).join('\n');
+    if (body.trim()) fields.text = body;
+    return fields;
+  });
 }
 
 const file = (relative, overrides = {}) => {
@@ -548,7 +599,7 @@ test('a crawl cuts one huge text to the per-file cap and says so', async () => {
 });
 
 test('a folder over the file limit shows the refusal and indexes nothing', async () => {
-  const message = 'This folder holds 2001 files. The limit is 2000 files.';
+  const message = 'This folder holds 3365 files. The limit is 3364 files.';
   const crawl = loadCrawl({ listError: message });
   await crawl.settle();
 
@@ -558,6 +609,12 @@ test('a folder over the file limit shows the refusal and indexes nothing', async
   assert.equal(crawl.saves.at(-1).files.length, 0);
   assert.ok(crawl.saves.at(-1).persisted.includes(SCHEMA_TITLE), 'the empty index still carries its schema');
   assert.ok(!crawl.calls.some((call) => call.command === 'read_file_base64'), 'nothing is read after the refusal');
+
+  const schemaLib = loadSchemaLib();
+  const rust = readFileSync(path.join(repoRoot, 'src-tauri/src/lib.rs'), 'utf8');
+  const limit = /pub\(crate\) const CRAWL_FILE_LIMIT: usize = (\d+);/.exec(rust);
+  assert.ok(limit, 'the crawl file limit is a named constant');
+  assert.equal(Number(limit[1]), schemaLib.ROW_CODE_CAPACITY, 'the crawl file limit matches the StructureTable row-code capacity');
 });
 
 test('Cancel stops the crawl and keeps the files already listed', async () => {
@@ -933,4 +990,128 @@ test('a crawl reads the real mixed-media fixtures through the real readers', asy
     crawl.tiddler('$:/lithic/folder-crawl/status-text').text,
     `Indexed ${files.length} files. 3 files have no text.`
   );
+});
+
+test('a folder with two Markdown files writes a companion .lith beside the index with Jekyll posts and pages', async () => {
+  const folderPath = BS + BS + ['files', 'share', 'team'].join(BS);
+  const crawl = loadCrawl({
+    folderPath,
+    files: [
+      file('_posts/2026-12-28-hello-world.md'),
+      file('about.md'),
+      file('_layouts/default.html')
+    ],
+    readText: (name) => {
+      if (name === '2026-12-28-hello-world.md') {
+        return '---\ntitle: Hello World\ndate: 2026-12-28\ntags: [News, Release]\nlayout: post\n---\n# Hello\n\nBody with {{ site.title }}.\n';
+      }
+      if (name === 'about.md') return '---\ntitle: About\ntags: Info\n---\nAbout text.\n';
+      return null;
+    }
+  });
+  await crawl.settle();
+
+  const write = crawl.calls.find((call) => call.command === 'write_crawl_lith');
+  assert.ok(write, 'the companion .lith is written');
+  assert.equal(write.args.path, folderPath);
+  assert.equal(write.args.replace, false);
+  assert.match(write.args.text, /^To experience this content interactively, navigate to https:\/\/lithic\.uk and paste this entire text document there\.\n⁂⁂⁂\n/);
+  const tiddlers = parseLith(write.args.text);
+  const byTitle = Object.fromEntries(tiddlers.map((tiddler) => [tiddler.title, tiddler]));
+
+  assert.equal(byTitle['$:/SiteTitle'].text, 'team');
+  assert.equal(byTitle['$:/DefaultTiddlers'].text, '[[team]]');
+  assert.equal(byTitle.team.tags, 'Favorite');
+  assert.equal(byTitle.team['stream-type'], 'default');
+  assert.equal(byTitle.team['stream-list'], '[[Hello World]] [[About]]');
+
+  const post = byTitle['Hello World'];
+  assert.equal(post.type, 'text/x-markdown');
+  assert.equal(post.parent, 'team');
+  assert.equal(post['stream-type'], 'default');
+  assert.equal(post.tags, 'News Release Post');
+  assert.equal(post.date, '2026-12-28');
+  assert.equal(post['source-kind'], 'jekyll');
+  assert.equal(post['source-path'], '_posts/2026-12-28-hello-world.md');
+  assert.equal(post.text, '# Hello\n\nBody with &#123;&#123; site.title &#125;&#125;.');
+
+  const about = byTitle.About;
+  assert.equal(about.tags, 'Info');
+  assert.equal(about['source-kind'], 'jekyll');
+  assert.equal(about.text, 'About text.');
+  assert.ok(!tiddlers.some((tiddler) => (tiddler['source-path'] || '') === '_layouts/default.html'), 'layout files are not converted');
+  assert.equal(
+    crawl.tiddler('$:/lithic/folder-crawl/status-text').text,
+    'Indexed 3 files. 1 file has no text. Saved team.lith from 2 Markdown files.'
+  );
+});
+
+test('Logseq pages and journals become Streams nodes in the companion .lith', async () => {
+  const folderPath = BS + BS + ['files', 'share', 'team'].join(BS);
+  const crawl = loadCrawl({
+    folderPath,
+    files: [
+      file('journals/2026_12_29.md'),
+      file('pages/Projects.md'),
+      file('logseq/bak/Projects.md')
+    ],
+    readText: (name) => {
+      if (name === '2026_12_29.md') return '- First journal\n  - Nested\n- Second\n';
+      if (name === 'Projects.md') return 'tags:: Work\n\n- Project A\n  - Task 1\n- Project B\n';
+      return '- Old backup';
+    }
+  });
+  await crawl.settle();
+
+  const write = crawl.calls.find((call) => call.command === 'write_crawl_lith');
+  assert.ok(write, 'the companion .lith is written');
+  const tiddlers = parseLith(write.args.text);
+  const byTitle = Object.fromEntries(tiddlers.map((tiddler) => [tiddler.title, tiddler]));
+
+  assert.equal(byTitle.team['stream-list'], '[[29th Dec 2026]] [[Projects]]');
+  const journal = byTitle['29th Dec 2026'];
+  assert.equal(journal.tags, 'Journal');
+  assert.equal(journal['raw-date'], '20261229000000000');
+  assert.equal(journal.parent, 'team');
+  assert.equal(journal['source-kind'], 'logseq');
+  assert.equal(journal['source-path'], 'journals/2026_12_29.md');
+  assert.equal(journal['stream-list'], '[[29th Dec 2026 · 1]] [[29th Dec 2026 · 3]]');
+  assert.equal(byTitle['29th Dec 2026 · 1'].text, 'First journal');
+  assert.equal(byTitle['29th Dec 2026 · 1'].parent, '29th Dec 2026');
+  assert.equal(byTitle['29th Dec 2026 · 1']['stream-list'], '[[29th Dec 2026 · 2]]');
+  assert.equal(byTitle['29th Dec 2026 · 2'].text, 'Nested');
+  assert.equal(byTitle['29th Dec 2026 · 2'].parent, '29th Dec 2026 · 1');
+  assert.equal(byTitle['29th Dec 2026 · 3'].text, 'Second');
+
+  const projects = byTitle.Projects;
+  assert.equal(projects.tags, 'Work');
+  assert.equal(projects['source-kind'], 'logseq');
+  assert.equal(projects['source-path'], 'pages/Projects.md');
+  assert.equal(projects['stream-list'], '[[Projects · 1]] [[Projects · 3]]');
+  assert.equal(byTitle['Projects · 1'].text, 'Project A');
+  assert.equal(byTitle['Projects · 1']['stream-list'], '[[Projects · 2]]');
+  assert.equal(byTitle['Projects · 2'].text, 'Task 1');
+  assert.equal(byTitle['Projects · 2'].parent, 'Projects · 1');
+  assert.equal(byTitle['Projects · 3'].text, 'Project B');
+  assert.ok(!tiddlers.some((tiddler) => (tiddler['source-path'] || '').startsWith('logseq/')), 'Logseq app data is not converted');
+  assert.match(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, /Saved team\.lith from 2 Markdown files\.$/);
+});
+
+test('a crawl does not write a companion .lith below two Markdown files or over an existing one', async () => {
+  let crawl = loadCrawl({
+    files: [file('pages/One.md'), file('logseq/bak/Two.md'), file('_layouts/three.md')],
+    readText: () => '- One'
+  });
+  await crawl.settle();
+  assert.ok(!crawl.calls.some((call) => call.command === 'write_crawl_lith'), 'one content Markdown file is below the threshold');
+  assert.doesNotMatch(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, /\.lith/);
+
+  crawl = loadCrawl({
+    files: [file('one.md'), file('two.md')],
+    readText: () => 'words',
+    lithFileExists: true
+  });
+  await crawl.settle();
+  assert.ok(!crawl.calls.some((call) => call.command === 'write_crawl_lith'), 'an existing companion is kept on refresh');
+  assert.equal(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, 'Indexed 2 files.');
 });
