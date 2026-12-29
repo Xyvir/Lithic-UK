@@ -147,7 +147,8 @@ jobs:
            if ("${{ inputs.tag_name }}" -ne "") {
              $tag = "${{ inputs.tag_name }}"
            } else {
-             $tag = "v$(Get-Date -Format 'yyyy.MM.dd-HHmm')"
+             # AV experiment dispatch: prefixed so it never looks like a release.
+             $tag = "avtest-$(Get-Date -Format 'yyyy.MM.dd-HHmm')"
            }
            echo "date=$tag" >> $env:GITHUB_OUTPUT
            # The executable is named after the date and time only, with no mode
@@ -221,8 +222,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.tag.outputs.date }}
+          target_commitish: ${{ github.sha }}
           draft: false
-          prerelease: false
+          # An experiment dispatch is a prerelease, so /releases/latest ignores it.
+          prerelease: ${{ github.event_name == 'workflow_dispatch' }}
           files: |
             ${{ steps.tag.outputs.exe }}
 
@@ -241,6 +244,7 @@ jobs:
   # goes the replacement is a 22.04 CONTAINER on ubuntu-latest rather than a newer
   # runner: raising the floor silently drops the users the floor exists for.
   build-appimage:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-22.04
 
     steps:
@@ -388,6 +392,7 @@ jobs:
   # Both AppImages are published: see the header for which one the AppImage
   # catalogue can carry, and `README.md` for which one to download.
   build-shim-appimage:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     # Same runner as the WebKit AppImage, for the same reason: an AppImage links
     # the glibc of the machine that built it, and the shim's binary is built here
     # too, so this is what keeps the two Linux downloads on one floor.
@@ -518,6 +523,7 @@ jobs:
   # state (`recents.txt`, the vault) *beside* itself, so a copy on a stick carries its
   # neighbourhood the way the Windows exe does.
   build-macos:
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     # Pinned rather than `macos-latest`, the way the Linux jobs pin 22.04: the label decides
     # the SDK and the toolchain that produce a release, and a release should not change
     # compiler because GitHub migrated an image. `macos-15` is the oldest arm64 image that
