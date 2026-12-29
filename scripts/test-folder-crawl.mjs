@@ -17,8 +17,10 @@ const dropHandlerPath = path.join(pluginDir, 'pdf-drop-handler.js.tid');
 const emlPath = path.join(pluginDir, 'eml.js.tid');
 const epubPath = path.join(pluginDir, 'epub.js.tid');
 const dwgPath = path.join(pluginDir, 'dwg.js.tid');
+const sqlitePath = path.join(pluginDir, 'sqlite.js.tid');
 const fixtureDir = path.join(repoRoot, 'scripts/fixtures/crawl');
 const dwgFixtureDir = path.join(repoRoot, 'scripts/fixtures/libredwg');
+const plant3dFixtureDir = path.join(repoRoot, 'scripts/fixtures/plant3d');
 const fixtureManifestPath = path.join(repoRoot, 'scripts/fixtures/crawl-manifest.json');
 
 const SCHEMA_TITLE = '$:/lithic/schemas/directory';
@@ -67,6 +69,23 @@ function loadDwg() {
   return module.exports;
 }
 
+function loadSqlite() {
+  const module = { exports: {} };
+  vm.runInNewContext(moduleBody(sqlitePath), {
+    exports: module.exports,
+    Uint8Array,
+    DataView,
+    ArrayBuffer,
+    Object,
+    Array,
+    String,
+    RegExp,
+    Math,
+    console
+  });
+  return module.exports;
+}
+
 function loadSchemaLib() {
   const module = { exports: {} };
   vm.runInNewContext(moduleBody(schemaLibPath), {
@@ -90,6 +109,10 @@ function fixtureManifest() {
 
 function dwgFixtures() {
   return JSON.parse(readFileSync(fixtureManifestPath, 'utf8')).dwgFixtures || [];
+}
+
+function plant3dFixtures() {
+  return JSON.parse(readFileSync(fixtureManifestPath, 'utf8')).plant3dFixtures || [];
 }
 
 /**
@@ -120,6 +143,7 @@ function loadRealTextReader() {
     console
   });
   const dwgModule = loadDwg();
+  const sqliteModule = loadSqlite();
   const context = {
     exports: {},
     require: (title) => {
@@ -127,6 +151,7 @@ function loadRealTextReader() {
       if (title === '$:/plugins/lithic/lithic-import-handler/eml.js') return emlModule.exports;
       if (title === '$:/plugins/lithic/lithic-import-handler/epub.js') return epubModule.exports;
       if (title === '$:/plugins/lithic/lithic-import-handler/dwg.js') return dwgModule;
+      if (title === '$:/plugins/lithic/lithic-import-handler/sqlite.js') return sqliteModule;
       if (title === '$:/plugins/lithic/lithic-import-handler/packed.js') {
         return {
           loadPdfJs: async () => ({
@@ -187,6 +212,7 @@ function loadCrawl({
   folderPath = BS + BS + ['files', 'share', 'team'].join(BS),
   files = [],
   folders = [],
+  searchIndexes = [],
   readText = () => null,
   bytesFor = null,
   listError = null,
@@ -221,6 +247,11 @@ function loadCrawl({
       if (filter === '[all[tiddlers]has[structure-schema]]') {
         return [...tiddlers.values()].filter((entry) => entry.fields['structure-schema']).map((entry) => entry.fields.title);
       }
+      if (filter === '[all[tiddlers]tag[Deadend]]') {
+        return [...tiddlers.values()]
+          .filter((entry) => (entry.fields.tags || []).includes('Deadend'))
+          .map((entry) => entry.fields.title);
+      }
       return [];
     }
   };
@@ -229,7 +260,7 @@ function loadCrawl({
     calls.push({ command, args });
     if (command === 'list_crawl_files') {
       if (listError) throw listError;
-      return { files, folders, total: files.length, lithPath: companionLithPath(folder, folderPath), lithExists: lithFileExists };
+      return { files, folders, searchIndexes, total: files.length, lithPath: companionLithPath(folder, folderPath), lithExists: lithFileExists };
     }
     if (command === 'read_file_base64') {
       const bytes = typeof bytesFor === 'function' ? bytesFor(args.path) : 'fake bytes';
@@ -421,7 +452,7 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.deepEqual(attributes.map((attribute) => attribute.name), ['File', 'Folder', 'Path', 'Parent', 'Extension', 'Size', 'Modified', 'Status', 'Link']);
   const statusAttr = attributes.find((attribute) => attribute.name === 'Status');
   assert.equal(statusAttr.type, 'Choice');
-  assert.equal(statusAttr.mask, 'Indexed; No text; Cut; Too large; Failed; Folder');
+  assert.equal(statusAttr.mask, 'Indexed; No text; Cut; Too large; Failed; Search index; Folder');
   const parentAttr = attributes.find((attribute) => attribute.name === 'Parent');
   assert.deepEqual(
     { type: parentAttr.type, mask: parentAttr.mask, targetSchema: parentAttr.targetSchema, optional: parentAttr.optional },
@@ -521,6 +552,54 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.ok(crawl.listeners['tm-lithic-crawl-cancel'], 'the cancel message has a listener');
 });
 
+test('a nested search index is logged without indexing its branch', async () => {
+  const crawled = [];
+  const crawl = loadCrawl({
+    files: [file('notes.txt'), file('papers/keep.txt')],
+    searchIndexes: [
+      {
+        path: [BS + BS + ['files', 'share', 'team', 'papers', 'archive'].join(BS), 'archive_search.html'].join(BS),
+        relative: 'papers/archive/archive_search.html',
+        name: 'archive_search.html',
+        size: 4096,
+        modified: 1704117600000
+      }
+    ],
+    readText: (name) => {
+      crawled.push(name);
+      return `${name} words`;
+    }
+  });
+  await crawl.settle();
+
+  const index = crawl.fileTiddler('papers/archive/archive_search.html');
+  assert.equal(index.Status, 'Search index');
+  assert.equal(index.text, ROW_BODY_STUB, 'the index file content is not extracted');
+  assert.equal(index.File, 'archive_search.html');
+  assert.equal(index.Folder, 'papers/archive');
+  assert.equal(index.Path, 'papers/archive/archive_search.html');
+  assert.equal(index.Parent, 'papers/archive');
+  assert.equal(index.Extension, 'html');
+  assert.equal(index.Size, '4096');
+  assert.equal(index.Link, '[Open](./papers/archive/archive_search.html)');
+  assert.deepEqual([...index.tags], ['File', 'ext/html']);
+  assert.equal(crawl.tiddler('papers').Status, 'Folder', 'the parent folder row is kept');
+  assert.equal(crawl.tiddler('papers/archive').Status, 'Folder', 'the stopped branch folder is kept');
+  assert.ok(!crawled.includes('archive_search.html'), 'the index file bytes are never read');
+  assert.deepEqual(crawled.sort(), ['keep.txt', 'notes.txt'], 'only the listed files are read');
+  assert.equal(
+    crawl.tiddler('$:/lithic/folder-crawl/status-text').text,
+    'Indexed 2 files. 1 search index was left unindexed.'
+  );
+
+  const schemaLib = loadSchemaLib();
+  const schema = schemaLib.loadSchema(crawl.wiki, SCHEMA_TITLE);
+  for (const title of ['papers/archive', 'papers/archive/archive_search.html']) {
+    const invalid = schemaLib.validateRow(schema, crawl.tiddlers.get(title).fields, { wiki: crawl.wiki, schemaTitle: SCHEMA_TITLE, rowTitle: title });
+    assert.equal(invalid.length, 0, `${title} row is valid: ${JSON.stringify(invalid)}`);
+  }
+});
+
 test('subfolders become rows whose Parent column points at their parent folder row', async () => {
   const crawl = loadCrawl({
     files: [
@@ -544,7 +623,12 @@ test('subfolders become rows whose Parent column points at their parent folder r
   assert.equal(empty.Path, 'empty');
   assert.equal(empty.Parent, '/');
   assert.equal(empty.Modified, '2024-01-01');
-  assert.equal(empty.Status, 'Folder');
+  assert.equal(empty.Status, 'Deadend');
+  assert.deepEqual([...empty.tags], ['Folder', 'Deadend']);
+  assert.equal(empty['structure-schema'], undefined, 'a Deadend folder is not a table row');
+  assert.equal(empty['structure-table'], undefined, 'a Deadend folder does not belong to the table');
+  assert.equal(empty[`lithic-crawl-deadend`], 'yes');
+  assert.equal(empty.text, 'Deadend folder: empty\n\nNo files in this folder branch.');
   assert.equal(root.Path, '/');
   assert.equal(root.Parent, '');
   assert.equal(papers.Parent, '/');
@@ -566,7 +650,6 @@ test('subfolders become rows whose Parent column points at their parent folder r
     'papers',
     'papers/2026',
     'papers/2026/deep',
-    'empty',
     'notes.txt',
     'papers/summary.txt',
     'papers/2026/report.pdf',
@@ -579,6 +662,66 @@ test('subfolders become rows whose Parent column points at their parent folder r
   }
   assert.deepEqual([...schemaLib.getRelationMatches(crawl.wiki, schema, SCHEMA_TITLE, parent, 'papers/2026')], ['papers/2026']);
   assert.deepEqual([...schemaLib.getRelationMatches(crawl.wiki, schema, SCHEMA_TITLE, parent, '/')], ['(root)']);
+});
+
+test('zero-file folder branches become Deadend tiddlers, including parents of empty children', async () => {
+  const folder = (relative) => ({
+    path: BS + BS + ['files', 'share', 'team', ...relative.split('/')].join(BS),
+    relative,
+    name: relative.split('/').pop(),
+    modified: 1704117600000
+  });
+  const crawl = loadCrawl({
+    files: [
+      file('notes.txt'),
+      file('papers/report.pdf'),
+      file('mixed/full/keep.txt')
+    ],
+    folders: [
+      folder('empty'),
+      folder('archive'),
+      folder('archive/old'),
+      folder('archive/old/deep'),
+      folder('mixed'),
+      folder('mixed/empty'),
+      folder('mixed/full')
+    ],
+    readText: () => 'words'
+  });
+  await crawl.settle();
+
+  const deadends = ['empty', 'archive', 'archive/old', 'archive/old/deep', 'mixed/empty'];
+  for (const title of deadends) {
+    const tiddler = crawl.tiddler(title);
+    assert.ok(tiddler, `${title} has a Deadend tiddler`);
+    assert.deepEqual([...tiddler.tags], ['Folder', 'Deadend']);
+    assert.equal(tiddler['lithic-crawl-deadend'], 'yes');
+    assert.equal(tiddler['structure-schema'], undefined, `${title} is not a table row`);
+    assert.equal(tiddler['structure-table'], undefined, `${title} is outside the table`);
+    assert.equal(tiddler.File, title.split('/').pop());
+    assert.equal(tiddler.Path, title);
+    assert.equal(tiddler.Parent, title.includes('/') ? title.slice(0, title.lastIndexOf('/')) : '/');
+    assert.equal(tiddler.Folder, title.includes('/') ? title.slice(0, title.lastIndexOf('/')) : '(root)');
+    assert.equal(tiddler.Status, 'Deadend');
+    assert.equal(tiddler.Modified, '2024-01-01');
+    assert.ok(tiddler.text.includes(title), `${title} is findable by its folder name`);
+  }
+  for (const title of ['papers', 'mixed', 'mixed/full']) {
+    const tiddler = crawl.tiddler(title);
+    assert.equal(tiddler.Status, 'Folder');
+    assert.equal(tiddler['structure-schema'], SCHEMA_TITLE);
+    assert.deepEqual([...tiddler.tags], ['Folder']);
+  }
+
+  const rowTitles = crawl.wiki.filterTiddlers('[all[tiddlers]has[structure-schema]]');
+  for (const title of deadends) {
+    assert.ok(!rowTitles.includes(title), `${title} does not count as a StructureTable row`);
+  }
+  for (const title of ['(root)', 'papers', 'mixed', 'mixed/full', 'notes.txt', 'papers/report.pdf', 'mixed/full/keep.txt']) {
+    assert.ok(rowTitles.includes(title), `${title} remains a row`);
+  }
+  assert.equal(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, 'Indexed 3 files.');
+  assert.ok(crawl.saves.at(-1).persisted.includes('archive/old/deep'), 'Deadend tiddlers are saved with the index');
 });
 
 test('a local folder crawl writes relative links so the app can resolve them beside the index', async () => {
@@ -713,7 +856,18 @@ test('opening a saved crawl index in the app refreshes it in place and keeps str
       text: 'gone words',
       'stream-list': '[[Gone note]]'
     },
-    { title: 'Gone note', parent: 'gone.txt', text: 'note on a gone file' }
+    { title: 'Gone note', parent: 'gone.txt', text: 'note on a gone file' },
+    {
+      title: 'old-empty',
+      tags: ['Folder', 'Deadend'],
+      'lithic-crawl-deadend': 'yes',
+      Path: 'old-empty',
+      Status: 'Deadend',
+      text: 'old deadend',
+      'stream-list': '[[Old empty note]]'
+    },
+    { title: 'Old empty note', parent: 'old-empty', text: 'note on an old deadend' },
+    { title: 'My own Deadend note', tags: ['Deadend'], text: 'not a crawl tiddler' }
   ];
   const crawl = loadCrawl({
     mode: 'refresh',
@@ -758,6 +912,12 @@ test('opening a saved crawl index in the app refreshes it in place and keeps str
     crawl.tiddler('Gone note'),
     { title: 'Gone note', parent: 'gone.txt', text: 'note on a gone file' },
     'the child note of a vanished file is left hanging as an orphan'
+  );
+  assert.equal(crawl.tiddlers.has('old-empty'), false, 'a vanished Deadend tiddler is removed on refresh');
+  assert.deepEqual(
+    crawl.tiddler('My own Deadend note'),
+    { title: 'My own Deadend note', tags: ['Deadend'], text: 'not a crawl tiddler' },
+    'a user tiddler tagged Deadend is left alone'
   );
 
   assert.equal(crawl.tiddler('Search').text, 'custom search page', 'the page tiddlers are not replaced on refresh');
@@ -1193,4 +1353,71 @@ test('a crawl reads LibreDWG DWG samples through the real reader', async () => {
     null,
     'older DWG versions are not read'
   );
+});
+
+test('every synthetic Plant 3D fixture matches its CC0 licence, size and SHA-256', () => {
+  const entries = plant3dFixtures();
+  assert.equal(entries.length, 2, 'the Plant 3D set covers the .dcf database and .pcf piping file');
+  for (const entry of entries) {
+    assert.equal(entry.license, 'CC0-1.0', `${entry.file} is CC0`);
+    assert.match(entry.source, /Synthetic fixture/, `${entry.file} records its synthetic source`);
+    const bytes = readFileSync(path.join(plant3dFixtureDir, entry.file));
+    assert.equal(bytes.length, entry.bytes, `${entry.file} byte length`);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256, `${entry.file} SHA-256`);
+  }
+  assert.deepEqual(
+    readdirSync(plant3dFixtureDir).sort(),
+    entries.map((entry) => entry.file).sort(),
+    'the Plant 3D fixture folder holds exactly the files in the manifest'
+  );
+});
+
+test('a crawl reads Plant 3D databases, PCF piping files and DWG templates through the real readers', async () => {
+  const readFileText = loadRealTextReader();
+  const needle = 'This a multiline text to check if libredwg is able to read this in the current file format version';
+  const folderPath = BS + BS + ['files', 'share', 'plant3d'].join(BS);
+  const filePath = (name) => [folderPath, name].join(BS);
+  const bytes = new Map([
+    [filePath('plant3d-sample.dcf'), readFileSync(path.join(plant3dFixtureDir, 'plant3d-sample.dcf'))],
+    [filePath('plant3d-sample.pcf'), readFileSync(path.join(plant3dFixtureDir, 'plant3d-sample.pcf'))],
+    [filePath('plant3d-template.dwt'), readFileSync(path.join(dwgFixtureDir, 'libredwg-2018-text.dwg'))]
+  ]);
+  const files = [...bytes.keys()].map((fullPath) => {
+    const name = fullPath.slice(fullPath.lastIndexOf(BS) + 1);
+    return { path: fullPath, relative: name, name, size: bytes.get(fullPath).length, modified: 1700000000000 };
+  });
+  const crawl = loadCrawl({
+    folder: 'plant3d',
+    folderPath,
+    files,
+    bytesFor: (file) => bytes.get(file),
+    readText: async (name, data, progress) => readFileText(name, data, progress)
+  });
+  await crawl.settle();
+
+  const rowText = (name) => {
+    const row = crawl.fileTiddler(name);
+    assert.equal(row.Status, 'Indexed', `${name} is indexed`);
+    assert.ok(row.text.startsWith(ROW_BODY_STUB), `${name} carries the branch declaration in its body`);
+    return row.text.slice(ROW_BODY_STUB.length + 2);
+  };
+
+  const database = rowText('plant3d-sample.dcf');
+  assert.match(database, /^## Project\nProjectName \| ProjectNumber \| Description\nNorth Plant Expansion \| P-2026-014 \| Synthetic Plant 3D project database for folder-crawl tests$/m);
+  assert.match(database, /^## TagRegister\nId \| TagNumber \| Description \| LineNumber \| Service$/m);
+  assert.match(database, / \| P-101A \| Feed transfer pump \| 100-CW-01 \| Cooling Water/);
+  assert.match(database, / \| V-900 \| Café vessel — 2" nozzle \|  \| Process/);
+  assert.match(database, / \| PSV-402 \| Pressure safety valve \| 300-P-04 \| Process/);
+  assert.match(database, /^## Specs\nSpecName \| Size \| Quantity \| Note\nCS150 \| 6\.5 \| 12 \| Insulation and tracing requirements/m);
+  assert.match(database, /SS300 \| 2 \|/);
+  assert.ok(database.includes('Insulation and tracing requirements for the main process line. Insulation and tracing requirements'));
+  assert.match(database, /^Key \| Value\n/m);
+  assert.match(database, /TagPrefix \| P-/);
+  assert.match(database, /LineNumberFormat \| Area-Service-Sequence/);
+  assert.ok(database.indexOf('## TagRegister') < database.indexOf('## Specs'), 'tables keep schema order');
+  assert.ok(!database.includes('EmptyTable'), 'empty tables are omitted');
+  assert.ok(!database.includes('ActiveTags'), 'views are omitted');
+
+  assert.equal(rowText('plant3d-sample.pcf'), readFileSync(path.join(plant3dFixtureDir, 'plant3d-sample.pcf'), 'utf8'));
+  assert.ok(rowText('plant3d-template.dwt').includes(needle), '.dwt templates use the DWG reader');
 });

@@ -38,6 +38,8 @@ var packed = require("$:/plugins/lithic/lithic-import-handler/packed.js");
 // Modern DWG drawings are inflated and scanned for plaintext by this module: the crawl
 // indexes the names and notes in compressed sections without a full CAD object reader.
 var dwgFormat = require("$:/plugins/lithic/lithic-import-handler/dwg.js");
+// Plant 3D project databases (.dcf) are SQLite files: this module walks their tables for text.
+var sqliteFormat = require("$:/plugins/lithic/lithic-import-handler/sqlite.js");
 
 function generateUUID() {
     if (typeof crypto !== "undefined" && crypto.randomUUID) {
@@ -2249,7 +2251,8 @@ var CRAWL_TEXT_EXTENSIONS = {
     ipynb: 1, ics: 1, vcf: 1,
     js: 1, mjs: 1, cjs: 1, ts: 1, tsx: 1, jsx: 1, py: 1, rb: 1, go: 1, rs: 1,
     c: 1, h: 1, cpp: 1, hpp: 1, cs: 1, java: 1, kt: 1, sh: 1, bash: 1, zsh: 1, ps1: 1, bat: 1,
-    cmd: 1, sql: 1, yml: 1, yaml: 1, toml: 1, ini: 1, cfg: 1, conf: 1, properties: 1, srt: 1, vtt: 1
+    cmd: 1, sql: 1, yml: 1, yaml: 1, toml: 1, ini: 1, cfg: 1, conf: 1, properties: 1, srt: 1, vtt: 1,
+    pcf: 1
 };
 
 // A PDF's words, page by page. No display page is drawn: the crawl has no use for the pictures.
@@ -2381,11 +2384,17 @@ function readFileText(fileName, arrayBuffer, setProgress, depth) {
     if (OFFICE_EXTENSIONS[ext]) {
         return readOfficeText(arrayBuffer, name, progress);
     }
-    if (ext === "dwg") {
+    if (ext === "dwg" || ext === "dwt") {
         if (typeof dwgFormat.readDwgText !== "function") {
             return Promise.resolve(null);
         }
         return Promise.resolve(dwgFormat.readDwgText(new Uint8Array(arrayBuffer)));
+    }
+    if (ext === "dcf") {
+        if (typeof sqliteFormat.readSqliteText !== "function") {
+            return Promise.resolve(null);
+        }
+        return Promise.resolve(sqliteFormat.readSqliteText(new Uint8Array(arrayBuffer)));
     }
     return Promise.resolve(null);
 }

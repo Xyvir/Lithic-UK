@@ -10,4 +10,6 @@
 
 `libredwg/` holds four `Text.dwg` samples from [LibreDWG](https://github.com/LibreDWG/libredwg), pinned to commit `19a639134bc7cacfcf490bdba9b15ce079b96d68`. LibreDWG is licensed GPL-3.0-or-later, and the drawings are used only to test the best-effort DWG plaintext crawl for R2004 and R2010+ formats. Their bytes, hashes and source URLs are recorded under `dwgFixtures` in `crawl-manifest.json`.
 
+`plant3d/` holds two synthetic CC0 1.0 fixtures generated for the Plant 3D crawl tests: `plant3d-sample.dcf` is a small SQLite project database with project, tag, spec and settings tables, a WITHOUT ROWID table and an overflow-page note; `plant3d-sample.pcf` is a plain-text piping component file. Their hashes and byte lengths are recorded under `plant3dFixtures` in `crawl-manifest.json`.
+
 To update or add a fixture, replace the file, update its entry in `crawl-manifest.json`, and run `node --test scripts/test-folder-crawl.mjs` and `node --test scripts/test-pdf-import.mjs`. The Node tests read the real DOCX and EPUB bytes through `scripts/xml-dom-stub.mjs`, a minimal DOMParser stand-in because Node has no browser DOM.

@@ -3071,6 +3071,7 @@ struct CrawlFolder {
 struct CrawlListing {
     files: Vec<CrawlFile>,
     folders: Vec<CrawlFolder>,
+    search_indexes: Vec<CrawlFile>,
     total: usize,
     lith_path: String,
     lith_exists: bool,
@@ -3150,18 +3151,25 @@ fn crawl_lith_target(root: &Path, replace: bool) -> Result<Option<PathBuf>, Stri
     Ok(Some(target))
 }
 
-/// Walk `root` and answer every file a crawl should read and every subfolder it holds, sorted by
-/// relative path.
+/// Walk `root` and answer every file a crawl should read, every subfolder it holds, and any
+/// nested `*_search.html` index files that stopped a branch, sorted by relative path.
 ///
 /// Skipped on purpose: hidden files and folders (a leading dot), `node_modules`, links (so a link
 /// cannot walk out of the folder or loop), and the files this crawl writes at the root
 /// (`<folder>_search.html`, the older `search.html`, and the generated companion `<folder>.lith`
-/// or `search.lith`). A folder the walk cannot open is skipped rather than failing the whole
-/// crawl. Over `limit` files the whole listing is refused with the real count in the message.
-fn collect_crawl_files(root: &Path, limit: usize) -> Result<(Vec<CrawlFile>, Vec<CrawlFolder>), String> {
+/// or `search.lith`). A non-root folder holding a `*_search.html` file is a branch another crawl
+/// already indexed: its index files are returned in the third list to be logged, and its other
+/// files and subfolders are not walked. A folder the walk cannot open is skipped rather than
+/// failing the whole crawl. Over `limit` files the whole listing is refused with the real count
+/// in the message.
+fn collect_crawl_files(
+    root: &Path,
+    limit: usize,
+) -> Result<(Vec<CrawlFile>, Vec<CrawlFolder>, Vec<CrawlFile>), String> {
     const MAX_DEPTH: usize = 64;
     let mut files: Vec<CrawlFile> = Vec::new();
     let mut folders: Vec<CrawlFolder> = Vec::new();
+    let mut search_indexes: Vec<CrawlFile> = Vec::new();
     let mut total = 0usize;
     let folder_index = root
         .file_name()
@@ -3170,8 +3178,39 @@ fn collect_crawl_files(root: &Path, limit: usize) -> Result<(Vec<CrawlFile>, Vec
     let folder_lith = crawl_lith_file_name(root);
     let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
     while let Some((dir, relative_dir, depth)) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten() {
+        let Ok(read_dir) = fs::read_dir(&dir) else { continue };
+        let entries: Vec<_> = read_dir.flatten().collect();
+        // A child search index means this branch was already crawled on its own. Log the index
+        // file and stop here: nothing else in this folder or below it belongs in the parent index.
+        if !relative_dir.is_empty() {
+            let mut branch_indexes: Vec<CrawlFile> = Vec::new();
+            for entry in &entries {
+                let Ok(file_type) = entry.file_type() else { continue };
+                if file_type.is_symlink() || !file_type.is_file() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with('.') || name.eq_ignore_ascii_case("node_modules") {
+                    continue;
+                }
+                if !name.to_ascii_lowercase().ends_with("_search.html") {
+                    continue;
+                }
+                let Ok(metadata) = entry.metadata() else { continue };
+                branch_indexes.push(CrawlFile {
+                    path: entry.path().to_string_lossy().into_owned(),
+                    relative: format!("{relative_dir}/{name}"),
+                    name,
+                    size: metadata.len(),
+                    modified: crawl_modified(&metadata),
+                });
+            }
+            if !branch_indexes.is_empty() {
+                search_indexes.extend(branch_indexes);
+                continue;
+            }
+        }
+        for entry in entries {
             let Ok(file_type) = entry.file_type() else { continue };
             // `file_type` does not follow links, so a link is skipped in either position.
             if file_type.is_symlink() {
@@ -3247,7 +3286,13 @@ fn collect_crawl_files(root: &Path, limit: usize) -> Result<(Vec<CrawlFile>, Vec
             .cmp(&b.relative.to_lowercase())
             .then_with(|| a.relative.cmp(&b.relative))
     });
-    Ok((files, folders))
+    search_indexes.sort_by(|a, b| {
+        a.relative
+            .to_lowercase()
+            .cmp(&b.relative.to_lowercase())
+            .then_with(|| a.relative.cmp(&b.relative))
+    });
+    Ok((files, folders, search_indexes))
 }
 
 /// List the files a crawl of `path` should read.
@@ -3260,13 +3305,14 @@ fn list_crawl_files(path: String) -> Result<CrawlListing, String> {
     if !root.is_dir() {
         return Err("That folder cannot be read.".to_string());
     }
-    let (files, folders) = collect_crawl_files(&root, CRAWL_FILE_LIMIT)?;
+    let (files, folders, search_indexes) = collect_crawl_files(&root, CRAWL_FILE_LIMIT)?;
     let lith_path = crawl_lith_path(&root);
     let lith_exists = lith_path.is_file();
     Ok(CrawlListing {
         total: files.len(),
         files,
         folders,
+        search_indexes,
         lith_path: lith_path.to_string_lossy().into_owned(),
         lith_exists,
     })
@@ -4291,14 +4337,43 @@ mod tests {
         let companion_lith = crawl_lith_file_name(&root);
         write(&root, &companion_lith, "the generated companion\n");
 
-        let (files, folders) = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap();
+        let (files, folders, search_indexes) = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap();
         let relative: Vec<&str> = files.iter().map(|file| file.relative.as_str()).collect();
         assert_eq!(relative, vec!["notes.txt", "papers/deep/two.md", "papers/one.pdf"]);
         let folder_relatives: Vec<&str> = folders.iter().map(|folder| folder.relative.as_str()).collect();
         assert_eq!(folder_relatives, vec!["empty", "papers", "papers/deep"]);
+        assert!(search_indexes.is_empty(), "the root index is skipped, not logged");
         let pdf = files.iter().find(|file| file.name == "one.pdf").unwrap();
         assert!(pdf.path.ends_with("one.pdf"));
         assert_eq!(pdf.size, 4);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A nested `*_search.html` marks a subfolder that was crawled on its own: the walk logs that
+    /// index file, keeps the subfolder row, and does not list its other files or deeper folders.
+    #[test]
+    fn a_crawl_stops_a_branch_at_a_child_search_index_and_logs_it() {
+        let root = scratch("crawl-child-index");
+        write(&root, "notes.txt", "notes\n");
+        write(&root, "papers/keep.txt", "keep\n");
+        write(&root, "papers/archive/Archive_Search.HTML", "child index\n");
+        write(&root, "papers/archive/ignored.txt", "ignored\n");
+        write(&root, "papers/archive/deep/also-ignored.md", "ignored\n");
+
+        let (files, folders, search_indexes) = collect_crawl_files(&root, CRAWL_FILE_LIMIT).unwrap();
+        let relative: Vec<&str> = files.iter().map(|file| file.relative.as_str()).collect();
+        assert_eq!(relative, vec!["notes.txt", "papers/keep.txt"]);
+        let folder_relatives: Vec<&str> = folders.iter().map(|folder| folder.relative.as_str()).collect();
+        assert_eq!(folder_relatives, vec!["papers", "papers/archive"]);
+        let index_relatives: Vec<&str> = search_indexes
+            .iter()
+            .map(|file| file.relative.as_str())
+            .collect();
+        assert_eq!(index_relatives, vec!["papers/archive/Archive_Search.HTML"]);
+        let index = &search_indexes[0];
+        assert!(index.path.ends_with("Archive_Search.HTML"));
+        assert_eq!(index.size, 12);
 
         let _ = fs::remove_dir_all(&root);
     }

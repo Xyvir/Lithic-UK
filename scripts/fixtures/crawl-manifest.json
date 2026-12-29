@@ -1,5 +1,5 @@
 {
-  "description": "Pinned fixtures for the folder-crawl, importer and DWG-reader tests. The crawl fixtures under scripts/fixtures/crawl are CC0-1.0; the LibreDWG samples under scripts/fixtures/libredwg are GPL-3.0-or-later. Every file's SHA-256 is checked by the test suite.",
+  "description": "Pinned fixtures for the folder-crawl, importer, DWG-reader and Plant 3D-reader tests. The crawl fixtures under scripts/fixtures/crawl and the synthetic fixtures under scripts/fixtures/plant3d are CC0-1.0; the LibreDWG samples under scripts/fixtures/libredwg are GPL-3.0-or-later. Every file's SHA-256 is checked by the test suite.",
   "fixtures": [
     {
       "file": "loremfile-pdf-a4-1page.pdf",
@@ -283,6 +283,26 @@
       "url": "https://raw.githubusercontent.com/LibreDWG/libredwg/19a639134bc7cacfcf490bdba9b15ce079b96d68/test/test-data/2018/Text.dwg",
       "license": "GPL-3.0-or-later",
       "sha256": "7aa9601e7add926b36feccbaec2a9cd3371f5d105b67dae734befd577f70c335"
+    }
+  ],
+  "plant3dFixtures": [
+    {
+      "file": "plant3d-sample.dcf",
+      "format": "dcf",
+      "bytes": 10240,
+      "source": "Synthetic fixture generated for this repository",
+      "license": "CC0-1.0",
+      "note": "Small SQLite project database with project, tag, spec and settings tables, a WITHOUT ROWID table and an overflow-page note.",
+      "sha256": "c2dd93e00a23f8772cc1697e0dfc3167e4eadf8100e7a04b97f4324c781c6af6"
+    },
+    {
+      "file": "plant3d-sample.pcf",
+      "format": "pcf",
+      "bytes": 191,
+      "source": "Synthetic fixture generated for this repository",
+      "license": "CC0-1.0",
+      "note": "Plain-text Plant 3D piping component file.",
+      "sha256": "cbb45e6f0f4e816815eff8d4f25708fb468ceb6b7b4361f3aa9de750bde45065"
     }
   ]
 }

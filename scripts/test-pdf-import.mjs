@@ -12,8 +12,10 @@ const pluginDir = path.join(repoRoot, 'wiki/local-plugins/lithic-import-handler'
 const dropHandlerPath = path.join(pluginDir, 'pdf-drop-handler.js.tid');
 const openRequestPath = path.join(pluginDir, 'pdf-open-request.js.tid');
 const dwgPath = path.join(pluginDir, 'dwg.js.tid');
+const sqlitePath = path.join(pluginDir, 'sqlite.js.tid');
 const fixtureDir = path.join(repoRoot, 'scripts/fixtures/crawl');
 const dwgFixtureDir = path.join(repoRoot, 'scripts/fixtures/libredwg');
+const plant3dFixtureDir = path.join(repoRoot, 'scripts/fixtures/plant3d');
 
 /** One pinned fixture from scripts/fixtures/crawl, read as bytes the readers accept. */
 function fixtureBytes(name) {
@@ -28,6 +30,10 @@ function fixtureText(name) {
 }
 function dwgFixtureArrayBuffer(name) {
   const bytes = readFileSync(path.join(dwgFixtureDir, name));
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+}
+function plant3dFixtureArrayBuffer(name) {
+  const bytes = readFileSync(path.join(plant3dFixtureDir, name));
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
@@ -192,6 +198,22 @@ function createPdfContext({ pages = [{}], window: windowStub, ocrText = '' } = {
           RegExp,
           Math,
           Map,
+          console,
+        });
+        return module.exports;
+      }
+      if (title === '$:/plugins/lithic/lithic-import-handler/sqlite.js') {
+        const module = { exports: {} };
+        vm.runInNewContext(moduleBody(sqlitePath), {
+          exports: module.exports,
+          Uint8Array,
+          DataView,
+          ArrayBuffer,
+          Object,
+          Array,
+          String,
+          RegExp,
+          Math,
           console,
         });
         return module.exports;
@@ -1356,6 +1378,30 @@ test('the crawl reads DWG drawings by inflating their compressed section pages',
     null,
     'older DWG versions are not read'
   );
+  const templateText = await context.$tw.lithic.readFileText('template.dwt', dwgFixtureArrayBuffer('libredwg-2018-text.dwg'), null);
+  assert.ok(templateText.includes(needle), 'DWG templates use the DWG reader');
+});
+
+test('the crawl reads Plant 3D project databases and PCF piping files', async () => {
+  const { context } = loadPdfImportPlugin();
+  const database = await context.$tw.lithic.readFileText('plant3d-sample.dcf', plant3dFixtureArrayBuffer('plant3d-sample.dcf'), null);
+  assert.match(database, /^## Project\nProjectName \| ProjectNumber \| Description\nNorth Plant Expansion \| P-2026-014/m);
+  assert.match(database, /## TagRegister\nId \| TagNumber \| Description \| LineNumber \| Service/);
+  assert.match(database, / \| P-101A \| Feed transfer pump \| 100-CW-01 \| Cooling Water/);
+  assert.match(database, / \| V-900 \| Café vessel — 2" nozzle \|  \| Process/);
+  assert.match(database, /^## Specs\nSpecName \| Size \| Quantity \| Note\nCS150 \| 6\.5 \| 12 \| Insulation and tracing requirements/m);
+  assert.match(database, /SS300 \| 2 \|/);
+  assert.match(database, /TagPrefix \| P-/);
+  assert.ok(!database.includes('EmptyTable'), 'empty tables are omitted');
+  assert.ok(!database.includes('ActiveTags'), 'views are omitted');
+  assert.equal(
+    await context.$tw.lithic.readFileText('not-a-database.dcf', new Uint8Array([1, 2, 3]).buffer, null),
+    null,
+    'a file that is not SQLite is not read'
+  );
+  const pcf = await context.$tw.lithic.readFileText('plant3d-sample.pcf', plant3dFixtureArrayBuffer('plant3d-sample.pcf'), null);
+  assert.match(pcf, /PIPELINE-REFERENCE 100-CW-01/);
+  assert.match(pcf, /COMPONENT-ATTRIBUTE3 P-101A/);
 });
 
 // The loremfile RTF is plain prose; this small hand-written file keeps the escape, hex and

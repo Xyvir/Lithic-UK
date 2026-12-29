@@ -23,9 +23,13 @@ the same folder without being asked. After a successful listing it deletes every
 row and crawls the folder fresh. Child note tiddlers are never deleted: a row gets its old
 `stream-list` and `stream-type` back when it is rebuilt under the same title, so notes on a
 file that still exists stay attached, while notes on a file that vanished remain as orphan
-tiddlers with their `parent` field pointing at the old title. A folder that cannot be listed
-changes nothing: the saved index is not written. A browser that has no desktop bridge never
-refreshes on its own.
+tiddlers with their `parent` field pointing at the old title. A nested `*_search.html` index
+stops its subfolder branch: the index is listed as a `Search index` row without reading its
+contents, and nothing else below that subfolder is indexed. A non-root folder whose whole
+branch holds no files, including a parent whose child folders are all empty, becomes a tiddler
+tagged `Deadend` instead of a StructureTable row; it stays searchable without taking a row.
+A folder that cannot be listed changes nothing: the saved index is not written. A browser that
+has no desktop bridge never refreshes on its own.
 \*/
 (function(){
 "use strict";
@@ -69,7 +73,9 @@ var SOURCE_TITLE = "$:/lithic/folder-crawl/source";
 var SCHEMA_TITLE = "$:/lithic/schemas/directory";
 var SCHEMA_DESCRIPTION = "Directory";
 var FOLDER_STATUS = "Folder";
-var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed", FOLDER_STATUS];
+var DEADEND_TAG = "Deadend";
+var DEADEND_FIELD = "lithic-crawl-deadend";
+var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed", "Search index", FOLDER_STATUS];
 var ROW_BODY_STUB = "{{" + SCHEMA_TITLE + "!!row-body}}";
 var ROW_BODY_WIKITEXT = '<$parentgraph root=<<currentTiddler>> walk="up" direction="BT"/>';
 var SCHEMA_ATTRIBUTES = [
@@ -302,8 +308,23 @@ function folderEntries(files, listedFolders) {
     });
 }
 
+// Count the files below each folder path. A folder with no count in this map has an empty
+// branch, including a parent whose every child folder is empty.
+function folderFileCounts(files) {
+    var counts = {};
+    for (var i = 0; i < files.length; i++) {
+        var parts = String(files[i] && files[i].relative || "").split("/");
+        for (var j = 1; j < parts.length; j++) {
+            var path = parts.slice(0, j).join("/");
+            if (path) counts[path] = (counts[path] || 0) + 1;
+        }
+    }
+    return counts;
+}
+
 function statusOf(result) {
     if (result.note === "too large to read") return "Too large";
+    if (result.counted === "searchIndex") return "Search index";
     if (result.counted === "failed") return "Failed";
     if (result.counted === "empty") return "No text";
     if (result.counted === "cut") return "Cut";
@@ -321,16 +342,18 @@ function uniqueTitle(relative, taken) {
     return title;
 }
 
-// Delete every crawled row before a refresh, leaving all other tiddlers alone. Child notes
-// are tiddlers of their own with a parent field, and their row lists them in stream-list, so
-// the old stream fields are kept in memory to be put back on the rebuilt row of the same
-// title. A deleted file's row is not rebuilt, which leaves its notes hanging as orphans.
+// Delete every crawled row and Deadend tiddler before a refresh, leaving all other tiddlers
+// alone. Child notes are tiddlers of their own with a parent field, and their parent lists
+// them in stream-list, so the old stream fields are kept in memory to be put back on the
+// rebuilt row or Deadend tiddler of the same title. A deleted file's row is not rebuilt, which
+// leaves its notes hanging as orphans.
 function clearCrawlRows() {
     var streams = {};
-    var titles = typeof $tw.wiki.filterTiddlers === "function"
-        ? $tw.wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]")
-        : [];
-    for (var i = 0; i < titles.length; i++) {
+    var canFilter = typeof $tw.wiki.filterTiddlers === "function";
+    var titles = canFilter ? $tw.wiki.filterTiddlers("[all[tiddlers]has[structure-schema]]") : [];
+    var deadendTitles = canFilter ? $tw.wiki.filterTiddlers("[all[tiddlers]tag[" + DEADEND_TAG + "]]") : [];
+    var i;
+    for (i = 0; i < titles.length; i++) {
         var title = titles[i];
         var tiddler = $tw.wiki.getTiddler(title);
         var fields = tiddler && tiddler.fields;
@@ -342,6 +365,19 @@ function clearCrawlRows() {
             };
         }
         $tw.wiki.deleteTiddler(title);
+    }
+    for (i = 0; i < deadendTitles.length; i++) {
+        var deadendTitle = deadendTitles[i];
+        var deadend = $tw.wiki.getTiddler(deadendTitle);
+        var deadendFields = deadend && deadend.fields;
+        if (!deadendFields || deadendFields[DEADEND_FIELD] !== "yes") continue;
+        if (deadendFields["stream-list"]) {
+            streams[deadendTitle] = {
+                streamList: deadendFields["stream-list"],
+                streamType: deadendFields["stream-type"]
+            };
+        }
+        $tw.wiki.deleteTiddler(deadendTitle);
     }
     return streams;
 }
@@ -379,11 +415,38 @@ function addFolderTiddler(path, folder, modified, taken, tableTitle, streams) {
     }, streams);
 }
 
+// A Deadend tiddler carries the row's folder information for search, but has no
+// structure-schema or structure-table field so StructureTable does not count it as a row.
+function addDeadendTiddler(path, modified, taken, streams) {
+    var title = uniqueTitle(path, taken);
+    restoreStream({
+        title: title,
+        type: "text/x-markdown",
+        tags: [FOLDER_STATUS, DEADEND_TAG],
+        "lithic-crawl-deadend": "yes",
+        File: baseName(path),
+        Folder: folderOf(path),
+        Path: path,
+        Parent: parentPathOf(path),
+        Extension: "-",
+        Size: "-",
+        Modified: modified ? formatDate(modified) : "-",
+        Status: DEADEND_TAG,
+        Link: "-",
+        text: "Deadend folder: " + path + "\n\nNo files in this folder branch."
+    }, streams);
+}
+
 function addFolderTiddlers(folder, files, listedFolders, taken, tableTitle, streams) {
     addFolderTiddler("/", folder, 0, taken, tableTitle, streams);
     var folders = folderEntries(files, listedFolders);
+    var fileCounts = folderFileCounts(files);
     for (var i = 0; i < folders.length; i++) {
-        addFolderTiddler(folders[i].path, folder, folders[i].modified, taken, tableTitle, streams);
+        if (fileCounts[folders[i].path]) {
+            addFolderTiddler(folders[i].path, folder, folders[i].modified, taken, tableTitle, streams);
+        } else {
+            addDeadendTiddler(folders[i].path, folders[i].modified, taken, streams);
+        }
     }
 }
 
@@ -447,12 +510,18 @@ async function readTextOf(file, budget) {
     }
 }
 
+function searchIndexNote(count) {
+    if (!count) return "";
+    return count + (count === 1 ? " search index was left unindexed." : " search indexes were left unindexed.");
+}
+
 function summaryLine(counts, listed, total, verb) {
     verb = verb || "Indexed";
     var parts = [];
     if (counts.failed > 0) parts.push(counts.failed + (counts.failed === 1 ? " file could not be read" : " files could not be read"));
     if (counts.empty > 0) parts.push(counts.empty + (counts.empty === 1 ? " file has no text" : " files have no text"));
     if (counts.cut > 0) parts.push(counts.cut + (counts.cut === 1 ? " file was cut" : " files were cut"));
+    if (counts.searchIndex > 0) parts.push(searchIndexNote(counts.searchIndex).replace(/\.$/, ""));
     var head = listed === total
         ? verb + " " + total + (total === 1 ? " file" : " files") + "."
         : verb + " " + listed + " of " + total + " files.";
@@ -535,7 +604,7 @@ async function saveCompanionLith(folder, folderPath, listing, markdownFiles) {
 async function runCrawl(folder, folderPath, updating) {
     var budget = { remaining: MAX_TOTAL_TEXT };
     var taken = {};
-    var counts = { text: 0, empty: 0, failed: 0, cut: 0 };
+    var counts = { text: 0, empty: 0, failed: 0, cut: 0, searchIndex: 0 };
     var listed = 0;
     var total = 0;
     var markdownFiles = [];
@@ -570,11 +639,16 @@ async function runCrawl(folder, folderPath, updating) {
     var streams = updating ? clearCrawlRows() : null;
 
     var files = (listing && listing.files) || [];
+    var searchIndexes = (listing && listing.searchIndexes) || [];
+    counts.searchIndex = searchIndexes.length;
     total = files.length;
     for (var countIndex = 0; countIndex < files.length; countIndex++) {
         if (isMarkdownContent(files[countIndex])) markdownCount += 1;
     }
-    addFolderTiddlers(folder, files, (listing && listing.folders) || [], taken, SEARCH_TITLE, streams);
+    addFolderTiddlers(folder, files.concat(searchIndexes), (listing && listing.folders) || [], taken, SEARCH_TITLE, streams);
+    for (var indexIndex = 0; indexIndex < searchIndexes.length; indexIndex++) {
+        addFileTiddler(searchIndexes[indexIndex], { text: "", note: "child search index", counted: "searchIndex" }, taken, SEARCH_TITLE, streams);
+    }
     setStatusText((updating ? "Updating " : "Reading ") + total + (total === 1 ? " file..." : " files..."));
 
     var lastPaint = 0;
@@ -607,6 +681,9 @@ async function runCrawl(folder, folderPath, updating) {
             : "Stopped. " + listed + " of " + total + " files are listed.";
         if (counts.failed) {
             finalText += " " + counts.failed + (counts.failed === 1 ? " file could not be read." : " files could not be read.");
+        }
+        if (counts.searchIndex) {
+            finalText += " " + searchIndexNote(counts.searchIndex);
         }
     } else {
         finalText = summaryLine(counts, listed, total, updating ? "Updated" : "Indexed");

@@ -1,0 +1,647 @@
+title: $:/plugins/lithic/lithic-import-handler/sqlite.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/plugins/lithic/lithic-import-handler/sqlite.js
+type: application/javascript
+module-type: library
+
+Best-effort plaintext extraction for SQLite databases, including the .dcf project database
+used by AutoCAD Plant 3D projects.
+
+The reader parses the SQLite file header, walks each user table's B-tree (including WITHOUT
+ROWID tables), decodes its records and writes plain rows under each table name and column
+list. It does not execute SQL or follow indexes. Damaged pages, cycles and oversized payloads
+are skipped, and the returned text is capped to keep a damaged or huge database safe to crawl.
+\*/
+(function() {
+"use strict";
+
+var MAGIC = "SQLite format 3\u0000";
+var MAX_TEXT_CHARS = 120000;
+var MAX_RECORD_BYTES = 16 * 1024 * 1024;
+var MAX_COLUMNS = 4096;
+var MAX_TABLES = 5000;
+var MAX_SCHEMA_ROWS = 10000;
+
+function toBytes(input) {
+    if (!input) {
+        return null;
+    }
+    if (typeof ArrayBuffer !== "undefined" && input instanceof ArrayBuffer) {
+        return new Uint8Array(input);
+    }
+    if (input.buffer && typeof input.byteLength === "number") {
+        return new Uint8Array(input.buffer, input.byteOffset || 0, input.byteLength);
+    }
+    return null;
+}
+
+function hasMagic(bytes) {
+    if (!bytes || bytes.length < 100) {
+        return false;
+    }
+    for (var i = 0; i < MAGIC.length; i++) {
+        if (bytes[i] !== MAGIC.charCodeAt(i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+function readU16(bytes, offset) {
+    return (bytes[offset] << 8) | bytes[offset + 1];
+}
+
+function readU32u(bytes, offset) {
+    return ((bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3]) >>> 0;
+}
+
+function readU32s(bytes, offset) {
+    return (bytes[offset] << 24) | (bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3];
+}
+
+/**
+ * SQLite variable-length integer: up to eight 7-bit groups in big-endian order, with an
+ * optional ninth byte that carries eight bits. Returns -1 for a value cut off by `end`.
+ */
+function readVarint(bytes, start, end) {
+    var value = 0;
+    var pos = start;
+    var limit = Math.min(end, start + 9);
+    while (pos < limit) {
+        var b = bytes[pos++];
+        if (pos - start === 9) {
+            value = value * 256 + b;
+            return { value: value, next: pos };
+        }
+        value = value * 128 + (b & 0x7f);
+        if ((b & 0x80) === 0) {
+            return { value: value, next: pos };
+        }
+    }
+    return { value: -1, next: pos };
+}
+
+function openDatabase(bytes) {
+    if (!hasMagic(bytes)) {
+        return null;
+    }
+    var pageSize = readU16(bytes, 16);
+    if (pageSize === 1) {
+        pageSize = 65536;
+    } else if (pageSize < 512 || pageSize > 32768 || (pageSize & (pageSize - 1)) !== 0) {
+        return null;
+    }
+    var usable = pageSize - bytes[20];
+    if (usable < 480) {
+        return null;
+    }
+    var filePages = Math.floor(bytes.length / pageSize);
+    if (filePages < 1) {
+        return null;
+    }
+    var declaredPages = readU32u(bytes, 28);
+    var pageCount = declaredPages > 0 && declaredPages <= filePages ? declaredPages : filePages;
+    var encoding = readU32u(bytes, 56);
+    if (encoding !== 2 && encoding !== 3) {
+        encoding = 1;
+    }
+    return {
+        bytes: bytes,
+        pageSize: pageSize,
+        usable: usable,
+        pageCount: pageCount,
+        encoding: encoding
+    };
+}
+
+function decodeUtf8(bytes, start, end) {
+    var out = "";
+    var i = start;
+    while (i < end) {
+        var b = bytes[i++];
+        if (b < 0x80) {
+            out += String.fromCharCode(b);
+        } else if (b >= 0xc2 && b < 0xe0 && i < end) {
+            var b2 = bytes[i++];
+            if ((b2 & 0xc0) !== 0x80) {
+                out += "\ufffd";
+                i--;
+            } else {
+                out += String.fromCharCode(((b & 0x1f) << 6) | (b2 & 0x3f));
+            }
+        } else if (b >= 0xe0 && b < 0xf0 && i + 1 < end) {
+            var b3 = bytes[i++];
+            var b4 = bytes[i++];
+            if ((b3 & 0xc0) !== 0x80 || (b4 & 0xc0) !== 0x80) {
+                out += "\ufffd";
+            } else {
+                var cp = ((b & 0x0f) << 12) | ((b3 & 0x3f) << 6) | (b4 & 0x3f);
+                out += cp >= 0xd800 && cp <= 0xdfff ? "\ufffd" : String.fromCharCode(cp);
+            }
+        } else if (b >= 0xf0 && b < 0xf5 && i + 2 < end) {
+            var b5 = bytes[i++];
+            var b6 = bytes[i++];
+            var b7 = bytes[i++];
+            if ((b5 & 0xc0) !== 0x80 || (b6 & 0xc0) !== 0x80 || (b7 & 0xc0) !== 0x80) {
+                out += "\ufffd";
+            } else {
+                var codepoint = ((b & 0x07) << 18) | ((b5 & 0x3f) << 12) | ((b6 & 0x3f) << 6) | (b7 & 0x3f);
+                if (codepoint < 0x10000 || codepoint > 0x10ffff) {
+                    out += "\ufffd";
+                } else {
+                    codepoint -= 0x10000;
+                    out += String.fromCharCode(0xd800 + (codepoint >> 10), 0xdc00 + (codepoint & 0x3ff));
+                }
+            }
+        } else {
+            out += "\ufffd";
+        }
+    }
+    return out;
+}
+
+function decodeUtf16(bytes, start, end, littleEndian) {
+    var out = "";
+    var i = start;
+    while (i + 1 < end) {
+        var first = littleEndian ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1];
+        i += 2;
+        if (first >= 0xd800 && first <= 0xdbff && i + 1 < end) {
+            var second = littleEndian ? bytes[i] | (bytes[i + 1] << 8) : (bytes[i] << 8) | bytes[i + 1];
+            if (second >= 0xdc00 && second <= 0xdfff) {
+                i += 2;
+                out += String.fromCharCode(first, second);
+                continue;
+            }
+        }
+        out += String.fromCharCode(first);
+    }
+    if (i < end) {
+        out += "\ufffd";
+    }
+    return out;
+}
+
+function decodeText(bytes, start, end, encoding) {
+    if (encoding === 2) {
+        return decodeUtf16(bytes, start, end, true);
+    }
+    if (encoding === 3) {
+        return decodeUtf16(bytes, start, end, false);
+    }
+    return decodeUtf8(bytes, start, end);
+}
+
+function readSigned(bytes, offset, length) {
+    var value = 0;
+    for (var i = 0; i < length; i++) {
+        value = value * 256 + bytes[offset + i];
+    }
+    var limit = Math.pow(2, length * 8);
+    if (value >= limit / 2) {
+        value -= limit;
+    }
+    return value;
+}
+
+function readFloat64(bytes, offset) {
+    if (typeof DataView !== "function") {
+        return null;
+    }
+    return new DataView(bytes.buffer, bytes.byteOffset + offset, 8).getFloat64(0, false);
+}
+
+function readInt64(bytes, offset) {
+    var high = readU32u(bytes, offset);
+    var low = readU32u(bytes, offset + 4);
+    if (high < 0x200000) {
+        return high * 4294967296 + low;
+    }
+    if (high >= 0xffe00000) {
+        return (high - 4294967296) * 4294967296 + low;
+    }
+    return null;
+}
+
+function decodeRecord(db, payload) {
+    var end = payload.length;
+    if (end < 2) {
+        return [];
+    }
+    var headerSize = readVarint(payload, 0, end);
+    if (headerSize.value < 2 || headerSize.value > end) {
+        return [];
+    }
+    var serials = [];
+    var pos = headerSize.next;
+    while (pos < headerSize.value && serials.length < MAX_COLUMNS) {
+        var serial = readVarint(payload, pos, headerSize.value);
+        if (serial.value < 0) {
+            return [];
+        }
+        serials.push(serial.value);
+        pos = serial.next;
+    }
+    var dataStart = headerSize.value;
+    var values = [];
+    for (var i = 0; i < serials.length; i++) {
+        var type = serials[i];
+        var value = null;
+        if (type === 0) {
+            value = null;
+        } else if (type === 1 && dataStart + 1 <= end) {
+            value = readSigned(payload, dataStart, 1);
+            dataStart += 1;
+        } else if (type === 2 && dataStart + 2 <= end) {
+            value = readSigned(payload, dataStart, 2);
+            dataStart += 2;
+        } else if (type === 3 && dataStart + 3 <= end) {
+            value = readSigned(payload, dataStart, 3);
+            dataStart += 3;
+        } else if (type === 4 && dataStart + 4 <= end) {
+            value = readSigned(payload, dataStart, 4);
+            dataStart += 4;
+        } else if (type === 5 && dataStart + 6 <= end) {
+            value = readSigned(payload, dataStart, 6);
+            dataStart += 6;
+        } else if (type === 6 && dataStart + 8 <= end) {
+            value = readInt64(payload, dataStart);
+            dataStart += 8;
+        } else if (type === 7 && dataStart + 8 <= end) {
+            value = readFloat64(payload, dataStart);
+            dataStart += 8;
+        } else if (type === 8) {
+            value = 0;
+        } else if (type === 9) {
+            value = 1;
+        } else if (type >= 12 && (type % 2) === 0) {
+            var blobLength = (type - 12) / 2;
+            if (dataStart + blobLength > end) {
+                break;
+            }
+            dataStart += blobLength;
+            value = null;
+        } else if (type >= 13 && (type % 2) === 1) {
+            var textLength = (type - 13) / 2;
+            if (dataStart + textLength > end) {
+                break;
+            }
+            value = decodeText(payload, dataStart, dataStart + textLength, db.encoding);
+            dataStart += textLength;
+        }
+        values.push(value);
+    }
+    return values;
+}
+
+function localPayloadSize(payloadSize, usable, isIndex) {
+    var maxLocal = isIndex ? Math.floor((usable - 12) * 64 / 255) - 23 : usable - 35;
+    if (payloadSize <= maxLocal) {
+        return payloadSize;
+    }
+    var minLocal = Math.floor((usable - 12) * 32 / 255) - 23;
+    if (minLocal < 0) {
+        minLocal = 0;
+    }
+    var surplus = minLocal + ((payloadSize - minLocal) % (usable - 4));
+    return surplus <= maxLocal ? surplus : minLocal;
+}
+
+function readCellPayload(db, pageBase, pageEnd, cellOffset, isIndex, hasRowid) {
+    var bytes = db.bytes;
+    var pos = pageBase + cellOffset;
+    if (pos < pageBase || pos >= pageEnd) {
+        return null;
+    }
+    var payloadSize = readVarint(bytes, pos, pageEnd);
+    if (payloadSize.value < 0 || payloadSize.value > MAX_RECORD_BYTES) {
+        return null;
+    }
+    pos = payloadSize.next;
+    if (hasRowid) {
+        var rowid = readVarint(bytes, pos, pageEnd);
+        if (rowid.value < 0) {
+            return null;
+        }
+        pos = rowid.next;
+    }
+    var size = payloadSize.value;
+    var localSize = localPayloadSize(size, db.usable, isIndex);
+    if (pos + localSize > pageEnd || (localSize < size && pos + localSize + 4 > pageEnd)) {
+        return null;
+    }
+    var out = new Uint8Array(size);
+    for (var i = 0; i < localSize; i++) {
+        out[i] = bytes[pos + i];
+    }
+    if (localSize < size) {
+        var overflowPage = readU32u(bytes, pos + localSize);
+        var written = localSize;
+        var seen = {};
+        while (written < size) {
+            if (overflowPage < 1 || overflowPage > db.pageCount || seen[overflowPage]) {
+                return null;
+            }
+            seen[overflowPage] = 1;
+            var overflowBase = (overflowPage - 1) * db.pageSize;
+            var overflowEnd = Math.min(overflowBase + db.pageSize, bytes.length);
+            var chunk = Math.min(db.usable - 4, size - written);
+            if (overflowBase + 4 + chunk > overflowEnd) {
+                return null;
+            }
+            for (var j = 0; j < chunk; j++) {
+                out[written + j] = bytes[overflowBase + 4 + j];
+            }
+            written += chunk;
+            overflowPage = readU32u(bytes, overflowBase);
+        }
+    }
+    return out;
+}
+
+/**
+ * Walk one table or index B-tree, in key order, and call `onRecord` with each decoded record.
+ * Returning false from the callback stops the walk. A per-walk page set makes a cycle in a
+ * damaged file harmless.
+ */
+function walkBtree(db, rootPage, onRecord, isIndex) {
+    if (!rootPage || rootPage < 1 || rootPage > db.pageCount) {
+        return;
+    }
+    var bytes = db.bytes;
+    var seen = {};
+    var stack = [rootPage];
+    while (stack.length > 0) {
+        var pageNo = stack.pop();
+        if (pageNo < 1 || pageNo > db.pageCount || seen[pageNo]) {
+            continue;
+        }
+        seen[pageNo] = 1;
+        var base = (pageNo - 1) * db.pageSize;
+        var header = base + (pageNo === 1 ? 100 : 0);
+        var pageEnd = Math.min(base + db.pageSize, bytes.length);
+        if (header + 8 > pageEnd) {
+            continue;
+        }
+        var type = bytes[header];
+        var count = readU16(bytes, header + 3);
+        var interior = type === 0x05 || type === 0x02;
+        var leaf = type === 0x0d || type === 0x0a;
+        if (!interior && !leaf) {
+            continue;
+        }
+        var pointerStart = header + (interior ? 12 : 8);
+        if (pointerStart + count * 2 > pageEnd) {
+            continue;
+        }
+        if (interior) {
+            var children = [];
+            for (var i = 0; i < count; i++) {
+                var cellOffset = readU16(bytes, pointerStart + i * 2);
+                var cell = base + cellOffset;
+                if (cell + 4 <= pageEnd) {
+                    children.push(readU32u(bytes, cell));
+                }
+            }
+            var right = readU32u(bytes, header + 8);
+            if (right >= 1 && right <= db.pageCount) {
+                stack.push(right);
+            }
+            for (var c = children.length - 1; c >= 0; c--) {
+                if (children[c] >= 1 && children[c] <= db.pageCount) {
+                    stack.push(children[c]);
+                }
+            }
+            continue;
+        }
+        for (var k = 0; k < count; k++) {
+            var offset = readU16(bytes, pointerStart + k * 2);
+            var payload = readCellPayload(db, base, pageEnd, offset, isIndex, !isIndex);
+            if (!payload) {
+                continue;
+            }
+            var record = decodeRecord(db, payload);
+            if (record.length > 0 && onRecord(record) === false) {
+                return;
+            }
+        }
+    }
+}
+
+var CONSTRAINT_WORDS = {
+    PRIMARY: 1,
+    UNIQUE: 1,
+    CHECK: 1,
+    FOREIGN: 1,
+    CONSTRAINT: 1
+};
+
+function firstIdentifier(part) {
+    var text = part.trim();
+    if (!text) {
+        return "";
+    }
+    var quote = text.charAt(0);
+    if (quote === "\"" || quote === "`" || quote === "[") {
+        var close = quote === "[" ? "]" : quote;
+        var out = "";
+        for (var i = 1; i < text.length; i++) {
+            var ch = text.charAt(i);
+            if (ch === close) {
+                if (close !== "]" && text.charAt(i + 1) === close) {
+                    out += close;
+                    i++;
+                    continue;
+                }
+                return out;
+            }
+            out += ch;
+        }
+        return out;
+    }
+    var match = /^[A-Za-z_][A-Za-z0-9_$]*/.exec(text);
+    if (!match) {
+        return "";
+    }
+    return CONSTRAINT_WORDS[match[0].toUpperCase()] ? "" : match[0];
+}
+
+function parseColumnNames(sql) {
+    if (!sql) {
+        return [];
+    }
+    var open = sql.indexOf("(");
+    if (open === -1) {
+        return [];
+    }
+    var depth = 0;
+    var quote = "";
+    var parts = [];
+    var start = open + 1;
+    for (var i = open; i < sql.length; i++) {
+        var ch = sql.charAt(i);
+        if (quote) {
+            if (quote === "]") {
+                if (ch === "]") {
+                    quote = "";
+                }
+            } else if (ch === quote) {
+                if (sql.charAt(i + 1) === quote) {
+                    i++;
+                } else {
+                    quote = "";
+                }
+            }
+            continue;
+        }
+        if (ch === "\"" || ch === "'" || ch === "`") {
+            quote = ch;
+            continue;
+        }
+        if (ch === "[") {
+            quote = "]";
+            continue;
+        }
+        if (ch === "(") {
+            depth++;
+            continue;
+        }
+        if (ch === ")") {
+            depth--;
+            if (depth === 0) {
+                parts.push(sql.slice(start, i));
+                break;
+            }
+            continue;
+        }
+        if (ch === "," && depth === 1) {
+            parts.push(sql.slice(start, i));
+            start = i + 1;
+        }
+    }
+    var names = [];
+    for (var p = 0; p < parts.length; p++) {
+        var name = firstIdentifier(parts[p]);
+        if (name) {
+            names.push(name);
+        }
+    }
+    return names;
+}
+
+function cleanCell(value) {
+    if (value === null || typeof value === "undefined") {
+        return "";
+    }
+    return String(value).replace(/\s+/g, " ").trim();
+}
+
+function renderDatabase(db) {
+    var output = "";
+    var full = false;
+
+    function append(text) {
+        if (full) {
+            return false;
+        }
+        if (!text) {
+            return true;
+        }
+        var room = MAX_TEXT_CHARS - output.length;
+        if (room <= 0) {
+            full = true;
+            return false;
+        }
+        if (text.length > room) {
+            output += text.slice(0, room);
+            full = true;
+            return false;
+        }
+        output += text;
+        return true;
+    }
+
+    var tables = [];
+    walkBtree(db, 1, function(record) {
+        if (tables.length >= MAX_TABLES) {
+            return false;
+        }
+        if (record.length < 5) {
+            return true;
+        }
+        var type = record[0];
+        var name = record[1];
+        var root = record[3];
+        var sql = record[4];
+        if (type !== "table" || typeof name !== "string" || name.indexOf("sqlite_") === 0) {
+            return true;
+        }
+        var rootPage = typeof root === "number" ? root : parseInt(root, 10);
+        if (!rootPage || rootPage < 1 || rootPage > db.pageCount) {
+            return true;
+        }
+        var createSql = typeof sql === "string" ? sql : "";
+        tables.push({
+            name: name,
+            rootPage: rootPage,
+            columns: parseColumnNames(createSql),
+            withoutRowid: /WITHOUT\s+ROWID/i.test(createSql)
+        });
+        return true;
+    }, false);
+
+    for (var t = 0; t < tables.length && !full; t++) {
+        var table = tables[t];
+        var rowCount = 0;
+        walkBtree(db, table.rootPage, function(record) {
+            if (full) {
+                return false;
+            }
+            if (!record || record.length === 0) {
+                return true;
+            }
+            var cells = [];
+            var hasValue = false;
+            for (var i = 0; i < record.length; i++) {
+                var cell = cleanCell(record[i]);
+                cells.push(cell);
+                if (cell) {
+                    hasValue = true;
+                }
+            }
+            if (!hasValue) {
+                return true;
+            }
+            if (rowCount === 0) {
+                var heading = (output ? "\n" : "") + "## " + table.name + "\n";
+                if (table.columns.length > 0) {
+                    heading += table.columns.join(" | ") + "\n";
+                }
+                if (!append(heading)) {
+                    return false;
+                }
+            }
+            rowCount++;
+            return append(cells.join(" | ") + "\n");
+        }, table.withoutRowid);
+    }
+    return output.trim();
+}
+
+function readSqliteText(input) {
+    var bytes = toBytes(input);
+    if (!bytes) {
+        return null;
+    }
+    var db = openDatabase(bytes);
+    if (!db) {
+        return null;
+    }
+    return renderDatabase(db);
+}
+
+exports.readSqliteText = readSqliteText;
+})();

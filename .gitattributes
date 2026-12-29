@@ -19,3 +19,4 @@ variants/*.html linguist-generated=true
 # never convert their line endings on checkout.
 scripts/fixtures/crawl/** -text
 scripts/fixtures/libredwg/** -text
+scripts/fixtures/plant3d/** -text
