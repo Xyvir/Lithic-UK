@@ -33,10 +33,23 @@ module-type: startup
 
     let currentResults = []; // Array of Group Objects
     let currentKeyword = "";
+    let currentTerms = [];
 
     // 全局定时器变量，防止冲突
     let fadeOutTimer = null;
     let removeTimer = null;
+
+    // 把查询按空白拆成词项，用于 AND 匹配和多词高亮
+    const splitTerms = (keyword) => {
+      return String(keyword || "")
+        .trim()
+        .split(/\s+/)
+        .filter((term) => term.length > 0);
+    };
+
+    const escapeRegExp = (text) => {
+      return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    };
 
     // 创建弹窗
     const createModal = () => {
@@ -88,20 +101,23 @@ module-type: startup
     };
 
     // 创建高亮的DOM节点 (替代 innerHTML)
-    const createHighlightedNodes = (text, keyword) => {
+    const createHighlightedNodes = (text, terms) => {
       const fragment = document.createDocumentFragment();
 
       if (!text) return fragment;
 
-      if (!keyword) {
+      const termList = Array.isArray(terms) ? terms : splitTerms(terms);
+      if (termList.length === 0) {
         fragment.textContent = text;
         return fragment;
       }
 
-      const regex = new RegExp(
-        `(${keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`,
-        "gi",
-      );
+      const pattern = termList
+        .slice()
+        .sort((a, b) => b.length - a.length)
+        .map(escapeRegExp)
+        .join("|");
+      const regex = new RegExp(`(${pattern})`, "gi");
 
       const parts = text.split(regex);
 
@@ -121,19 +137,22 @@ module-type: startup
       return fragment;
     };
 
-    // 获取所有匹配的索引
-    const getMatchIndices = (text, keyword) => {
-      if (!text || !keyword) return [];
+    // 获取所有匹配的索引 (任意词项)
+    const getMatchIndices = (text, terms) => {
+      const termList = Array.isArray(terms) ? terms : splitTerms(terms);
+      if (!text || termList.length === 0) return [];
       const indices = [];
-      let pos = 0;
       const lowerText = text.toLowerCase();
-      const lowerKeyword = keyword.toLowerCase();
-      while (true) {
-        const found = lowerText.indexOf(lowerKeyword, pos);
-        if (found === -1) break;
-        indices.push(found);
-        pos = found + 1;
-      }
+      termList.forEach((term) => {
+        const lowerKeyword = term.toLowerCase();
+        let pos = 0;
+        while (true) {
+          const found = lowerText.indexOf(lowerKeyword, pos);
+          if (found === -1) break;
+          indices.push(found);
+          pos = found + 1;
+        }
+      });
       return indices;
     };
 
@@ -142,18 +161,43 @@ module-type: startup
       return text.replace(/[\W_]+/g, "").toLowerCase();
     };
 
+    // 判断 ancestorTitle 是否是指定 tiddler 的祖先（沿 parent 链查找）
+    const isAncestorOf = (ancestorTitle, tiddler) => {
+      if (!tiddler || !tiddler.fields || !tiddler.fields.parent) return false;
+      let parentTitle = tiddler.fields.parent;
+      let guard = 0;
+      while (parentTitle && guard < 100) {
+        if (parentTitle === ancestorTitle) return true;
+        const parentTiddler = $tw.wiki.getTiddler(parentTitle);
+        parentTitle =
+          parentTiddler && parentTiddler.fields
+            ? parentTiddler.fields.parent
+            : null;
+        guard++;
+      }
+      return false;
+    };
+
+    // modified 字段是 TiddlyWiki 的时间戳字符串 (YYYYMMDDHHMMSSmmm)
+    const modifiedKey = (value) => {
+      return value === undefined || value === null ? "" : String(value);
+    };
+
     // 搜索
     const handleSearch = () => {
       const keyword = input.value.trim();
       currentKeyword = keyword;
+      const terms = splitTerms(keyword);
+      currentTerms = terms;
       selection = { groupIndex: -1, matchIndex: -1 };
 
-      if (!keyword) {
+      if (terms.length === 0) {
         showEmptyState("Type to start searching");
         currentResults = [];
         return;
       }
 
+      const lowerTerms = terms.map((term) => term.toLowerCase());
       const groups = [];
 
       $tw.wiki.each((tiddler, title) => {
@@ -169,23 +213,26 @@ module-type: startup
         const isBinary = !!typeInfo && typeInfo.encoding === "base64";
         const text = isImage || isBinary ? "" : tiddler.fields.text || "";
         const titleLower = title.toLowerCase();
-        const keywordLower = keyword.toLowerCase();
+        const textLower = text.toLowerCase();
 
-        const titleMatched = titleLower.indexOf(keywordLower) !== -1;
+        // 空格分隔的词项必须全部命中 (AND)，标题或正文任一命中都算
+        const titleMatchesTerm = (term) => titleLower.indexOf(term) !== -1;
+        const textMatchesTerm = (term) => textLower.indexOf(term) !== -1;
+        const allTermsFound = lowerTerms.every(
+          (term) => titleMatchesTerm(term) || textMatchesTerm(term),
+        );
+        if (!allTermsFound) return;
+
+        const titleMatched = lowerTerms.every(titleMatchesTerm);
 
         // 存储当前tiddler的所有匹配项
         const matches = [];
 
-        // 1. 标题匹配
-        if (titleMatched) {
-          // 标题匹配作为一个特殊的 Match Item
-        }
-
-        // 2. 内容匹配 - 按段落分组 separated by double newlines
+        // 内容匹配 - 按段落分组 separated by double newlines
         const blocks = text.split(/\n\n+/);
 
         blocks.forEach((blockText) => {
-          const indices = getMatchIndices(blockText, keyword);
+          const indices = getMatchIndices(blockText, terms);
 
           if (indices.length > 0) {
             // 生成上下文 (Contexts)
@@ -216,11 +263,27 @@ module-type: startup
         }
       });
 
-      // 排序: 标题匹配优先，然后是最新修改的
+      // 排序:
+      // 1. 标题匹配优先
+      // 2. 标题匹配时，父/容器节点流排在其子节点之前
+      // 3. 最近修改优先 (TiddlyWiki 的 modified 字段)
       groups.sort((a, b) => {
         if (a.titleMatched && !b.titleMatched) return -1;
         if (!a.titleMatched && b.titleMatched) return 1;
-        return (b.modified || 0) - (a.modified || 0);
+
+        if (a.titleMatched && b.titleMatched) {
+          const aTiddler = $tw.wiki.getTiddler(a.title);
+          const bTiddler = $tw.wiki.getTiddler(b.title);
+          if (isAncestorOf(a.title, bTiddler)) return -1;
+          if (isAncestorOf(b.title, aTiddler)) return 1;
+        }
+
+        const aModified = modifiedKey(a.modified);
+        const bModified = modifiedKey(b.modified);
+        if (aModified !== bModified) {
+          return aModified < bModified ? 1 : -1;
+        }
+        return a.title.localeCompare(b.title);
       });
 
       currentResults = groups;
@@ -234,13 +297,17 @@ module-type: startup
     };
 
     // 智能截取 - 确保关键词在预览可视区域内
-    const smartTruncate = (text, keyword) => {
+    const smartTruncate = (text, terms) => {
       const maxLength = 150; // 预览显示的最大字符数 roughly
       if (text.length <= maxLength) return text;
 
+      const termList = Array.isArray(terms) ? terms : splitTerms(terms);
       const lowerText = text.toLowerCase();
-      const lowerKeyword = keyword.toLowerCase();
-      const index = lowerText.indexOf(lowerKeyword);
+      let index = -1;
+      termList.forEach((term) => {
+        const found = lowerText.indexOf(term.toLowerCase());
+        if (found !== -1 && (index === -1 || found < index)) index = found;
+      });
 
       if (index === -1) return text.substring(0, maxLength) + "...";
 
@@ -308,7 +375,7 @@ module-type: startup
         titleSpan.className = "advanced-search-group-title";
         if (group.titleMatched) {
           titleSpan.appendChild(
-            createHighlightedNodes(group.title, currentKeyword),
+            createHighlightedNodes(group.title, currentTerms),
           );
         } else {
           titleSpan.textContent = group.title;
@@ -363,10 +430,10 @@ module-type: startup
             previewDiv.style.overflow = "hidden";
 
             // FIX: Use smartTruncate to aim at the keyword
-            const snippet = smartTruncate(match.text, currentKeyword);
+            const snippet = smartTruncate(match.text, currentTerms);
 
             previewDiv.appendChild(
-              createHighlightedNodes(snippet, currentKeyword),
+              createHighlightedNodes(snippet, currentTerms),
             );
             item.appendChild(previewDiv);
 
@@ -433,7 +500,8 @@ module-type: startup
       // 每次开始高亮前，先清理之前的
       clearExistingHighlights();
 
-      if (!keyword) return;
+      const terms = splitTerms(keyword);
+      if (terms.length === 0) return;
 
       let attempt = 0;
       const maxAttempts = 30; // 3秒超时
@@ -475,34 +543,33 @@ module-type: startup
 
           const text = node.nodeValue;
           const lowerText = text.toLowerCase();
-          const lowerKeyword = keyword.toLowerCase();
-          let pos = 0;
-
-          while (pos < text.length) {
-            const index = lowerText.indexOf(lowerKeyword, pos);
-            if (index === -1) break;
-
-            // Extract DOM context for verification
-            // FIX: node.nodeValue is too short. Use parent block text.
-            let contextSource = text; // Default fallback
-            const parentBlock = node.parentElement.closest(
-              "p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre",
-            );
-            if (parentBlock) {
-              // If we found a block parent, use its text content which is much richer
-              contextSource = parentBlock.textContent;
-            } else if (node.parentElement) {
-              contextSource = node.parentElement.textContent;
-            }
-
-            allMatches.push({
-              node: node,
-              index: index,
-              length: keyword.length,
-              context: contextSource, // Use the full block text as context
-            });
-            pos = index + 1;
+          let contextSource = text; // Default fallback
+          const parentBlock = node.parentElement.closest(
+            "p, div, li, h1, h2, h3, h4, h5, h6, blockquote, pre",
+          );
+          if (parentBlock) {
+            // If we found a block parent, use its text content which is much richer
+            contextSource = parentBlock.textContent;
+          } else if (node.parentElement) {
+            contextSource = node.parentElement.textContent;
           }
+
+          terms.forEach((term) => {
+            const lowerKeyword = term.toLowerCase();
+            let pos = 0;
+            while (pos < text.length) {
+              const index = lowerText.indexOf(lowerKeyword, pos);
+              if (index === -1) break;
+
+              allMatches.push({
+                node: node,
+                index: index,
+                length: term.length,
+                context: contextSource, // Use the full block text as context
+              });
+              pos = index + 1;
+            }
+          });
         }
 
         if (allMatches.length === 0) {
@@ -555,7 +622,7 @@ module-type: startup
           }
         }
 
-        // 按 Node 分组
+        // 按 Node 分组，并去掉同一节点上的重叠/重复匹配
         const matchesByNode = new Map();
         targets.forEach((match) => {
           if (!matchesByNode.has(match.node)) {
@@ -567,8 +634,17 @@ module-type: startup
         let firstHighlight = null;
 
         matchesByNode.forEach((matches, node) => {
-          // 对每个node内的matches按位置倒序
-          matches.sort((a, b) => b.index - a.index);
+          // 对每个node内的matches按位置倒序，并跳过重叠项
+          matches.sort((a, b) => b.index - a.index || b.length - a.length);
+          let nextStart = Infinity;
+          const nonOverlapping = [];
+          matches.forEach((match) => {
+            if (match.index + match.length <= nextStart) {
+              nonOverlapping.push(match);
+              nextStart = match.index;
+            }
+          });
+          matches.splice(0, matches.length, ...nonOverlapping);
 
           const parent = node.parentNode;
           if (!parent) return;

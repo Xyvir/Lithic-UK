@@ -38,6 +38,7 @@
         "xyvir/lithic-import-handler",
         "xyvir/lithic-patch-appear",
         "xyvir/lithic-patch-mermaid",
+        "xyvir/lithic-patch-advanced-search",
         "byper/advanced-search"
     ],
     "themes": [
