@@ -1,0 +1,626 @@
+title: $:/plugins/lithic/lithic-import-handler/dwg.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/plugins/lithic/lithic-import-handler/dwg.js
+type: application/javascript
+module-type: library
+
+Best-effort plaintext extraction for modern compressed DWG drawings.
+
+R2004 (AC1018) and R2010+ (AC1024, AC1027, AC1032) store drawing data in
+compressed section pages. The header, section map, section info and page layout
+and the LZ77 variant follow LibreDWG (decode_r2004.c / decompress.c, GPL-3.0-or-later).
+This reader inflates those pages and scans the resulting bitstream for readable
+ASCII strings (R2004) or UTF-16LE strings (R2010+). It does not parse DWG objects,
+so it is deliberately shallow: it indexes names, styles, notes and text entities
+without needing a full CAD object reader. R2007 and older formats are unsupported.
+\*/
+(function() {
+"use strict";
+
+var SUPPORTED_VERSIONS = { AC1018: 1, AC1024: 1, AC1027: 1, AC1032: 1 };
+var HEADER_OFFSET = 0x80;
+var HEADER_SIZE = 108;
+var MAP_RECORD_BASE = 0x100;
+var SECTION_MAP_MAGIC = 0x41630e3b;
+var SECTION_INFO_MAGIC = 0x4163003b;
+var PAGE_HEADER_MAGIC = 0x4163043b;
+var PAGE_HEADER_XOR = 0x4164536b;
+
+// Guards for damaged or hostile files. A crawl only keeps a capped body, so a
+// drawing that inflates to hundreds of megabytes must not be allowed to exhaust
+// the browser's memory before any words are read.
+var MAX_MAP_BYTES = 16 * 1024 * 1024;
+var MAX_SECTION_BYTES = 32 * 1024 * 1024;
+var MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+var MAX_TEXT_CHARS = 120000;
+
+function dwgVersion(bytes) {
+    if (!bytes || bytes.length < 6) {
+        return null;
+    }
+    var version = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]);
+    return SUPPORTED_VERSIONS[version] ? version : null;
+}
+
+function readU32(bytes, offset) {
+    return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24);
+}
+
+function readU32u(bytes, offset) {
+    return readU32(bytes, offset) >>> 0;
+}
+
+function readU64(bytes, offset) {
+    return readU32u(bytes, offset) + readU32u(bytes, offset + 4) * 4294967296;
+}
+
+function decryptHeader(bytes) {
+    var header = new Uint8Array(HEADER_SIZE);
+    var seed = 1;
+    for (var i = 0; i < HEADER_SIZE; i++) {
+        seed = (Math.imul(seed, 0x343fd) + 0x269ec3) >>> 0;
+        header[i] = bytes[HEADER_OFFSET + i] ^ ((seed >>> 16) & 0xff);
+    }
+    return header;
+}
+
+/**
+ * The R2004 section LZ77 variant. Copy lengths and offsets are packed in the
+ * low bits of the opcode, with byte chains for long lengths. `written` is set
+ * on the returned buffer so callers can tell a complete page from a truncated
+ * or damaged one.
+ */
+function decompress2004(src, start, length, dstSize, dstStart, existing) {
+    var out = existing || new Uint8Array(dstSize);
+    var si = start;
+    var se = Math.min(src.length, start + length);
+    var di = dstStart || 0;
+    function readByte() {
+        return si < se ? src[si++] : 0;
+    }
+    function literalLength(opcode) {
+        var low = opcode & 0xf;
+        if (low === 0) {
+            var b = 0;
+            while ((b = readByte()) === 0 && si < se) {
+                low += 0xff;
+            }
+            low += 0xf + b;
+        }
+        return low + 3;
+    }
+    function compressedBytes(opcode, bits) {
+        var n = opcode & bits;
+        if (n === 0) {
+            var b = 0;
+            while ((b = readByte()) === 0 && si < se) {
+                n += 0xff;
+            }
+            n += b + bits;
+        }
+        return n + 2;
+    }
+    function copyLiteral(n) {
+        for (var i = 0; i < n && di < dstSize; i++) {
+            out[di++] = readByte();
+        }
+        return readByte();
+    }
+    function twoByteOffset(plus, offsetObj) {
+        var first = readByte();
+        var second = readByte();
+        var off = offsetObj.v | (first >> 2) | (second << 6);
+        off += plus;
+        offsetObj.v = off;
+        return first;
+    }
+    var opcode = readByte();
+    if ((opcode & 0xf0) === 0) {
+        var firstLiteral = literalLength(opcode);
+        if (firstLiteral > dstSize - di) {
+            out.written = di;
+            return out;
+        }
+        opcode = copyLiteral(firstLiteral);
+    }
+    while (si < se && di < dstSize && opcode !== 0x11) {
+        var compBytes = 0;
+        var compOffset = 0;
+        if (opcode < 0x10 || opcode >= 0x40) {
+            compBytes = (opcode >> 4) - 1;
+            var opcode2 = readByte();
+            compOffset = (((opcode >> 2) & 3) | (opcode2 << 2)) + 1;
+        } else if (opcode < 0x20) {
+            compBytes = compressedBytes(opcode, 7);
+            var offsetObj = { v: (opcode & 8) << 11 };
+            opcode = twoByteOffset(0x4000, offsetObj);
+            compOffset = offsetObj.v;
+        } else {
+            compBytes = compressedBytes(opcode, 0x1f);
+            var offsetObj2 = { v: 0 };
+            opcode = twoByteOffset(1, offsetObj2);
+            compOffset = offsetObj2.v;
+        }
+        if (compBytes < 0 || compOffset <= 0 || di < compOffset || di + compBytes > dstSize) {
+            break;
+        }
+        for (var i = 0; i < compBytes; i++, di++) {
+            out[di] = out[di - compOffset];
+        }
+        var literal = opcode & 3;
+        if (literal === 0) {
+            opcode = readByte();
+            if ((opcode & 0xf0) === 0) {
+                literal = literalLength(opcode);
+            }
+        }
+        if (literal) {
+            if (di + literal > dstSize) {
+                break;
+            }
+            opcode = copyLiteral(literal);
+        }
+    }
+    out.written = di;
+    return out;
+}
+
+function readPageHeader(bytes, address) {
+    if (address < 0 || address + 32 > bytes.length) {
+        return null;
+    }
+    var mask = (PAGE_HEADER_XOR ^ (address >>> 0)) >>> 0;
+    var words = [];
+    for (var k = 0; k < 8; k++) {
+        words.push((readU32u(bytes, address + k * 4) ^ mask) >>> 0);
+    }
+    if (words[0] !== PAGE_HEADER_MAGIC) {
+        return null;
+    }
+    return {
+        sectionType: words[1],
+        dataSize: words[2],
+        pageSize: words[3],
+        offset: words[4]
+    };
+}
+
+function parseSectionMap(bytes, parsed) {
+    var mapAt = parsed.sectionMapAddress + MAP_RECORD_BASE;
+    if (mapAt < 0 || mapAt + 20 > bytes.length || readU32u(bytes, mapAt) !== SECTION_MAP_MAGIC) {
+        return null;
+    }
+    var declared = readU32u(bytes, mapAt + 4);
+    var compressed = readU32u(bytes, mapAt + 8);
+    if (declared <= 0 || declared > MAX_MAP_BYTES || compressed > bytes.length - mapAt - 20) {
+        return null;
+    }
+    var map = decompress2004(bytes, mapAt + 20, compressed, declared);
+    var usable = map.written || declared;
+    if (usable < 8) {
+        return null;
+    }
+    var records = [];
+    var byNumber = new Map();
+    var p = 0;
+    var address = MAP_RECORD_BASE;
+    while (p + 8 <= usable) {
+        var number = readU32(map, p);
+        var size = readU32u(map, p + 4);
+        p += 8;
+        var record = { number: number, size: size, address: address };
+        records.push(record);
+        byNumber.set(number, record);
+        if (number >= 0 && number <= parsed.sectionArraySize) {
+            address += size;
+        }
+        if (number < 0 && p + 16 <= usable) {
+            p += 16;
+        }
+    }
+    return { records: records, byNumber: byNumber };
+}
+
+function parseSectionInfos(bytes, parsed, map) {
+    var infoRecord = map.byNumber.get(parsed.sectionInfoId);
+    if (!infoRecord) {
+        return [];
+    }
+    var at = infoRecord.address;
+    if (at < 0 || at + 20 > bytes.length || readU32u(bytes, at) !== SECTION_INFO_MAGIC) {
+        return [];
+    }
+    var declared = readU32u(bytes, at + 4);
+    var compressed = readU32u(bytes, at + 8);
+    if (declared <= 0 || declared > MAX_MAP_BYTES || compressed > bytes.length - at - 20) {
+        return [];
+    }
+    var data = decompress2004(bytes, at + 20, compressed, declared);
+    var usable = data.written || declared;
+    var count = readU32u(data, 0);
+    var infos = [];
+    var q = 20;
+    for (var i = 0; i < count && q + 96 <= usable; i++) {
+        var size = readU64(data, q);
+        var pageCount = readU32u(data, q + 8);
+        var maxDecomp = readU32u(data, q + 12);
+        var compressedFlag = readU32u(data, q + 20);
+        var type = readU32u(data, q + 24);
+        var encrypted = readU32u(data, q + 28);
+        var nameBytes = data.subarray(q + 32, q + 64);
+        var name = "";
+        for (var c = 0; c < nameBytes.length && nameBytes[c] !== 0; c++) {
+            name += String.fromCharCode(nameBytes[c]);
+        }
+        q += 96;
+        var pages = [];
+        for (var j = 0; j < pageCount && q + 16 <= usable; j++) {
+            pages.push({
+                pageNumber: readU32(data, q),
+                pageSize: readU32u(data, q + 4),
+                pageAddress: readU64(data, q + 8)
+            });
+            q += 16;
+        }
+        infos.push({
+            index: i,
+            size: size,
+            maxDecomp: maxDecomp,
+            compressed: compressedFlag,
+            type: type,
+            encrypted: encrypted,
+            name: name,
+            pages: pages
+        });
+    }
+    return infos;
+}
+
+function parseDwg(bytes) {
+    var version = dwgVersion(bytes);
+    if (!version) {
+        return null;
+    }
+    var header = decryptHeader(bytes);
+    var id = "";
+    for (var i = 0; i < 12 && header[i] !== 0; i++) {
+        id += String.fromCharCode(header[i]);
+    }
+    if (id !== "AcFssFcAJMB") {
+        return null;
+    }
+    var parsed = {
+        version: version,
+        sectionMapAddress: readU64(header, 0x54),
+        sectionInfoId: readU32u(header, 0x5c),
+        sectionArraySize: readU32u(header, 0x60)
+    };
+    var map = parseSectionMap(bytes, parsed);
+    if (!map) {
+        return null;
+    }
+    parsed.map = map;
+    parsed.infos = parseSectionInfos(bytes, parsed, map);
+    return parsed;
+}
+
+/**
+ * Rebuild one section's logical byte stream from its pages. Pages contain their
+ * own 32-byte header and either compressed or raw data; the section offset in
+ * the page header says where the page's bytes belong in the concatenated stream.
+ */
+function sectionBytes(bytes, map, info, sectionSize) {
+    var out = new Uint8Array(sectionSize);
+    var wrote = false;
+    var pageMax = info.maxDecomp > 0 ? info.maxDecomp : sectionSize;
+    for (var i = 0; i < info.pages.length; i++) {
+        var page = info.pages[i];
+        var record = map.byNumber.get(page.pageNumber);
+        if (!record) {
+            continue;
+        }
+        var header = readPageHeader(bytes, record.address);
+        if (!header) {
+            continue;
+        }
+        var offset = header.offset;
+        if (offset >= sectionSize) {
+            continue;
+        }
+        var logical = Math.min(pageMax, sectionSize - offset);
+        if (logical <= 0) {
+            continue;
+        }
+        var dataStart = record.address + 32;
+        if (header.dataSize < 0 || header.dataSize > bytes.length - dataStart) {
+            continue;
+        }
+        if (info.compressed === 2) {
+            var pageData = decompress2004(bytes, dataStart, header.dataSize, logical);
+            var written = pageData.written || 0;
+            if (written > 0) {
+                out.set(pageData.subarray(0, Math.min(written, logical)), offset);
+                wrote = true;
+            }
+        } else if (info.compressed === 1 || info.compressed === 0) {
+            var copyLength = Math.min(logical, header.dataSize);
+            if (copyLength > 0) {
+                out.set(bytes.subarray(dataStart, dataStart + copyLength), offset);
+                wrote = true;
+            }
+        }
+    }
+    return wrote ? out : null;
+}
+
+function isLetterCode(code) {
+    return (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+}
+
+function isVowelCode(code) {
+    return code === 65 || code === 69 || code === 73 || code === 79 || code === 85 ||
+        code === 97 || code === 101 || code === 105 || code === 111 || code === 117;
+}
+
+/**
+ * Words, names and phrases worth indexing. Random bytes from a wrong bit shift
+ * can still form printable runs; requiring letters, vowels and a reasonable
+ * letter density keeps those out while retaining CAD names, paths and notes.
+ * Scale strings and bare numbers are deliberately left out because they make
+ * the index noisy and say little about the drawing's contents.
+ */
+function isReadableWords(text) {
+    if (!text || text.length < 4) {
+        return false;
+    }
+    var letters = 0;
+    var vowels = 0;
+    var repeated = {};
+    var maxRepeat = 0;
+    for (var i = 0; i < text.length; i++) {
+        var code = text.charCodeAt(i);
+        if (isLetterCode(code)) {
+            letters++;
+            if (isVowelCode(code)) {
+                vowels++;
+            }
+            var key = code | 32;
+            repeated[key] = (repeated[key] || 0) + 1;
+            if (repeated[key] > maxRepeat) {
+                maxRepeat = repeated[key];
+            }
+        }
+    }
+    if (letters < 2 || vowels === 0) {
+        return false;
+    }
+    if (letters / text.length < 0.6) {
+        return false;
+    }
+    if (maxRepeat / letters > 0.5) {
+        return false;
+    }
+    return true;
+}
+
+function normalizeText(text) {
+    return text.replace(/\s+/g, " ").trim();
+}
+
+function readBitAt(bytes, bitPosition) {
+    var index = bitPosition >> 3;
+    if (index < 0 || index >= bytes.length) {
+        return 0;
+    }
+    return (bytes[index] >> (7 - (bitPosition & 7))) & 1;
+}
+
+function readByteAt(bytes, bitPosition) {
+    var value = 0;
+    for (var i = 0; i < 8; i++) {
+        value = (value << 1) | readBitAt(bytes, bitPosition + i);
+    }
+    return value;
+}
+
+// A DWG string (TV in R2004, TU in R2010+) is preceded by a bit-short length.
+// Checking that prefix at a candidate's start bit is a strong signal that the
+// bytes came from real text rather than from a wrong bit shift in binary data.
+function readBitShortAt(bytes, bitPosition) {
+    if (bitPosition < 0) {
+        return null;
+    }
+    var tag = (readBitAt(bytes, bitPosition) << 1) | readBitAt(bytes, bitPosition + 1);
+    if (tag === 0) {
+        return { value: readByteAt(bytes, bitPosition + 2) | (readByteAt(bytes, bitPosition + 10) << 8), consumed: 18 };
+    }
+    if (tag === 1) {
+        return { value: readByteAt(bytes, bitPosition + 2), consumed: 10 };
+    }
+    return { value: tag === 2 ? 0 : 256, consumed: 2 };
+}
+
+function hasStringPrefix(shifted, startBit, rawLength) {
+    var starts = [startBit - 2, startBit - 10, startBit - 18];
+    for (var i = 0; i < starts.length; i++) {
+        var start = starts[i];
+        if (start < 0) {
+            continue;
+        }
+        var prefix = readBitShortAt(shifted, start);
+        if (!prefix || start + prefix.consumed !== startBit) {
+            continue;
+        }
+        // R2004 TV strings include their trailing NUL in the length; some
+        // strings (and UTF-16 text streams) carry the character count alone.
+        if (prefix.value === rawLength || prefix.value === rawLength + 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function addCandidate(list, raw, position, shifted, startByte, validatePrefix) {
+    if (validatePrefix) {
+        // The last byte of a printable length prefix can be swallowed by the
+        // character run; drop it when the prefix ends one character later.
+        if (hasStringPrefix(shifted, startByte * 8, raw.length)) {
+            // The run starts at the first character.
+        } else if (raw.length >= 5 && hasStringPrefix(shifted, (startByte + 1) * 8, raw.length - 1)) {
+            raw = raw.slice(1);
+        } else {
+            return;
+        }
+    }
+    var text = normalizeText(raw);
+    if (isReadableWords(text)) {
+        list.push({ position: position, text: text });
+    }
+}
+
+function scanAscii(shifted, length, bit, candidates, validatePrefix) {
+    var run = "";
+    var start = 0;
+    for (var i = 0; i < length; i++) {
+        var code = shifted[i];
+        if (code >= 0x20 && code <= 0x7e) {
+            if (!run) {
+                start = i;
+            }
+            run += String.fromCharCode(code);
+        } else if (run) {
+            if (run.length >= 4) {
+                addCandidate(candidates, run, bit + start * 8, shifted, start, validatePrefix);
+            }
+            run = "";
+        }
+    }
+    if (run.length >= 4) {
+        addCandidate(candidates, run, bit + start * 8, shifted, start, validatePrefix);
+    }
+}
+
+function scanUtf16(shifted, length, bit, candidates, validatePrefix) {
+    // UTF-16 code units can begin on either byte boundary of the shifted stream.
+    // Only the ASCII range is accepted: it covers the common DWG names and notes,
+    // and a shifted ASCII string read at the wrong alignment turns into unrelated
+    // CJK code points that would otherwise flood the index.
+    for (var align = 0; align < 2; align++) {
+        var run = "";
+        var start = align;
+        for (var i = align; i + 1 < length; i += 2) {
+            var code = shifted[i] | (shifted[i + 1] << 8);
+            if (code >= 0x20 && code <= 0x7e) {
+                if (!run) {
+                    start = i;
+                }
+                run += String.fromCharCode(code);
+            } else if (run) {
+                if (run.length >= 4) {
+                    addCandidate(candidates, run, bit + start * 8, shifted, start, validatePrefix);
+                }
+                run = "";
+            }
+        }
+        if (run.length >= 4) {
+            addCandidate(candidates, run, bit + start * 8, shifted, start, validatePrefix);
+        }
+    }
+}
+
+function shiftBytes(data, bit, out) {
+    var length = data.length;
+    if (bit === 0) {
+        out.set(data);
+        return length;
+    }
+    var n = Math.floor((length * 8 - bit) / 8);
+    for (var i = 0; i < n; i++) {
+        out[i] = (((data[i] || 0) << bit) | ((data[i + 1] || 0) >> (8 - bit))) & 0xff;
+    }
+    return n;
+}
+
+function collectSectionStrings(section, utf16, validatePrefix, seen, lines, remaining) {
+    var shifted = new Uint8Array(section.length);
+    var candidates = [];
+    for (var bit = 0; bit < 8; bit++) {
+        var length = shiftBytes(section, bit, shifted);
+        if (utf16) {
+            scanUtf16(shifted, length, bit, candidates, validatePrefix);
+        } else {
+            scanAscii(shifted, length, bit, candidates, validatePrefix);
+        }
+    }
+    candidates.sort(function(a, b) {
+        return a.position - b.position;
+    });
+    for (var i = 0; i < candidates.length && remaining.left > 0; i++) {
+        var text = candidates[i].text;
+        if (seen[text]) {
+            continue;
+        }
+        seen[text] = true;
+        if (text.length > remaining.left) {
+            text = text.slice(0, remaining.left);
+        }
+        lines.push(text);
+        remaining.left -= text.length + 1;
+    }
+}
+
+/**
+ * Plain text from a DWG drawing, or null for an unsupported or unreadable file.
+ * Accepts an ArrayBuffer or Uint8Array and returns a newline-separated list of
+ * unique readable strings found in the inflated section pages.
+ */
+function readDwgText(input) {
+    var bytes;
+    if (input && typeof input.byteLength === "number") {
+        bytes = input.buffer ? new Uint8Array(input.buffer, input.byteOffset || 0, input.byteLength) : new Uint8Array(input);
+    } else {
+        return null;
+    }
+    if (!dwgVersion(bytes)) {
+        return null;
+    }
+    try {
+        var parsed = parseDwg(bytes);
+        if (!parsed) {
+            return null;
+        }
+        var utf16 = parsed.version !== "AC1018";
+        var lines = [];
+        var seen = Object.create(null);
+        var remaining = { left: MAX_TEXT_CHARS };
+        var spent = 0;
+        for (var i = 0; i < parsed.infos.length && remaining.left > 0; i++) {
+            var info = parsed.infos[i];
+            if (!(info.size > 0) || info.encrypted) {
+                continue;
+            }
+            var sectionSize = Math.min(info.size, MAX_SECTION_BYTES);
+            if (spent + sectionSize > MAX_TOTAL_BYTES) {
+                sectionSize = MAX_TOTAL_BYTES - spent;
+            }
+            if (sectionSize < 16) {
+                break;
+            }
+            var section = sectionBytes(bytes, parsed.map, info, sectionSize);
+            if (!section) {
+                continue;
+            }
+            spent += section.length;
+            collectSectionStrings(section, utf16, info.compressed === 2, seen, lines, remaining);
+        }
+        return lines.length ? lines.join("\n") : "";
+    } catch (error) {
+        return null;
+    }
+}
+
+exports.readDwgText = readDwgText;
+})();

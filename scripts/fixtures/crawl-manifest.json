@@ -1,5 +1,5 @@
 {
-  "description": "Pinned CC0 fixtures for the folder-crawl and importer tests. Every file is stored under scripts/fixtures/crawl and its SHA-256 is checked by the test suite.",
+  "description": "Pinned fixtures for the folder-crawl, importer and DWG-reader tests. The crawl fixtures under scripts/fixtures/crawl are CC0-1.0; the LibreDWG samples under scripts/fixtures/libredwg are GPL-3.0-or-later. Every file's SHA-256 is checked by the test suite.",
   "fixtures": [
     {
       "file": "loremfile-pdf-a4-1page.pdf",
@@ -245,6 +245,44 @@
       "license": "CC0-1.0",
       "note": "Macro-enabled package with no VBA project; generated fixture manifest dated 2026-07-26.",
       "sha256": "6f217a93840f139ffe3cf3ee93d6290ef0ec20d58e6754e4dc881de1203cad23"
+    }
+  ],
+  "dwgFixtures": [
+    {
+      "file": "libredwg-2004-text.dwg",
+      "format": "dwg",
+      "bytes": 62180,
+      "source": "LibreDWG",
+      "url": "https://raw.githubusercontent.com/LibreDWG/libredwg/19a639134bc7cacfcf490bdba9b15ce079b96d68/test/test-data/2004/Text.dwg",
+      "license": "GPL-3.0-or-later",
+      "sha256": "7635add74d593d59ba27e0a08446d208597b4be5ae033f990151c3de52a66259"
+    },
+    {
+      "file": "libredwg-2010-text.dwg",
+      "format": "dwg",
+      "bytes": 62535,
+      "source": "LibreDWG",
+      "url": "https://raw.githubusercontent.com/LibreDWG/libredwg/19a639134bc7cacfcf490bdba9b15ce079b96d68/test/test-data/2010/Text.dwg",
+      "license": "GPL-3.0-or-later",
+      "sha256": "12b9fa57323b75230022fcc2ee892f345961ba3dec3577cba43bd5f37750810e"
+    },
+    {
+      "file": "libredwg-2013-text.dwg",
+      "format": "dwg",
+      "bytes": 31164,
+      "source": "LibreDWG",
+      "url": "https://raw.githubusercontent.com/LibreDWG/libredwg/19a639134bc7cacfcf490bdba9b15ce079b96d68/test/test-data/2013/Text.dwg",
+      "license": "GPL-3.0-or-later",
+      "sha256": "5410979aab86bf912aa7018845e8723ed756d98c01d6008a223b0fd0b2072ebc"
+    },
+    {
+      "file": "libredwg-2018-text.dwg",
+      "format": "dwg",
+      "bytes": 27916,
+      "source": "LibreDWG",
+      "url": "https://raw.githubusercontent.com/LibreDWG/libredwg/19a639134bc7cacfcf490bdba9b15ce079b96d68/test/test-data/2018/Text.dwg",
+      "license": "GPL-3.0-or-later",
+      "sha256": "7aa9601e7add926b36feccbaec2a9cd3371f5d105b67dae734befd577f70c335"
     }
   ]
 }

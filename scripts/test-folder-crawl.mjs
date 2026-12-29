@@ -16,7 +16,9 @@ const schemaLibPath = path.join(repoRoot, 'wiki/local-plugins/lithic-tweaks/$__l
 const dropHandlerPath = path.join(pluginDir, 'pdf-drop-handler.js.tid');
 const emlPath = path.join(pluginDir, 'eml.js.tid');
 const epubPath = path.join(pluginDir, 'epub.js.tid');
+const dwgPath = path.join(pluginDir, 'dwg.js.tid');
 const fixtureDir = path.join(repoRoot, 'scripts/fixtures/crawl');
+const dwgFixtureDir = path.join(repoRoot, 'scripts/fixtures/libredwg');
 const fixtureManifestPath = path.join(repoRoot, 'scripts/fixtures/crawl-manifest.json');
 
 const SCHEMA_TITLE = '$:/lithic/schemas/directory';
@@ -49,6 +51,22 @@ function loadLithify() {
   return module.exports;
 }
 
+function loadDwg() {
+  const module = { exports: {} };
+  vm.runInNewContext(moduleBody(dwgPath), {
+    exports: module.exports,
+    Uint8Array,
+    Object,
+    Array,
+    String,
+    RegExp,
+    Math,
+    Map,
+    console
+  });
+  return module.exports;
+}
+
 function loadSchemaLib() {
   const module = { exports: {} };
   vm.runInNewContext(moduleBody(schemaLibPath), {
@@ -68,6 +86,10 @@ function loadSchemaLib() {
 /** The pinned crawl fixtures, as recorded with their source, licence and hash. */
 function fixtureManifest() {
   return JSON.parse(readFileSync(fixtureManifestPath, 'utf8')).fixtures;
+}
+
+function dwgFixtures() {
+  return JSON.parse(readFileSync(fixtureManifestPath, 'utf8')).dwgFixtures || [];
 }
 
 /**
@@ -97,12 +119,14 @@ function loadRealTextReader() {
     FileReader: fileReader,
     console
   });
+  const dwgModule = loadDwg();
   const context = {
     exports: {},
     require: (title) => {
       if (title === '$:/lithic/modules/unc-path.js') return loadUncPath();
       if (title === '$:/plugins/lithic/lithic-import-handler/eml.js') return emlModule.exports;
       if (title === '$:/plugins/lithic/lithic-import-handler/epub.js') return epubModule.exports;
+      if (title === '$:/plugins/lithic/lithic-import-handler/dwg.js') return dwgModule;
       if (title === '$:/plugins/lithic/lithic-import-handler/packed.js') {
         return {
           loadPdfJs: async () => ({
@@ -1114,4 +1138,59 @@ test('a crawl does not write a companion .lith below two Markdown files or over 
   await crawl.settle();
   assert.ok(!crawl.calls.some((call) => call.command === 'write_crawl_lith'), 'an existing companion is kept on refresh');
   assert.equal(crawl.tiddler('$:/lithic/folder-crawl/status-text').text, 'Indexed 2 files.');
+});
+
+test('every pinned LibreDWG drawing matches its GPL licence, size and SHA-256', () => {
+  const entries = dwgFixtures();
+  assert.equal(entries.length, 4, 'the DWG set covers R2004, R2010, R2013 and R2018');
+  for (const entry of entries) {
+    assert.equal(entry.license, 'GPL-3.0-or-later', `${entry.file} is GPL-3.0-or-later`);
+    assert.match(entry.url, /^https:\/\//, `${entry.file} records its source URL`);
+    const bytes = readFileSync(path.join(dwgFixtureDir, entry.file));
+    assert.equal(bytes.length, entry.bytes, `${entry.file} byte length`);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), entry.sha256, `${entry.file} SHA-256`);
+  }
+  assert.deepEqual(
+    readdirSync(dwgFixtureDir).sort(),
+    entries.map((entry) => entry.file).sort(),
+    'the LibreDWG fixture folder holds exactly the files in the manifest'
+  );
+});
+
+test('a crawl reads LibreDWG DWG samples through the real reader', async () => {
+  const readFileText = loadRealTextReader();
+  const needle = 'This a multiline text to check if libredwg is able to read this in the current file format version';
+  const entries = dwgFixtures();
+  const folderPath = BS + BS + ['files', 'share', 'drawings'].join(BS);
+  const filePath = (name) => [folderPath, name].join(BS);
+  const bytes = new Map(entries.map((entry) => [filePath(entry.file), readFileSync(path.join(dwgFixtureDir, entry.file))]));
+  const files = entries.map((entry) => ({
+    path: filePath(entry.file),
+    relative: entry.file,
+    name: entry.file,
+    size: bytes.get(filePath(entry.file)).length,
+    modified: 1700000000000
+  }));
+  const crawl = loadCrawl({
+    folder: 'drawings',
+    folderPath,
+    files,
+    bytesFor: (file) => bytes.get(file),
+    readText: async (name, data, progress) => readFileText(name, data, progress)
+  });
+  await crawl.settle();
+
+  for (const entry of entries) {
+    const row = crawl.fileTiddler(entry.file);
+    assert.equal(row.Status, 'Indexed', `${entry.file} is indexed`);
+    assert.ok(row.text.startsWith(ROW_BODY_STUB), `${entry.file} carries the branch declaration in its body`);
+    const text = row.text.slice(ROW_BODY_STUB.length + 2);
+    assert.ok(text.includes(needle), `${entry.file} carries the multiline text entity`);
+    assert.match(text, /ACAD_(?:MATERIAL|COLOR)/, `${entry.file} carries drawing names`);
+  }
+  assert.equal(
+    await readFileText('old.dwg', new Uint8Array([0x41, 0x43, 0x31, 0x30, 0x31, 0x35]).buffer, null),
+    null,
+    'older DWG versions are not read'
+  );
 });

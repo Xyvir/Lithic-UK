@@ -11,7 +11,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const pluginDir = path.join(repoRoot, 'wiki/local-plugins/lithic-import-handler');
 const dropHandlerPath = path.join(pluginDir, 'pdf-drop-handler.js.tid');
 const openRequestPath = path.join(pluginDir, 'pdf-open-request.js.tid');
+const dwgPath = path.join(pluginDir, 'dwg.js.tid');
 const fixtureDir = path.join(repoRoot, 'scripts/fixtures/crawl');
+const dwgFixtureDir = path.join(repoRoot, 'scripts/fixtures/libredwg');
 
 /** One pinned fixture from scripts/fixtures/crawl, read as bytes the readers accept. */
 function fixtureBytes(name) {
@@ -23,6 +25,10 @@ function fixtureArrayBuffer(name) {
 }
 function fixtureText(name) {
   return fixtureBytes(name).toString('utf8');
+}
+function dwgFixtureArrayBuffer(name) {
+  const bytes = readFileSync(path.join(dwgFixtureDir, name));
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
 /**
@@ -171,6 +177,21 @@ function createPdfContext({ pages = [{}], window: windowStub, ocrText = '' } = {
           Blob,
           Response,
           DOMParser: MiniDOMParser,
+          console,
+        });
+        return module.exports;
+      }
+      if (title === '$:/plugins/lithic/lithic-import-handler/dwg.js') {
+        const module = { exports: {} };
+        vm.runInNewContext(moduleBody(dwgPath), {
+          exports: module.exports,
+          Uint8Array,
+          Object,
+          Array,
+          String,
+          RegExp,
+          Math,
+          Map,
           console,
         });
         return module.exports;
@@ -1320,6 +1341,21 @@ test('the crawl reads a real EPUB book in reading order', async () => {
   assert.match(text, /^Chapter 1\n\nSapiente perferendis architecto/);
   assert.match(text, /\n\nChapter 2\n\nAute molestiae/);
   assert.match(text, /\n\nChapter 3\n\nAspernatur doloremque/);
+});
+
+test('the crawl reads DWG drawings by inflating their compressed section pages', async () => {
+  const { context } = loadPdfImportPlugin();
+  const needle = 'This a multiline text to check if libredwg is able to read this in the current file format version';
+  for (const file of ['libredwg-2004-text.dwg', 'libredwg-2010-text.dwg', 'libredwg-2013-text.dwg', 'libredwg-2018-text.dwg']) {
+    const text = await context.$tw.lithic.readFileText(file, dwgFixtureArrayBuffer(file), null);
+    assert.ok(text.includes(needle), `${file} carries the multiline text entity`);
+    assert.match(text, /ACAD_(?:MATERIAL|COLOR)/, `${file} carries drawing names`);
+  }
+  assert.equal(
+    await context.$tw.lithic.readFileText('old.dwg', new Uint8Array([0x41, 0x43, 0x31, 0x30, 0x31, 0x35]).buffer, null),
+    null,
+    'older DWG versions are not read'
+  );
 });
 
 // The loremfile RTF is plain prose; this small hand-written file keeps the escape, hex and

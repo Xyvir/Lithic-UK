@@ -8,4 +8,6 @@
 - `openpreserve-libreoffice-*` are the CC0 LibreOffice 7 ODF examples from [openpreserve/format-corpus](https://github.com/openpreserve/format-corpus), pinned to commit `76f8bf33f3806b6e161b805a83304d494b70b938`. They cover ODT, ODS and ODP.
 - `exceltool-macro-extension.xlsm` is the CC0, macro-free `.xlsm` fixture from [exceltool.io](https://exceltool.io/sample-excel-files), generated from its [manifest](https://exceltool.io/fixtures/manifest.json).
 
+`libredwg/` holds four `Text.dwg` samples from [LibreDWG](https://github.com/LibreDWG/libredwg), pinned to commit `19a639134bc7cacfcf490bdba9b15ce079b96d68`. LibreDWG is licensed GPL-3.0-or-later, and the drawings are used only to test the best-effort DWG plaintext crawl for R2004 and R2010+ formats. Their bytes, hashes and source URLs are recorded under `dwgFixtures` in `crawl-manifest.json`.
+
 To update or add a fixture, replace the file, update its entry in `crawl-manifest.json`, and run `node --test scripts/test-folder-crawl.mjs` and `node --test scripts/test-pdf-import.mjs`. The Node tests read the real DOCX and EPUB bytes through `scripts/xml-dom-stub.mjs`, a minimal DOMParser stand-in because Node has no browser DOM.

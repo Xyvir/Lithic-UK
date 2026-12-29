@@ -35,6 +35,9 @@ var parseEml = emlFormat.parseEml;
 // module is the loader. Nothing large is inflated until a PDF is opened or a page with no
 // text layer is met.
 var packed = require("$:/plugins/lithic/lithic-import-handler/packed.js");
+// Modern DWG drawings are inflated and scanned for plaintext by this module: the crawl
+// indexes the names and notes in compressed sections without a full CAD object reader.
+var dwgFormat = require("$:/plugins/lithic/lithic-import-handler/dwg.js");
 
 function generateUUID() {
     if (typeof crypto !== "undefined" && crypto.randomUUID) {
@@ -2377,6 +2380,12 @@ function readFileText(fileName, arrayBuffer, setProgress, depth) {
     }
     if (OFFICE_EXTENSIONS[ext]) {
         return readOfficeText(arrayBuffer, name, progress);
+    }
+    if (ext === "dwg") {
+        if (typeof dwgFormat.readDwgText !== "function") {
+            return Promise.resolve(null);
+        }
+        return Promise.resolve(dwgFormat.readDwgText(new Uint8Array(arrayBuffer)));
     }
     return Promise.resolve(null);
 }
