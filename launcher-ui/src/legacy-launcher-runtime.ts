@@ -225,6 +225,12 @@ export type MountSaveOptions = {
    * engine boots into the same window, which keeps its globals.
    */
   openBoardFor?: string;
+  /**
+   * The Tauri desktop's machine identity to inject as `$:/status/UserName` at mount. Core reads
+   * that tiddler to stamp `creator`/`modifier` on every tiddler it creates or edits. Absent on
+   * every page with no app behind it and on a desktop that could not name the user.
+   */
+  userIdentity?: string | null;
 };
 
 function injectSaverBootstrap(
@@ -1627,6 +1633,12 @@ export function buildEngineHtml(
     });
   }
   tiddlers.push({ title: '$:/state/DisableAutoSaver', text: 'yes' });
+  if (options.userIdentity) {
+    // Appended last so it wins over any `$:/status/UserName` an older file still carries. The
+    // identity belongs to the machine this mount runs on, and every save filter excludes the
+    // tiddler, so it is injected fresh on each open and never written back into the document.
+    tiddlers.push({ title: '$:/status/UserName', text: options.userIdentity });
+  }
   // `$:/config/OfficialPluginLibrary` used to be injected here with a text of
   // "yes", which replaced core's registration and left the official plugin
   // library with no tab. The engine's own copy is left alone now, so the tab
@@ -1719,7 +1731,8 @@ export function bootLegacyHtml(
   path?: string,
   browserOnly = false,
   shimToken: string | null = null,
-  engineGlobals: Record<string, string> = {}
+  engineGlobals: Record<string, string> = {},
+  userIdentity?: string | null
 ): void {
   // HTML monoliths keep their own tiddler store and are served as-is, but a
   // raw-HTML saver is injected so saves write the engine's serialized page back
@@ -1731,9 +1744,14 @@ export function bootLegacyHtml(
   // can resolve against its own folder. The path is injected only when there is one, and the
   // caller's globals win if both name the same key.
   const pathGlobals: Record<string, string> = path ? { __LITHIC_LITH_PATH__: path } : {};
+  // A monolith gets the same injected `$:/status/UserName` as an engine mount; the store tiddler
+  // wins over any copy an older exported file carries, and no save filter keeps it.
+  const withIdentity = userIdentity
+    ? injectTiddlers(html, [{ title: '$:/status/UserName', text: userIdentity }])
+    : html;
   const withSaver = injectMountedLinkBootstrap(
     injectEngineGlobals(
-      suggestedFileName ? injectSaverBootstrap(html, suggestedFileName, true, false, 'off', null, browserOnly, shimToken) : html,
+      suggestedFileName ? injectSaverBootstrap(withIdentity, suggestedFileName, true, false, 'off', null, browserOnly, shimToken) : withIdentity,
       { ...pathGlobals, ...engineGlobals }
     )
   );

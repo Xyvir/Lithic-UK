@@ -114,3 +114,22 @@ export async function readPlatformCapabilities(mode: LauncherMode): Promise<Plat
     return null;
   }
 }
+
+/**
+ * The desktop machine's identity (`pcname/username`, with `@domain` for a domain account), which
+ * the launcher injects as TiddlyWiki's user name at every mount so core stamps `creator` and
+ * `modifier` on edits.
+ *
+ * Only the Tauri desktop asks: a page with no app behind it has no machine identity to report
+ * and keeps TiddlyWiki's own Username setting. So does a desktop whose command failed or
+ * answered with an empty string, which leaves the feature off rather than writing a blank name.
+ */
+export async function readMachineIdentity(mode: LauncherMode): Promise<string | null> {
+  if (mode !== 'tauri') return null;
+  try {
+    const answer = await tauriInvoke<string | null>('machine_identity');
+    return typeof answer === 'string' && answer.trim() !== '' ? answer : null;
+  } catch {
+    return null;
+  }
+}
