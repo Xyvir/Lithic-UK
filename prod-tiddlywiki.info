@@ -36,6 +36,7 @@
         "xyvir/lithic-wikitext-highlight",
         "xyvir/lithic-python-codeblocks",
         "xyvir/lithic-import-handler",
+        "xyvir/ephemeral-runner",
         "xyvir/lithic-patch-appear",
         "xyvir/lithic-patch-mermaid",
         "xyvir/lithic-patch-advanced-search",

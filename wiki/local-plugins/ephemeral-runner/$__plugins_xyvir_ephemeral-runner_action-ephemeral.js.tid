@@ -17,10 +17,16 @@ var Widget = require("$:/core/modules/widgets/widget.js").widget;
 // and what the settings row claims never drift apart.
 var ephemeralMode = require("$:/plugins/xyvir/ephemeral-runner/mode.js");
 
-async function _resolveEphemeralEndpoint() {
+async function _resolveEphemeralEndpoints() {
     if (ephemeralMode.detectMode() !== "paper-light") {
-        return "/ephemeral/api/v1/run";
+        return ["/ephemeral/api/v1/run"];
     }
+    var endpoints = [];
+    // A locally installed Ephemeral server (the desktop tray service) comes first. It
+    // runs on this machine and works offline; the swarm below is only the fallback for
+    // when nothing answers on loopback.
+    var local = ephemeralMode.localEndpoint();
+    if (local) endpoints.push(local);
     var swarmUrls = [
         "https://raw.githubusercontent.com/Xyvir/Ephemeral.exe/main/docs/swarm.json",
         "https://xyvir.github.io/Ephemeral.exe/docs/swarm.json"
@@ -39,6 +45,7 @@ async function _resolveEphemeralEndpoint() {
         }
     }
     if (!bastions.length) {
+        if (endpoints.length) return endpoints;
         throw new Error("No bastion server found in swarm.json (paper-light mode)");
     }
     // Fastest/nearest first: lowest recorded probe latency wins.
@@ -47,7 +54,8 @@ async function _resolveEphemeralEndpoint() {
     });
     var base = bastions[0].url;
     while (base.charAt(base.length - 1) === "/") { base = base.slice(0, -1); }
-    return base + "/ephemeral/api/v1/run";
+    endpoints.push(base + "/ephemeral/api/v1/run");
+    return endpoints;
 }
 
 class ActionEphemeralWidget extends Widget {
@@ -96,16 +104,28 @@ class ActionEphemeralWidget extends Widget {
             }
             const base64code = window.btoa(binary);
             
-            // Tauri and webapp use the paper-light public swarm. The tray
-            // remains a completely invisible, user-controlled sidecar:
-            // users copy code, press its existing hotkey, and paste results
-            // wherever they choose. Lithic never detects or controls it.
-            const endpoint = await _resolveEphemeralEndpoint();
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ document_blob: base64code, timeout: 300 })
-            });
+            // Try the resolved endpoints in order: in the desktop app and webapp that
+            // means the local Ephemeral server on localhost:8787 first, then the public
+            // paper-light swarm; a self-host instance keeps its same-origin API alone.
+            // A failed fetch (connection refused, CORS refusal) moves to the next one.
+            const body = JSON.stringify({ document_blob: base64code, timeout: 300 });
+            const endpoints = await _resolveEphemeralEndpoints();
+            let response = null;
+            let lastErr = null;
+            for (let i = 0; i < endpoints.length; i++) {
+                try {
+                    response = await fetch(endpoints[i], {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: body
+                    });
+                    break;
+                } catch (err) {
+                    lastErr = err;
+                    response = null;
+                }
+            }
+            if (!response) throw lastErr || new Error("No Ephemeral endpoint reachable");
 
             // Surface HTTP errors instead of silently swallowing them: the
             // bastion answers 422 with {"detail": "..."} when a job cannot be

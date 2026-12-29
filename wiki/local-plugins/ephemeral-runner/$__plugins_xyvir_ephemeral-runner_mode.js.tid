@@ -60,7 +60,18 @@ function defaultEnabled() {
     return detectMode() === "self-host" ? "yes" : "no";
 }
 
+// Where a locally installed Ephemeral server answers: the desktop tray service and a
+// self-host container on this machine both listen on the fixed loopback port 8787, with
+// the same POST body as the same-origin API. The desktop app tries this endpoint first
+// and keeps the public swarm as its fallback.
+var LOCAL_ENDPOINT = "http://localhost:8787/ephemeral/api/v1/run";
+
+function localEndpoint() {
+    return LOCAL_ENDPOINT;
+}
+
 exports.MODE_TIDDLER = MODE_TIDDLER;
 exports.detectMode = detectMode;
 exports.defaultEnabled = defaultEnabled;
+exports.localEndpoint = localEndpoint;
 })();
