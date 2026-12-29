@@ -30,5 +30,26 @@ exports.startup = function() {
         title: mode.MODE_TIDDLER,
         text: mode.detectMode()
     });
+    // The desktop app also asks whether a local Ephemeral tray is installed, so the run
+    // button appears by default only when it has somewhere local to run. The answer is
+    // asynchronous (a Tauri command), so the tiddler is published when it arrives and the
+    // toolbar redraws when the tiddler changes. Everywhere else, or on error, there is
+    // no local tray.
+    function publishTray(installed) {
+        $tw.wiki.addTiddler({
+            title: mode.TRAY_TIDDLER,
+            text: installed ? "yes" : "no"
+        });
+    }
+    var invoke = mode.tauriInvoke();
+    if (!invoke) {
+        publishTray(false);
+        return;
+    }
+    Promise.resolve(invoke(mode.TRAY_COMMAND)).then(function(path) {
+        publishTray(!!path);
+    }).catch(function() {
+        publishTray(false);
+    });
 };
 })();

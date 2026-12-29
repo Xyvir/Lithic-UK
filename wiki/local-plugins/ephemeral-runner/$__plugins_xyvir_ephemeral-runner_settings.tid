@@ -5,5 +5,10 @@ tags: $:/tags/Lithic/SettingsSection
   <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Private Ephemeral Runner" default:"yes" hint:"(takes effect immediately)">>
 </$reveal>
 <$reveal type="nomatch" state="$:/state/lithic/ephemeral-runner/mode" text="self-host">
-  <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Public Ephemeral Runner" default:"no" hint:"(takes effect immediately)">>
+  <$reveal type="match" state="$:/temp/lithic/ephemeral-runner/tray" text="yes">
+    <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Local Ephemeral Tray" default:"yes" hint:"(desktop app: runs on the installed Ephemeral tray, then the public swarm; takes effect immediately)">>
+  </$reveal>
+  <$reveal type="nomatch" state="$:/temp/lithic/ephemeral-runner/tray" text="yes">
+    <<lithicSettingsToggle target:"$:/config/lithic/ephemeral-runner/enabled" label:"Use Public Ephemeral Runner" default:"no" hint:"(takes effect immediately)">>
+  </$reveal>
 </$reveal>

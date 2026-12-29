@@ -96,16 +96,31 @@ class ActionEphemeralWidget extends Widget {
             }
             const base64code = window.btoa(binary);
             
-            // Tauri and webapp use the paper-light public swarm. The tray
-            // remains a completely invisible, user-controlled sidecar:
-            // users copy code, press its existing hotkey, and paste results
-            // wherever they choose. Lithic never detects or controls it.
-            const endpoint = await _resolveEphemeralEndpoint();
-            const response = await fetch(endpoint, {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ document_blob: base64code, timeout: 300 })
-            });
+            // The desktop app runs on a local Ephemeral tray first: Rust finds
+            // Ephemeral.exe or Ephemeral-Distributed.exe at its well-known install
+            // locations and pipes the Markdown document to its headless CLI over stdin
+            // (no network). No tray installed or the run failed: fall through to the
+            // paper-light swarm (or the self-host API) below.
+            var response = null;
+            var invoke = ephemeralMode.tauriInvoke();
+            if (invoke && ephemeralMode.detectMode() === "paper-light") {
+                try {
+                    var local = await invoke(ephemeralMode.RUN_COMMAND, { markdown: markdownPayload });
+                    if (local) {
+                        response = { ok: true, status: 200, json: async function () { return local; } };
+                    }
+                } catch (localErr) {
+                    console.info("Ephemeral local tray unavailable, using the configured runner:", localErr);
+                }
+            }
+            if (!response) {
+                const endpoint = await _resolveEphemeralEndpoint();
+                response = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ document_blob: base64code, timeout: 300 })
+                });
+            }
 
             // Surface HTTP errors instead of silently swallowing them: the
             // bastion answers 422 with {"detail": "..."} when a job cannot be

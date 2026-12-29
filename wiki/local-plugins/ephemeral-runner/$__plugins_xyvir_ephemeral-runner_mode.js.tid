@@ -60,7 +60,36 @@ function defaultEnabled() {
     return detectMode() === "self-host" ? "yes" : "no";
 }
 
+// Published at startup: "yes" when the desktop app finds an installed Ephemeral tray
+// (Ephemeral.exe or Ephemeral-Distributed.exe), "no" otherwise. $:/temp keeps it out of
+// saved files, and the toolbar and settings row read it from there.
+var TRAY_TIDDLER = "$:/temp/lithic/ephemeral-runner/tray";
+
+// The two Tauri commands the desktop app answers for a local tray: whether one is
+// installed, and running a Markdown document through it.
+var TRAY_COMMAND = "local_ephemeral_status";
+var RUN_COMMAND = "local_ephemeral_run";
+
+// The desktop app's own API (the invoke function), or null outside it. Tauri v2 puts it
+// on __TAURI__.core, v1 on __TAURI__.tauri, and some builds on __TAURI__ itself; the
+// bare __TAURI_INTERNALS__ is the last shape accepted, the same set the import handler
+// reads.
+function tauriInvoke() {
+    var win = (typeof window !== "undefined") ? window : null;
+    if (!win) return null;
+    var root = win.__TAURI__;
+    var invoke = root && (root.core && root.core.invoke || root.invoke || root.tauri && root.tauri.invoke);
+    if (typeof invoke !== "function" && win.__TAURI_INTERNALS__ && typeof win.__TAURI_INTERNALS__.invoke === "function") {
+        invoke = win.__TAURI_INTERNALS__.invoke;
+    }
+    return typeof invoke === "function" ? invoke : null;
+}
+
 exports.MODE_TIDDLER = MODE_TIDDLER;
+exports.TRAY_TIDDLER = TRAY_TIDDLER;
+exports.TRAY_COMMAND = TRAY_COMMAND;
+exports.RUN_COMMAND = RUN_COMMAND;
 exports.detectMode = detectMode;
 exports.defaultEnabled = defaultEnabled;
+exports.tauriInvoke = tauriInvoke;
 })();

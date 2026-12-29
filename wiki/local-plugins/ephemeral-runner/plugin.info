@@ -1,9 +1,9 @@
 {
     "title": "$:/plugins/xyvir/ephemeral-runner",
-    "description": "Ephemeral code runner. Adds the run-code button to the code-block toolbar, choosing at runtime between a self-hosted instance's Ephemeral API and the public paper-light swarm, plus its switch in Lithic Settings. Optional plugin in the store; off by default.",
+    "description": "Ephemeral code runner. Adds the run-code button to the code-block toolbar, choosing at runtime between a local Ephemeral tray in the desktop app, a self-hosted instance's Ephemeral API, and the public paper-light swarm, plus its switch in Lithic Settings. Optional plugin in the store; off by default.",
     "name": "Ephemeral Runner",
     "author": "Lithic",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "core-version": ">=5.0.0",
     "source": "local",
     "plugin-type": "plugin",

@@ -554,6 +554,120 @@ fn platform_capabilities() -> platform::Capabilities {
     platform::capabilities()
 }
 
+/// The result of one run through a local Ephemeral tray, in the same `stdout` / `stderr`
+/// shape the REST runner returns so the plugin's output handling is shared.
+#[derive(serde::Serialize)]
+struct EphemeralLocalResult {
+    stdout: String,
+    stderr: String,
+    exit_code: i32,
+    /// File name of the executable that ran the document ("Ephemeral.exe" or
+    /// "Ephemeral-Distributed.exe").
+    tray: String,
+}
+
+/// Locate an installed Ephemeral tray by exact-path checks only: no network, no port
+/// probing and nothing executed. Both the local tray (`Ephemeral.exe`) and the
+/// distributed tray (`Ephemeral-Distributed.exe`) are recognised.
+fn local_ephemeral_path() -> Option<PathBuf> {
+    local_ephemeral_path_in(&local_ephemeral_candidates())
+}
+
+/// Returns the first candidate that is already a file. Split out so a test can drive it
+/// with paths it made, the way the platform module's own decisions are tested.
+fn local_ephemeral_path_in(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates.iter().find(|path| path.is_file()).cloned()
+}
+
+/// Where a tray may sit, in preference order: beside the program first, so a portable
+/// folder of Lithic and its tray travels together, then the per-user folders the local
+/// and distributed tray installers use.
+fn local_ephemeral_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = platform::program_dir() {
+        candidates.push(dir.join("Ephemeral.exe"));
+        candidates.push(dir.join("Ephemeral").join("Ephemeral.exe"));
+        candidates.push(dir.join("Ephemeral-Distributed.exe"));
+        candidates.push(dir.join("Ephemeral-Distributed").join("Ephemeral-Distributed.exe"));
+    }
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        let local = PathBuf::from(local);
+        candidates.push(local.join("Ephemeral").join("Ephemeral.exe"));
+        candidates.push(local.join("Programs").join("Ephemeral").join("Ephemeral.exe"));
+        candidates.push(local.join("Ephemeral-Distributed").join("Ephemeral-Distributed.exe"));
+        candidates.push(local.join("Programs").join("Ephemeral-Distributed").join("Ephemeral-Distributed.exe"));
+    }
+    candidates
+}
+
+/// Whether a local Ephemeral tray is installed, as its executable's path, or `None`.
+/// The plugin asks once at startup so the run button appears by default only when the
+/// desktop app has a local tray to run on.
+#[tauri::command]
+fn local_ephemeral_status() -> Option<String> {
+    local_ephemeral_path().map(|path| path.to_string_lossy().into_owned())
+}
+
+/// Run one Markdown document through an installed Ephemeral tray (local `Ephemeral.exe`
+/// or distributed `Ephemeral-Distributed.exe`) in its headless CLI mode: the document is
+/// piped on stdin and the result is read from stdout, so no network is used and the code
+/// never appears on a command line. A missing tray or a failed run returns an error and
+/// the plugin falls back to its configured runner.
+#[tauri::command]
+fn local_ephemeral_run(markdown: String) -> Result<EphemeralLocalResult, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let exe = local_ephemeral_path()
+        .ok_or_else(|| "No local Ephemeral tray found (Ephemeral.exe or Ephemeral-Distributed.exe)".to_string())?;
+    let tray = exe
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    let mut child = Command::new(&exe)
+        .args(["--cli", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start {}: {}", tray, error))?;
+
+    {
+        let stdin = child
+            .stdin
+            .as_mut()
+            .ok_or_else(|| "Failed to open the stdin pipe".to_string())?;
+        stdin
+            .write_all(markdown.as_bytes())
+            .map_err(|error| format!("Could not send the document to {}: {}", tray, error))?;
+    }
+    // Stdin is dropped at the end of the block, so the CLI sees EOF and runs.
+
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("Could not read {} output: {}", tray, error))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let exit_code = output.status.code().unwrap_or(-1);
+    if exit_code != 0 {
+        return Err(format!(
+            "{} exited with code {}: {}",
+            tray,
+            exit_code,
+            if stderr.trim().is_empty() { &stdout } else { &stderr }
+        ));
+    }
+
+    Ok(EphemeralLocalResult {
+        stdout,
+        stderr,
+        exit_code,
+        tray,
+    })
+}
+
 /// The board this app was asked to open, if it was asked, and only once.
 ///
 /// A tap in a board's sign-in window hands this app a `lithic://` address, which the phone's own
@@ -4210,6 +4324,8 @@ pub fn run() {
             install_monolith,
             install_status,
             platform_capabilities,
+            local_ephemeral_status,
+            local_ephemeral_run,
             take_deep_link,
             take_shared_text,
             take_open_document,
@@ -4787,6 +4903,32 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The local Ephemeral tray lookup accepts only an executable that is already on disk,
+    /// and returns the first candidate that exists, so a copy beside the program wins.
+    #[test]
+    fn the_local_ephemeral_tray_is_found_only_where_a_file_exists() {
+        let root = scratch("ephemeral-tray");
+        let local = root.join("Ephemeral.exe");
+        let distributed = root.join("Ephemeral-Distributed.exe");
+        write(&root, "Ephemeral-Distributed.exe", "tray\n");
+        assert_eq!(
+            local_ephemeral_path_in(&[local.clone(), distributed.clone()]),
+            Some(distributed.clone()),
+            "the distributed tray is used when only it is installed"
+        );
+        assert_eq!(
+            local_ephemeral_path_in(&[local.clone()]),
+            None,
+            "a missing file is not a tray"
+        );
+        write(&root, "Ephemeral.exe", "tray\n");
+        assert_eq!(
+            local_ephemeral_path_in(&[local.clone(), distributed]),
+            Some(local),
+            "a local tray beside the program wins over a distributed install"
+        );
     }
 
     /// A bare repo standing in for GitHub, seeded with `files`.
