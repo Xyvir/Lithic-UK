@@ -30,7 +30,7 @@ const body = source.slice(bodyStart + 2);
 
 test('the exporter renders blocks itself instead of transcluding the core template', () => {
   assert.ok(!body.includes('$:/core/templates/tid-tiddler'), 'core tid-tiddler template is what prefixed exports with a blank line');
-  assert.match(body, /<\$fields exclude="text bag"/, 'fields are rendered by the exporter');
+  assert.match(body, /<\$fields exclude="text bag creator modifier"/, 'fields are rendered by the exporter, without the desktop author fields');
   assert.match(body, /<\$view field="text" format="text"\/>/, 'the body is rendered by the exporter');
 });
 
@@ -42,10 +42,53 @@ test('the first block cannot open with a blank line', () => {
 
 test('baseline exclusions are source-qualified so shadows are subtracted too', () => {
   const sourced = [...body.matchAll(/-\[all\[tiddlers\+shadows\]prefix\[([^\]]+)\]/g)].map((m) => m[1]);
-  for (const prefix of ['~', '$:/plugins/lithic/ephemeral/', '$:/boot/', '$:/core', '$:/themes', '$:/temp', '$:/state', '$:/HistoryList']) {
+  for (const prefix of ['~', '$:/plugins/lithic/ephemeral/', '$:/boot/', '$:/core', '$:/themes', '$:/temp', '$:/state', '$:/status', '$:/HistoryList']) {
     assert.ok(sourced.includes(prefix), `exclusion for ${prefix} must name a source, else shadows survive it`);
   }
   assert.ok(!/-\s*\[prefix\[/.test(body), 'a bare -[prefix[..]] run is evaluated against tiddlers only and misses every shadow');
+});
+
+// The Tauri desktop injects the machine identity as TiddlyWiki's user name, so core stamps
+// `creator` and `modifier` on every tiddler edited there. An exported file leaves this device,
+// so the exporter drops both fields from every block while keeping the timestamps.
+test('the .lith export strips creator and modifier from every tiddler', () => {
+  assert.match(body, /<\$fields exclude="text bag creator modifier"/);
+});
+
+// The three HTML app exporters render whole tiddlers through core's JSON store templates. They
+// set `stripAuthorFields`, and the templates owned by lithic-core add creator/modifier to the
+// `$jsontiddler` exclude list only while that flag is set, so Save Wiki and every other export
+// keep their fields.
+test('every HTML app exporter strips creator and modifier through the overridden store templates', () => {
+  for (const file of [
+    '$__lithic_exporters_export-to-new-wiki.tid',
+    '$__lithic_exporters_html-app-readonly.tid',
+    '$__lithic_exporters_html-app-readonly-no-queries.tid'
+  ]) {
+    const exporter = fs
+      .readFileSync(new URL(`../../wiki/local-plugins/lithic-core/${file}`, import.meta.url), 'utf8')
+      .replace(/\r\n/g, '\n');
+    assert.match(exporter, /\\define stripAuthorFields\(\) yes/, `${file} sets the strip flag`);
+    assert.match(exporter, /\{\{\$:\/core\/templates\/tiddlywiki5\.html\}\}/, `${file} still renders the core template`);
+  }
+  const jsonTemplate = fs.readFileSync(
+    new URL('../../wiki/local-plugins/lithic-core/$__core_templates_html-json-tiddler.tid', import.meta.url),
+    'utf8'
+  );
+  assert.match(
+    jsonTemplate,
+    /exclude=\{\{\{ \[<stripAuthorFields>match\[yes\]then\[creator modifier\]\] \}\}\}/,
+    'the JSON template strips creator/modifier only when the exporter asks'
+  );
+  const skinnyTemplate = fs.readFileSync(
+    new URL('../../wiki/local-plugins/lithic-core/$__core_templates_html-json-skinny-tiddler.tid', import.meta.url),
+    'utf8'
+  );
+  assert.match(
+    skinnyTemplate,
+    /exclude=\{\{\{ \[<stripAuthorFields>match\[yes\]then\[text creator modifier\]else\[text\]\] \}\}\}/,
+    'the skinny template keeps excluding text and adds the author fields only when asked'
+  );
 });
 
 // Collapsed nodes belong to the Lith, so the .lith export keeps Streams' visibility state

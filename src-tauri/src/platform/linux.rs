@@ -31,6 +31,11 @@ use std::process::Command;
 
 use super::associations;
 
+/// The Linux identity: login name and host name, with no domain suffix.
+pub fn machine_identity() -> Option<String> {
+    super::unix_identity()
+}
+
 /// The `shared-mime-info` file for this project's own type, under `$XDG_DATA_HOME/mime/packages`.
 const MIME_FILE: &str = "lithic.xml";
 

@@ -554,6 +554,15 @@ fn platform_capabilities() -> platform::Capabilities {
     platform::capabilities()
 }
 
+/// The desktop machine's identity (`pcname/username`, with `@domain` for a domain account),
+/// which the launcher injects as TiddlyWiki's user name at every mount so core writes the
+/// `creator` and `modifier` fields. `None` where the platform has no answer (Android), or
+/// where the login name cannot be read.
+#[tauri::command]
+fn machine_identity() -> Option<String> {
+    platform::machine_identity()
+}
+
 /// The board this app was asked to open, if it was asked, and only once.
 ///
 /// A tap in a board's sign-in window hands this app a `lithic://` address, which the phone's own
@@ -4210,6 +4219,7 @@ pub fn run() {
             install_monolith,
             install_status,
             platform_capabilities,
+            machine_identity,
             take_deep_link,
             take_shared_text,
             take_open_document,
