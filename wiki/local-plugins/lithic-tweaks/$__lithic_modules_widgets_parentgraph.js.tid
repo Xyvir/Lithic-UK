@@ -20,7 +20,11 @@ columns as a Mermaid flowchart. Attributes:
   edgelabels auto, always, or never (default: auto)
   folders    a field=value selector for folder rows; when set, only folder
              rows with files below them are drawn, and each folder label gets
-             a file count on a second line (default: none)
+             a summary line such as Contains 3 files totalling 4 MB, using the
+             Size field of the counted files (default: none)
+  collapse   yes to fold non-branch folders into their nearest drawn parent;
+             a leaf folder or a folder with one child folder is not drawn,
+             and its files count toward the nearest kept ancestor (default: no)
   width      Mermaid width (default: 100%)
 
 Each node links to its row tiddler.
@@ -107,7 +111,8 @@ ParentGraphWidget.prototype.execute = function () {
 		depth: this.getAttribute("depth", "0"),
 		edgeLabels: edgeLabels,
 		direction: this.getAttribute("direction", "TD"),
-		folders: this.getAttribute("folders", "")
+		folders: this.getAttribute("folders", ""),
+		collapse: this.getAttribute("collapse", "no")
 	});
 	this._graphError = result.error || "";
 	this._graphSource = result.source || "";

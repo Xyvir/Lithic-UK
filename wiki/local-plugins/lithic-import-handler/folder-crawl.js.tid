@@ -105,7 +105,7 @@ var SEARCH_WIKITEXT = '<div class="lithic-crawl">\n' +
     '</div>';
 
 var GRAPH_WIKITEXT = '<$reveal state="' + RUNNING_TITLE + '" type="nomatch" text="yes">\n' +
-    '<$parentgraph schema="' + SCHEMA_DESCRIPTION + '" folders="Status=' + FOLDER_STATUS + '"/>\n' +
+    '<$parentgraph schema="' + SCHEMA_DESCRIPTION + '" folders="Status=' + FOLDER_STATUS + '" collapse="yes"/>\n' +
     '</$reveal>';
 
 var TABLE_WIKITEXT = '<$reveal state="' + RUNNING_TITLE + '" type="nomatch" text="yes">\n' +

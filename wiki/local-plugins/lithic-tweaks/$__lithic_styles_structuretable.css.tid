@@ -4,6 +4,15 @@ tags: $:/tags/Stylesheet
 
 .lithic-structuretable-widget {
 	margin: 0.5em 0;
+	max-width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+}
+
+.lithic-structure-table-scroll {
+	width: 100%;
+	max-width: 100%;
+	overflow-x: auto;
 }
 
 .lithic-structure-toolbar {

@@ -39,6 +39,30 @@ function escapeEdgeLabel(text) {
 	return String(text).replace(/\r?\n/g, " ").replace(/\|/g, "").trim();
 }
 
+function formatFileSize(bytes) {
+	if (!isFinite(bytes) || bytes <= 0) return "0 B";
+	var units = ["B", "KB", "MB", "GB", "TB"];
+	var value = bytes;
+	var unit = 0;
+	while (value >= 1024 && unit < units.length - 1) {
+		value = value / 1024;
+		unit++;
+	}
+	var text = unit === 0 ? String(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
+	return text + " " + units[unit];
+}
+
+function rowSizeBytes(fields) {
+	if (!fields) return 0;
+	var raw = fields.Size;
+	if (typeof raw === "number") return isFinite(raw) && raw > 0 ? raw : 0;
+	if (typeof raw !== "string") return 0;
+	var trimmed = raw.trim().replace(/,/g, "");
+	if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return 0;
+	var value = parseFloat(trimmed);
+	return isFinite(value) && value > 0 ? value : 0;
+}
+
 function rowBelongsToTable(fields, tableTitle) {
 	if (!fields || !tableTitle) return false;
 	var table = fields["structure-table"];
@@ -74,6 +98,7 @@ function buildGraph(wiki, options) {
 		}
 	}
 
+	var collapse = options.collapse === true || /^(yes|true|1)$/i.test(String(options.collapse || "").trim());
 	var watched = Object.create(null);
 	var rows = Object.create(null);
 	var order = [];
@@ -241,6 +266,7 @@ function buildGraph(wiki, options) {
 	}
 
 	var folderCounts = Object.create(null);
+	var folderBytes = Object.create(null);
 	var isFolderRow = Object.create(null);
 	var keptTitles = includedTitles;
 	if (folderField) {
@@ -256,17 +282,24 @@ function buildGraph(wiki, options) {
 			if (visiting[title]) return 0;
 			visiting[title] = true;
 			var total = 0;
+			var bytes = 0;
 			var childEdges = childrenByParent[title] || [];
 			var seenChildren = Object.create(null);
 			for (var ce = 0; ce < childEdges.length; ce++) {
 				var childTitle = childEdges[ce].child;
 				if (seenChildren[childTitle] || !included[childTitle] || !rows[childTitle]) continue;
 				seenChildren[childTitle] = true;
-				if (isFolderRow[childTitle]) total += countFiles(childTitle, visiting);
-				else total += 1;
+				if (isFolderRow[childTitle]) {
+					total += countFiles(childTitle, visiting);
+					bytes += folderBytes[childTitle] || 0;
+				} else {
+					total += 1;
+					bytes += rowSizeBytes(rows[childTitle]);
+				}
 			}
 			delete visiting[title];
 			folderCounts[title] = total;
+			folderBytes[title] = bytes;
 			return total;
 		};
 		keptTitles = [];
@@ -275,6 +308,54 @@ function buildGraph(wiki, options) {
 			if (!isFolderRow[candidate]) continue;
 			if (countFiles(candidate, Object.create(null)) > 0) keptTitles.push(candidate);
 		}
+		if (keptTitles.length === 0) {
+			return {error: "No files found."};
+		}
+	}
+
+	var collapsedParents = Object.create(null);
+	if (folderField && collapse) {
+		var keptFolderSet = Object.create(null);
+		for (var kf = 0; kf < keptTitles.length; kf++) keptFolderSet[keptTitles[kf]] = true;
+		var folderParent = Object.create(null);
+		for (var pe = 0; pe < edges.length; pe++) {
+			var peItem = edges[pe];
+			if (!keptFolderSet[peItem.parent] || !keptFolderSet[peItem.child]) continue;
+			if (!folderParent[peItem.child]) folderParent[peItem.child] = peItem.parent;
+		}
+		var folderChildCounts = Object.create(null);
+		for (var kc = 0; kc < keptTitles.length; kc++) {
+			var kcTitle = keptTitles[kc];
+			var kcParent = folderParent[kcTitle];
+			if (!kcParent) continue;
+			if (!folderChildCounts[kcParent]) folderChildCounts[kcParent] = 0;
+			folderChildCounts[kcParent]++;
+		}
+		var drawnFolderSet = Object.create(null);
+		var drawnTitles = [];
+		for (var kd = 0; kd < keptTitles.length; kd++) {
+			var kdTitle = keptTitles[kd];
+			var kdParent = folderParent[kdTitle];
+			var isRootFolder = !kdParent || !keptFolderSet[kdParent];
+			if (isRootFolder || (folderChildCounts[kdTitle] || 0) >= 2) {
+				drawnFolderSet[kdTitle] = true;
+				drawnTitles.push(kdTitle);
+			}
+		}
+		for (var ka = 0; ka < drawnTitles.length; ka++) {
+			var kaTitle = drawnTitles[ka];
+			var kaParent = folderParent[kaTitle];
+			var ancestorGuard = Object.create(null);
+			while (kaParent && !ancestorGuard[kaParent]) {
+				ancestorGuard[kaParent] = true;
+				if (drawnFolderSet[kaParent]) {
+					collapsedParents[kaTitle] = kaParent;
+					break;
+				}
+				kaParent = folderParent[kaParent];
+			}
+		}
+		keptTitles = drawnTitles;
 		if (keptTitles.length === 0) {
 			return {error: "No files found."};
 		}
@@ -311,14 +392,24 @@ function buildGraph(wiki, options) {
 		var nodeLabel = labelForRow(nodeTitle);
 		if (folderField) {
 			var fileCount = folderCounts[nodeTitle] || 0;
-			nodeLabel += "<br/>(" + fileCount + (fileCount === 1 ? " file)" : " files)");
+			nodeLabel += "<br/>Contains " + fileCount + (fileCount === 1 ? " file" : " files") + " totalling " + formatFileSize(folderBytes[nodeTitle] || 0);
 		}
 		lines.push("  " + nodeId + "[\"" + escapeNodeLabel(nodeLabel) + "\"]");
 	}
+	var renderEdges = edges;
+	if (folderField && collapse) {
+		renderEdges = [];
+		for (var re = 0; re < keptTitles.length; re++) {
+			var reTitle = keptTitles[re];
+			var reParent = collapsedParents[reTitle];
+			if (!reParent) continue;
+			renderEdges.push({parent: reParent, child: reTitle, column: "", childSchema: rows[reTitle]["structure-schema"]});
+		}
+	}
 	var edgeSeen = Object.create(null);
 	var edgeCount = 0;
-	for (var ei = 0; ei < edges.length; ei++) {
-		var edgeItem = edges[ei];
+	for (var ei = 0; ei < renderEdges.length; ei++) {
+		var edgeItem = renderEdges[ei];
 		if (!keptSet[edgeItem.parent] || !keptSet[edgeItem.child]) continue;
 		var edgeKey = edgeItem.parent + "\u0000" + edgeItem.child + "\u0000" + edgeItem.column;
 		if (edgeSeen[edgeKey]) continue;

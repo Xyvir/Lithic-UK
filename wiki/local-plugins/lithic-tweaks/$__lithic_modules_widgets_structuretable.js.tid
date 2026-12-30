@@ -161,7 +161,10 @@ StructureTableWidget.prototype.render = function (parent, nextSibling) {
 		} else {
 			var tableNode = this.buildTable();
 			this._tableNode = tableNode;
-			container.appendChild(tableNode);
+			var scrollWrap = this.document.createElement("div");
+			scrollWrap.className = "lithic-structure-table-scroll";
+			scrollWrap.appendChild(tableNode);
+			container.appendChild(scrollWrap);
 		}
 	}
 

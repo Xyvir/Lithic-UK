@@ -428,7 +428,7 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   const graph = crawl.tiddler('Search Graph');
   assert.equal(graph.parent, 'Search');
   assert.equal(graph['stream-type'], 'default');
-  assert.match(graph.text, /<\$parentgraph schema="Directory" folders="Status=Folder"\/>/);
+  assert.match(graph.text, /<\$parentgraph schema="Directory" folders="Status=Folder" collapse="yes"\/>/);
   const table = crawl.tiddler('Search Table');
   assert.equal(table.parent, 'Search');
   assert.equal(table['stream-type'], 'default');
