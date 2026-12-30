@@ -17,6 +17,21 @@ If you need source context that is NOT available locally within this repository 
 4. **A new plugin is judged by this first.** Before adding or keeping a plugin, confirm its assets are bundled and that it opens with the network disconnected. A plugin that cannot is not accepted until it is vendored.
 5. **Approved exception: the ESP32 flash offer.** The launcher's Web Serial flash offer may fetch its firmware images (about 5 MB) from the project's GitHub at runtime, from the `esp32-firmware` branch (`raw.githubusercontent.com`) that `esp32-firmware.yml` replaces on every firmware build. Not from the release assets the same workflow publishes: GitHub answers a release download with a redirect to a storage host and neither hop sends an `Access-Control-Allow-Origin` header, so a page cannot read one however healthy the release is. This is the one permitted runtime load from another host, and it applies only to that offer. Nothing else in the launcher or the wiki may follow it, and the rest of the offline rules still hold.
 
+# Local Code Execution (`term` / `terminal` Blocks) Is Held Back (SECURITY, DO NOT SHIP)
+
+**DECISION (2026-12-30):** running code blocks as shell commands on the user's machine is NOT part of `main` or any release. It has been built and tested only on test branches on origin, and the developer decided not to ship it because of the security risk. Do not merge those branches, cherry-pick the `run_term` command, or add another path that runs shell commands from a Lith unless the developer explicitly reopens this.
+
+**WHAT EXISTS ON THE TEST BRANCHES (not on `main`):**
+- `feat/term-runner` (commit `7bbf2031`, test prerelease `avtest-2026.12.30-0046`): a core `term` / `terminal` fenced block gets a `>_` run button that is shown only inside the desktop app (`$:/temp/lithic/is-tauri` = yes). The Rust command `run_term` in `src-tauri/src/lib.rs` sends the block to PowerShell on stdin (`-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command -`), returns stdout, stderr and the exit code, and stops it after a timeout. The output is written as a child node of the lit through a core `code-runner.js` helper. The `ephemeral-runner` store plugin on that branch uses the same result helper.
+- `feat/ephemeral-tray` (commit `55a9b1c5`, test prerelease `avtest-2026.12.29-2224`): tried to run blocks on a locally installed Ephemeral tray (`Ephemeral.exe` / `Ephemeral-Distributed.exe`) by spawning it with `--cli -`. The tray has no such CLI mode: it starts a second instance, shows "one is already running", and the call hung. Abandoned, together with the earlier tray approaches (loopback probes on 8787/8788, named pipe trigger, simulated hotkey): the local tray has no supported automatic channel. Ephemeral itself was also what tripped virus definitions.
+
+**WHY IT IS HELD BACK (the security concern):**
+1. **One click runs arbitrary PowerShell with the user's full account rights.** A `term` block has no sandbox, no allowlist and no confirmation. A shared Lith can look like ordinary notes and still carry a command a non-technical reader cannot judge.
+2. **A Lith stops being only data when it carries a run button.** For the people the developer wants to help with automations, the button makes the dangerous action the easy one. Hiding the button outside the desktop app does not help a user inside the desktop app.
+3. **`run_term` is a general command-execution endpoint for the app's webview.** Any script running in that window could call it, not only the term button, which widens the attack surface beyond the feature itself.
+
+**WHAT WOULD NEED TO CHANGE BEFORE REOPENING:** a visible trust decision before the first run of a Lith's `term` blocks (per Lith or per block, not silent), a clear warning style on those blocks, and a decision about whether a general `run_term` command should exist at all or a narrower one should replace it. Until then the feature stays on `feat/term-runner`. `main` keeps only the network runner: the optional `ephemeral-runner` store plugin, which is not listed in any `*-tiddlywiki.info`.
+
 # Do Not Watch CI/CD Runs (IMPORTANT)
 
 **CONTEXT:**
