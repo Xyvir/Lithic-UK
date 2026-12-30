@@ -7,95 +7,32 @@ title: $:/plugins/ahanniga/context-menu/ContextListener.js
 type: application/javascript
 module-type: widget
 
-This widgets implements context menus to tiddlers
+This widget implements context menus to tiddlers.
+
+The menu markup is the native template $:/plugins/ahanniga/context-menu/menu-template,
+which loops over the tiddlers tagged $:/tags/tiddlercontextmenu and opens as a TW
+popup. This module keeps the parts wikitext cannot do: intercepting right-clicks,
+resolving the target (links, stream nodes and editor references), editor selection
+and highlight, popup placement coordinates, and the special menu actions.
 \*/
 
 (function () {
-
-    var sanitize = function (string) {
-        const map = {
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            "'": '&#x27;',
-            "/": '&#x2F;',
-        };
-        const reg = /[&<>"'/]/ig;
-        return string.replace(reg, (match) => (map[match]));
-    };
-
-    var htmlToElement = function (html) {
-        var template = document.createElement('template');
-        template.innerHTML = html.trim();
-        return template.content.firstChild;
-    }
-
-    var parseParameters = function (src) {
-        let paramMatcher = /\\parameters\s*\((.*?)\)/;
-        let paramMatch = src.match(paramMatcher);
-        let parameters = {};
-        if (paramMatch && paramMatch.length > 1) {
-            paramMatch[1].split(",").forEach(pair => {
-                let [key, value] = pair.split(":");
-                if (key && value) {
-                    parameters[key.trim()] = value.replace(/["']/g, "").trim();
-                }
-            });
-
-            // Remove the \parameters block from the src
-            src = src.replace(paramMatcher, '').trim();
-        }
-
-        Object.keys(parameters).forEach(param => {
-            let re = new RegExp("<<" + param + ">>", "g");
-            src = src.replace(re, parameters[param]);
-        });
-
-        return src;
-    }
-
     var Widget = require("$:/core/modules/widgets/widget.js").widget;
     var wikiRefAtPoint = require("$:/plugins/ahanniga/context-menu/wiki-ref-at-point.js");
-    // Reverted to original class name
-    // popover="manual" puts the menu in the browser's top layer when it opens, so no story
-    // frame or overlay can be drawn over it however high their z-index is. "manual" leaves
-    // dismissal to this plugin's own click handler instead of the browser's light dismiss.
-    var template = `<div id="contextMenu" class="context-menu" popover="manual" style="display: none; z-index: 10000;"></div>`;
+    var CONTEXT_MENU_STATE = "$:/state/context-menu";
 
-    // The one place the menu is placed. The popover UA box (inset 0 with auto margins, which would
-    // centre the menu) is cleared by #contextMenu[popover] in styles.css, so nothing here touches
-    // "inset": it is a shorthand for left/top, and writing it after the coordinates is what once
-    // dropped the fixed menu to its static position instead of the pointer.
-    var placeMenu = function (menu, x, y) {
-        menu.style.display = "block";
-        var width = menu.offsetWidth;
-        var height = menu.offsetHeight;
-        var left = x;
-        var top = y;
-        // Flip left/up where the menu would overflow the window, keeping it on screen.
-        if (left + width > window.innerWidth) {
-            left = left - width;
-            if (left < 0) left = window.innerWidth - width - 5;
-            if (left < 0) left = 5;
-        }
-        if (top + height > window.innerHeight) {
-            top = top - height;
-            if (top < 0) top = window.innerHeight - height - 5;
-            if (top < 0) top = 5;
-        }
-        if (menu.showPopover && !menu.matches(":popover-open")) {
-            try { menu.showPopover(); } catch (e) {}
-        }
-        menu.style.left = left + "px";
-        menu.style.top = top + "px";
-    };
-
-    var closeMenu = function (menu) {
-        if (menu.hidePopover && menu.matches(":popover-open")) {
-            try { menu.hidePopover(); } catch (e) {}
-        }
-        menu.style.display = "none";
+    // Resolve an item's param-filter against the context-menu target. The filter
+    // is evaluated through a filterTiddlers iterator so <currentTiddler> works
+    // without a live widget tree.
+    var resolveCustomParam = function (tid, targ) {
+        var paramFilter = tid ? tid.getFieldString("param-filter") : "";
+        if (!paramFilter) return "";
+        var resolvedFilter = paramFilter.replace(/<currentTiddler>/g, "[" + targ + "]");
+        var iterator = function (callback) {
+            callback($tw.wiki.getTiddler(targ), targ);
+        };
+        var results = $tw.wiki.filterTiddlers(resolvedFilter, null, iterator);
+        return results.length > 0 ? results.join("\n") : "";
     };
 
     var ContextListener = function (parseTreeNode, options) {
@@ -110,16 +47,24 @@ This widgets implements context menus to tiddlers
         // Guard: only attach once to prevent stacking listeners across layout switches.
         if (!ContextListener._listenerAttached) {
             ContextListener._contextMenuHandler = function (event) { self.contextmenu.call(self, event); };
-            ContextListener._clickHandler = function () { self.hideMenu.call(self); };
+            ContextListener._clickHandler = function (event) { self.documentClicked.call(self, event); };
+            ContextListener._keyHandler = function (event) {
+                if (event.key === "Escape" || event.keyCode === 27) {
+                    if (ContextListener._menuOpen) self.hideMenu.call(self);
+                }
+            };
             document.addEventListener("contextmenu", ContextListener._contextMenuHandler);
             document.addEventListener("click", ContextListener._clickHandler);
+            document.addEventListener("keydown", ContextListener._keyHandler);
             ContextListener._listenerAttached = true;
         }
     };
 
     ContextListener.prototype.contextmenu = function (event) {
-        var self = this;
-        var menu = document.getElementById("contextMenu");
+        // Close an already-open menu and restore its highlight before resolving a new target.
+        if (ContextListener._menuOpen) {
+            this.hideMenu();
+        }
 
         // A [[link]] or {{transclusion}} typed in a wiki or markdown
         // uniEditor textarea is a reference too: right-clicking it opens this
@@ -159,24 +104,13 @@ This widgets implements context menus to tiddlers
             return true;
         }
 
-        if (menu == null) {
-            this.document.body.appendChild(htmlToElement(template));
-            menu = document.getElementById("contextMenu");
-            menu.addEventListener("click", function (event) { self.menuClicked.call(self, event) });
-        }
-        menu.innerHTML = "";
-
-        // Reverted to UL structure
-        var menuHtml = ["<ul>"];
-        var titles = $tw.wiki.getTiddlersWithTag("$:/tags/tiddlercontextmenu");
-        var label, action, icon, tid, targ, text, separator, paramFilter, customParam;
-
+        var targ;
         // Check if we can find a closer tiddler title (e.g. Streams node)
         // Streams uses data-node-title, standard TW uses data-tiddler-title
-        var closestTiddler = event.target.closest("[data-tiddler-title], [data-node-title]");
+        var closestTiddler = event.target && event.target.closest ? event.target.closest("[data-tiddler-title], [data-node-title]") : null;
 
         // Priority 1: Check if we clicked on a link directly
-        var link = event.target.closest(".tc-tiddlylink");
+        var link = event.target && event.target.closest ? event.target.closest(".tc-tiddlylink") : null;
         if (link) {
             var title = link.getAttribute("data-tiddler-title");
             if (!title && link.hasAttribute("href")) {
@@ -208,119 +142,96 @@ This widgets implements context menus to tiddlers
             return true;
         }
 
-        for (var a = 0; a < titles.length; a++) {
-            tid = $tw.wiki.getTiddler(titles[a]);
-            text = sanitize(tid.getFieldString("text", "hide"));
-
-            if (text !== "show") {
-                continue;
-            }
-
-            label = tid.getFieldString("caption", "Unlabelled Option");
-            if (label.indexOf("{{") !== -1 || label.indexOf("<<") !== -1) {
-                label = $tw.wiki.renderText("text/plain", "text/vnd.tiddlywiki", label, {
-                    parseAsInline: true,
-                    variables: { currentTiddler: targ }
-                });
-            }
-            label = sanitize(label);
-            action = sanitize(tid.getFieldString("tm-message", "tm-dummy"));
-            icon = $tw.wiki.getTiddlerText(tid.getFieldString("icon", "$:/core/images/blank"));
-            if (icon) {
-                icon = parseParameters(icon);
-            } else {
-                icon = "";
-            }
-            // Use original separator class
-            separator = tid.fields["separate-after"] === undefined ? "" : "menu-separator";
-
-            // --- PATCH START ---
-            // Check for param-filter and pre-calculate the text to copy
-            paramFilter = tid.getFieldString("param-filter");
-            customParam = "";
-            if (paramFilter) {
-                // TiddlyWiki filterTiddlers often fails variable resolution (<currentTiddler>) when called outside a real Widget DOM tree.
-                // We bypass this entirely by text-replacing <currentTiddler> with our known target row title.
-                var resolvedFilter = paramFilter.replace(/<currentTiddler>/g, "[" + targ + "]");
-
-                var iterator = function (callback) {
-                    callback($tw.wiki.getTiddler(targ), targ);
-                };
-
-                var results = $tw.wiki.filterTiddlers(resolvedFilter, null, iterator);
-                if (results.length > 0) {
-                    customParam = sanitize(results.join('\n'));
-                }
-            }
-            // --- PATCH END ---
-
-            // Reverted to LI structure. Note icons will be reversed via CSS.
-            menuHtml.push(`<li class="${separator}"><a action="${action}" targ="${targ}" data-custom-param="${customParam}" href="#!">${icon} ${label}</a></li>`);
-        }
-
-        menuHtml.push("</ul>");
-        menu.append(htmlToElement(menuHtml.join("")))
-
-        if (menu.style.display == "block") {
-            this.hideMenu();
-        } else {
-            // --- HIGHLIGHT PATCH START ---
-            document.querySelectorAll(".lithic-context-menu-active, .lithic-context-menu-active-children").forEach(function (el) {
-                el.classList.remove("lithic-context-menu-active", "lithic-context-menu-active-children");
-            });
-
-            if (editorRef) {
-                // The typed reference is plain text in the textarea, so select
-                // it with the native selection as the highlight band. Remember
-                // the old selection and focus so hideMenu can put them back.
-                var prevSel = ContextListener._editorSel;
-                if (!prevSel || prevSel.textarea !== editorTextarea) {
-                    ContextListener._editorSel = {
-                        textarea: editorTextarea,
-                        active: document.activeElement,
-                        start: editorTextarea.selectionStart,
-                        end: editorTextarea.selectionEnd,
-                        direction: editorTextarea.selectionDirection
-                    };
-                }
-                try { editorTextarea.focus({ preventScroll: true }); } catch (e) { editorTextarea.focus(); }
-                editorTextarea.setSelectionRange(editorRef.start, editorRef.end);
-            } else if (link) {
-                // If a specific link was clicked, only highlight the link
-                link.classList.add("lithic-context-menu-active");
-            } else if (closestTiddler) {
-                // Otherwise, check if it's a stream node
-                var droppable = closestTiddler.closest(".stream-droppable");
-                if (droppable) {
-                    droppable.classList.add("lithic-context-menu-active");
-                    if (droppable.nextElementSibling && droppable.nextElementSibling.classList.contains("stream-row-children")) {
-                        droppable.nextElementSibling.classList.add("lithic-context-menu-active-children");
-                    }
-                } else {
-                    closestTiddler.classList.add("lithic-context-menu-active");
-                }
-            }
-            // --- HIGHLIGHT PATCH END ---
-
-            placeMenu(menu, event.clientX, event.clientY);
-        }
-
+        this.openMenu(targ, event, editorRef, link, closestTiddler);
         event.preventDefault();
         return false;
     };
 
-    ContextListener.prototype.menuClicked = function (event) {
-        var targetStart = event.target;
-        var targetAction = targetStart.closest("[action]");
+    ContextListener.prototype.openMenu = function (targ, event, editorRef, link, closestTiddler) {
+        // Cancel any open popup before writing the target so the reveal opens cleanly.
+        $tw.popup.cancel(0);
+        $tw.wiki.setText(CONTEXT_MENU_STATE, "current", null, targ);
 
-        if (!targetAction) {
-            return false;
+        // --- HIGHLIGHT PATCH START ---
+        document.querySelectorAll(".lithic-context-menu-active, .lithic-context-menu-active-children").forEach(function (el) {
+            el.classList.remove("lithic-context-menu-active", "lithic-context-menu-active-children");
+        });
+
+        if (editorRef) {
+            // The typed reference is plain text in the textarea, so select
+            // it with the native selection as the highlight band. Remember
+            // the old selection and focus so hideMenu can put them back.
+            var prevSel = ContextListener._editorSel;
+            var editorTextarea = event.target.closest(".unieditor__textarea");
+            if (!prevSel || prevSel.textarea !== editorTextarea) {
+                ContextListener._editorSel = {
+                    textarea: editorTextarea,
+                    active: document.activeElement,
+                    start: editorTextarea.selectionStart,
+                    end: editorTextarea.selectionEnd,
+                    direction: editorTextarea.selectionDirection
+                };
+            }
+            try { editorTextarea.focus({ preventScroll: true }); } catch (e) { editorTextarea.focus(); }
+            editorTextarea.setSelectionRange(editorRef.start, editorRef.end);
+        } else if (link) {
+            // If a specific link was clicked, only highlight the link
+            link.classList.add("lithic-context-menu-active");
+        } else if (closestTiddler) {
+            // Otherwise, check if it's a stream node
+            var droppable = closestTiddler.closest(".stream-droppable");
+            if (droppable) {
+                droppable.classList.add("lithic-context-menu-active");
+                if (droppable.nextElementSibling && droppable.nextElementSibling.classList.contains("stream-row-children")) {
+                    droppable.nextElementSibling.classList.add("lithic-context-menu-active-children");
+                }
+            } else {
+                closestTiddler.classList.add("lithic-context-menu-active");
+            }
         }
+        // --- HIGHLIGHT PATCH END ---
 
-        var action = targetAction.getAttribute("action");
-        var targ = targetAction.getAttribute("targ");
-        // Retrieve our custom param
-        var customParam = targetAction.getAttribute("data-custom-param");
+        ContextListener._menuOpen = true;
+        var pageX = typeof event.pageX === "number" ? event.pageX : event.clientX + (window.scrollX || 0);
+        var pageY = typeof event.pageY === "number" ? event.pageY : event.clientY + (window.scrollY || 0);
+        $tw.popup.triggerPopup({
+            domNode: null,
+            domNodeRect: {
+                left: pageX,
+                top: pageY,
+                width: 0,
+                height: 0
+            },
+            title: CONTEXT_MENU_STATE,
+            wiki: $tw.wiki,
+            absolute: true
+        });
+    };
+
+    ContextListener.prototype.documentClicked = function (event) {
+        if (!ContextListener._menuOpen) {
+            return;
+        }
+        var itemButton = event.target && event.target.closest ? event.target.closest(".sq-contextmenu .sq-ctx-item") : null;
+        if (!itemButton) {
+            this.hideMenu();
+            return;
+        }
+        this.menuClicked(event, itemButton);
+    };
+
+    ContextListener.prototype.menuClicked = function (event, itemButton) {
+        var itemTitle = itemButton.getAttribute("data-item");
+        var action = itemButton.getAttribute("data-action");
+        var targ = itemButton.getAttribute("data-targ");
+        var itemTiddler = $tw.wiki.getTiddler(itemTitle);
+        if (!action && itemTiddler) {
+            action = itemTiddler.getFieldString("tm-message", "tm-dummy");
+        }
+        if (!action) {
+            action = "tm-dummy";
+        }
+        var customParam = resolveCustomParam(itemTiddler, targ);
 
         var tid, stid, state, text, ptid;
         this.hideMenu();
@@ -332,14 +243,12 @@ This widgets implements context menus to tiddlers
                 $tw.wiki.setText(stid, "text", null, state);
                 break;
             case "tm-copy-to-clipboard":
-                // --- PATCH START ---
                 // If we have a custom param, use it. Otherwise default to body text.
                 if (customParam && customParam !== "") {
                     text = customParam;
                 } else {
                     text = $tw.wiki.getTiddlerText(targ);
                 }
-                // --- PATCH END ---
                 this.dispatchEvent({ type: action, param: text });
                 break;
             case "tm-print":
@@ -441,7 +350,7 @@ This widgets implements context menus to tiddlers
                 if (ptid !== undefined) {
                     var list = ptid.getFieldList("list");
                     if (Array.isArray(list) && list.indexOf(targ) < 0) {
-                        for (a = 0; a < list.length; a++) {
+                        for (var a = 0; a < list.length; a++) {
                             curEntries.push(list[a]);
                         }
                     }
@@ -466,9 +375,10 @@ This widgets implements context menus to tiddlers
     };
 
     ContextListener.prototype.hideMenu = function () {
-        var menu = document.getElementById("contextMenu");
-        if (menu != null) {
-            closeMenu(menu);
+        if (ContextListener._menuOpen) {
+            $tw.popup.cancel(0);
+            $tw.wiki.deleteTiddler(CONTEXT_MENU_STATE);
+            ContextListener._menuOpen = false;
         }
         // Put back the editor selection and focus that the typed-reference
         // highlight replaced when the menu opened.

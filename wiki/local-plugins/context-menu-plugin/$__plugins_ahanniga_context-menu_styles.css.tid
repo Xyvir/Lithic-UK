@@ -2,122 +2,40 @@ title: $:/plugins/ahanniga/context-menu/styles.css
 type: text/css
 tags: $:/tags/Stylesheet
 
-/* Menu colours from the lithic contrast core (--lithic-c-menu-*): items,
-   icons and hover pairs are WCAG-checked against the live palette, so the
-   menu is readable on light and dark palettes alike. */
+/* The menu itself uses the Streams menu classes (tc-drop-down sq-contextmenu,
+   tc-menu-list-item, sq-contextmenu-itemwrapper/text/icon) and their shared
+   styling in the Streams contextmenu stylesheet and the Lithic contrast sheets
+   ($:/lithic/streams/styles/ctxmenu-vars and $:/lithic/streams-menu-fix). This
+   sheet only holds the tiddler-menu geometry, icon sizing and target band. */
 
-.context-menu {
-	position: fixed;
+/* The menu opens at the pointer. Cancel the Streams menu's node-relative
+   offsets so the menu box starts exactly at the pointer coordinates. */
+.sq-contextmenu.context-menu {
+	margin: 0;
+	left: 0;
 	min-width: 180px;
 	max-width: 240px;
-	z-index: 10000;
-	display: flex;
-	flex-direction: column;
-	background-color: var(--lithic-c-menu-bg);
-	border-radius: 6px;
-	box-shadow: rgba(0, 0, 0, 0.40) 0px 2px 20px;
-	padding: 12px 0;
-	border: 1px solid var(--lithic-c-menu-border);
-	font-family: "Segoe UI", Roboto, Helvetica, Arial;
-	font-size: 13px;
-	margin-top: 4px;
 }
 
-.context-menu > ul {
-	list-style: none;
-	padding: 0;
-	margin: 0;
-}
-
-.context-menu > ul > li > a {
-	font: inherit;
-	border: 0;
-	padding: 4px 18px;
-	width: 100%;
+/* Item icons are SVG tiddlers; keep them compact and palette-aware. */
+.context-menu .sq-contextmenu-itemicon {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
-	flex-direction: row-reverse;
-	position: relative;
-	text-decoration: unset;
-	color: var(--lithic-c-menu-fg) !important;
-	fill: var(--lithic-c-menu-fg) !important;
-	line-height: 24px;
-	font-weight: normal;
-	transition: none;
-	cursor: default;
+	justify-content: center;
 }
 
-.context-menu > ul > li > a:hover {
-	background: var(--lithic-c-menu-hover-bg);
-	color: var(--lithic-c-menu-hover-fg);
-	fill: var(--lithic-c-menu-hover-fg);
-}
-
-.context-menu > ul > li > a:hover > svg {
-	color: var(--lithic-c-menu-hover-fg);
-	fill: var(--lithic-c-menu-hover-fg);
-}
-
-.context-menu > ul > li > a > i {
-	padding-left: 10px;
-}
-
-.context-menu > ul > li > a > svg {
+.context-menu .sq-contextmenu-itemicon svg {
+	display: block;
+	width: 13px;
+	height: 13px;
 	color: var(--lithic-c-menu-muted) !important;
 	fill: var(--lithic-c-menu-muted) !important;
-	width: 13px;
-	margin-left: 16px;
-	margin-right: 0;
-	height: 13px;
 }
 
-ul .menu-separator {
-	border-bottom: 1px solid var(--lithic-c-menu-border);
-	margin-bottom: 6px;
-	margin-top: 6px;
-	padding-bottom: 0;
-}
-
-/* The menu is promoted into the browser's top layer (popover="manual" on #contextMenu, set
-   in ContextListener.js), so nothing on the page can be drawn over it, whatever z-index it
-   uses. Only the parts of a popover's UA box that the rule above does not already override
-   are reset here; the menu's own chrome comes from .context-menu. */
-#contextMenu[popover] {
-	inset: auto;
-	margin: 0;
-	overflow: visible;
-}
-
-/* The menu pops in the way every other drop-down in Lithic does. The Notebook theme
-   animates .tc-drop-down on its own, which is why the streams node menu already fades
-   in, but this menu is its own element (#contextMenu, classed .context-menu) and never
-   matches that selector, so the same frames are declared here. The keyframes name is
-   local so the menu does not depend on the theme in use, and it uses the theme's exact
-   stopping points (0.8, a 1.03 overshoot, settle at 1) so the two menus feel the same.
-   Forwards is deliberately omitted: a lingering transform would leave a stacking
-   context on an element the popover already lifts above the page, and the settled
-   scale(1) is what the menu looks like without any transform at all. The animation
-   replays on every open because closeMenu sets display: none, which restarts it. */
-@keyframes lithic-context-menu-pop {
-	0% {
-		transform: scale(0.8);
-		opacity: 0;
-	}
-
-	80% {
-		transform: scale(1.03);
-		opacity: 1;
-	}
-
-	100% {
-		transform: scale(1);
-		opacity: 1;
-	}
-}
-
-#contextMenu {
-	animation: lithic-context-menu-pop 0.15s ease-in;
+.context-menu .tc-menu-list-item:hover .sq-contextmenu-itemicon svg,
+.context-menu .tc-menu-list-item:focus .sq-contextmenu-itemicon svg {
+	color: var(--lithic-c-menu-hover-fg) !important;
+	fill: var(--lithic-c-menu-hover-fg) !important;
 }
 
 /* Context Menu Highlight Patch - applies when right-clicking a stream node or link.

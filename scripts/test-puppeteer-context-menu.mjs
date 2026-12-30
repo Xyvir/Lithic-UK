@@ -14,6 +14,11 @@
  * and asserts the menu's box starts at the pointer, and that a click with no room below
  * still leaves the menu's bottom edge at the pointer rather than off screen.
  *
+ * The menu markup is now the native template $:/plugins/ahanniga/context-menu/menu-template
+ * and it shares $:/lithic/streams-contextmenu-invert.js with the Streams menu. The probe
+ * therefore waits for that module to promote and clamp the popup wrapper before measuring,
+ * and counts the native sq-ctx-item buttons instead of the old JavaScript-built list items.
+ *
  * Each case gets its own browser context. Adding a tiddler counts as an unsaved edit, and
  * this wiki asks about unsaved edits on the next boot in the same profile, so a shared
  * context would put a modal over the second case and swallow its right-click.
@@ -65,25 +70,35 @@ const TARGET = ([x, y]) => {
   return element?.closest?.('[data-tiddler-title]')?.getAttribute('data-tiddler-title') || null;
 };
 
-/** Runs inside the page: wait for the menu to open, then report where it landed. */
+/** Runs inside the page: wait for the native popup to open, then report where it landed. */
 const MEASURE = async () => {
   const deadline = Date.now() + 10000;
   const menuOf = () => document.getElementById('contextMenu');
-  while (Date.now() < deadline && menuOf()?.style.display !== 'block') {
+  while (Date.now() < deadline && !menuOf()) {
     await new Promise((done) => setTimeout(done, 50));
   }
   const menu = menuOf();
   if (!menu) return { status: 'no-menu' };
-  // The menu pops in (a 0.15s scale animation added so this menu moves like every other
-  // drop-down in the wiki), and a transform moves the rect it reports, so the geometry
-  // below is read once that settle has finished rather than sampled mid-pop. Every
-  // assertion is unchanged: it still measures the menu's own box, just the settled one.
+  const wrapper = menu.closest('.tc-popup');
+  if (!wrapper) return { status: 'no-wrapper' };
+  // The shared invert module fixes and clamps the popup wrapper after it enters the
+  // document. Wait for that style to arrive before measuring the settled box.
+  while (Date.now() < deadline && wrapper.style.position !== 'fixed') {
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  // The menu pops in the way every other drop-down in the wiki does. Every assertion is
+  // unchanged: it still measures the menu's own box, just the settled one.
   await Promise.all(menu.getAnimations().map((animation) => animation.finished.catch(() => {})));
   const rect = menu.getBoundingClientRect();
+  const labels = Array.from(menu.querySelectorAll('.sq-contextmenu-itemtext'))
+    .map((el) => el.textContent.trim())
+    .filter((label) => label.length > 0);
   return {
     status: 'ok',
     rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
-    items: menu.querySelectorAll('li').length,
+    items: menu.querySelectorAll('.sq-ctx-item').length,
+    labels: labels.length,
     viewport: { width: window.innerWidth, height: window.innerHeight }
   };
 };
@@ -97,7 +112,7 @@ try {
   const pageErrors = [];
 
   /** Boot a fresh artifact, right-click one point of the probe tiddler, report the menu. */
-  const rightClickAt = async (name, place) => {
+  const rightClickAt = async (name, place, verifyClick = false) => {
     const context = await browser.createBrowserContext();
     const page = await context.newPage();
     page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -117,10 +132,37 @@ try {
     // A real right-click, so the plugin's coordinates are whatever the browser reports.
     await page.mouse.click(point.x, point.y, { button: 'right' });
     const menu = await page.evaluate(MEASURE);
+
+    if (verifyClick) {
+      // Click the native edit item and check its action still dispatches and the menu closes.
+      const item = await page.evaluate(() => {
+        const button = document.querySelector('#contextMenu .sq-ctx-item[data-action="tm-edit-tiddler"]');
+        if (!button) return { status: 'no-item' };
+        const box = button.getBoundingClientRect();
+        return { status: 'ok', x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+      assert.equal(item.status, 'ok', `${name}: the edit item is missing from the menu`);
+      await page.mouse.click(item.x, item.y);
+      const clickResult = await page.evaluate(async ([title]) => {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          const draft = window.$tw.wiki.findDraft ? window.$tw.wiki.findDraft(title) : null;
+          if (draft && !document.getElementById('contextMenu')) return { status: 'ok' };
+          await new Promise((done) => setTimeout(done, 50));
+        }
+        return {
+          status: window.$tw.wiki.findDraft ? window.$tw.wiki.findDraft(title) ? 'menu-still-open' : 'no-draft' : 'no-findDraft',
+          menuOpen: !!document.getElementById('contextMenu')
+        };
+      }, [PROBE_TIDDLER]);
+      assert.equal(clickResult.status, 'ok', `${name}: clicking a menu item did nothing: ${JSON.stringify(clickResult)}`);
+    }
+
     await context.close();
 
     assert.equal(menu.status, 'ok', `${name}: a right-click drew no menu: ${JSON.stringify(menu)}`);
     assert.ok(menu.items > 0, `${name}: the menu opened with no items in it: ${JSON.stringify(menu)}`);
+    assert.ok(menu.labels > 0, `${name}: the menu items have no rendered labels: ${JSON.stringify(menu)}`);
     return { ...menu, click: point };
   };
 
@@ -129,10 +171,10 @@ try {
   const anchored = await rightClickAt('anchored', (rect) => ({
     x: Math.round(rect.left + 80),
     y: Math.round(rect.top + 30)
-  }));
+  }), true);
   console.log(
     `  anchored     click (${anchored.click.x}, ${anchored.click.y})  ` +
-      `menu left ${anchored.rect.left} top ${anchored.rect.top} (${anchored.rect.width}x${anchored.rect.height})`
+      `menu left ${anchored.rect.left} top ${anchored.rect.top} (${anchored.rect.width}x${anchored.rect.height}) items ${anchored.items}`
   );
   assert.ok(
     Math.abs(anchored.rect.left - anchored.click.x) <= 1,

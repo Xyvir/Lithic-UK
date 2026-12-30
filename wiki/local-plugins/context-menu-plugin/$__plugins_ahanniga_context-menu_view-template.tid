@@ -3,3 +3,4 @@ type: text/vnd.tiddlywiki
 tags: $:/tags/PageTemplate
 
 <$contextMenu/>
+{{$:/plugins/ahanniga/context-menu/menu-template}}

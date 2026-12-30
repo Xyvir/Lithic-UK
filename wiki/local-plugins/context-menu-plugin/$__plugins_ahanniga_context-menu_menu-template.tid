@@ -1,0 +1,39 @@
+title: $:/plugins/ahanniga/context-menu/menu-template
+type: text/vnd.tiddlywiki
+
+\whitespace trim
+<$let
+	contextMenuState="$:/state/context-menu"
+	ctxTarget={{{ [<contextMenuState>get[current]] }}}
+>
+<$reveal type="popup" state=<<contextMenuState>> tag="div">
+	<div id="contextMenu" class="tc-drop-down sq-contextmenu context-menu tc-popup-keep">
+		<$list filter="[all[shadows+tiddlers]tag[$:/tags/tiddlercontextmenu]]" variable="menuItem">
+			<$list filter="[<menuItem>get[text]match[show]]" variable="menuItemVisible">
+				<$button
+					class="tc-menu-list-item tc-btn-invisible sq-ctx-item"
+					data-item=<<menuItem>>
+					data-action={{{ [<menuItem>get[tm-message]else[tm-dummy]] }}}
+					data-targ=<<ctxTarget>>
+				>
+					<span class="sq-contextmenu-itemwrapper">
+						<span class="sq-contextmenu-itemtext">
+							<$let currentTiddler=<<ctxTarget>>>
+								<$list filter="[<menuItem>has[caption]]" variable="ignoreCaption" emptyMessage="Unlabelled Option">
+									<$transclude tiddler=<<menuItem>> field="caption" mode="inline"/>
+								</$list>
+							</$let>
+						</span>
+						<span class="sq-contextmenu-itemicon">
+							<$transclude tiddler={{{ [<menuItem>get[icon]else[$:/core/images/blank]] }}} mode="inline"/>
+						</span>
+					</span>
+				</$button>
+				<$list filter="[<menuItem>has[separate-after]]" variable="ctxSeparator">
+					<div class="sq-contextmenu-divider"/>
+				</$list>
+			</$list>
+		</$list>
+	</div>
+</$reveal>
+</$let>

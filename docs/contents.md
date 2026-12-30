@@ -34,3 +34,4 @@ Start with the [README](../README.md) for what Lithic is. These pages cover how 
 ## Development
 
 * [Testing the launcher by hand](testing.md): the Puppeteer and monkey harnesses.
+* [JavaScript UI inventory and nativization log](ui-nativization.md): which wiki UI is built in JavaScript, which parts can move to wikitext, and which must stay.
