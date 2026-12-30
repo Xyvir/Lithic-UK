@@ -67,6 +67,10 @@ var STYLES_TITLE = "$:/lithic/folder-crawl/styles";
 // the same place even if the file was moved. It is skipped by $:/temp exclusion only when
 // under $:/temp, so this one is saved with the index.
 var SOURCE_TITLE = "$:/lithic/folder-crawl/source";
+// The index is a read-only HTML mirror, built with the same exporter as the app's "HTML App (read-only)" option.
+// The direct marker keeps standalone opens read-only; inside the desktop launcher the crawl can still refresh it.
+var SAVE_TEMPLATE = "$:/lithic/exporters/html-app-readonly";
+var EXPORT_FILTER = "[!is[system]sort[title]]";
 
 // The file schema the crawled rows use. Rows carry it in `structure-schema`, belong to the
 // Search table in `structure-table`, and put the extracted text in their own body.
@@ -246,7 +250,7 @@ function saveIndex() {
                 resolve();
             }
             try {
-                handler.saveWiki({ template: "$:/core/save/all", callback: finish });
+                handler.saveWiki({ template: SAVE_TEMPLATE, variables: { exportFilter: EXPORT_FILTER }, callback: finish });
             } catch (e) {
                 finish();
             }

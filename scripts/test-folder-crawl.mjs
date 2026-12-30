@@ -291,6 +291,9 @@ function loadCrawl({
       saverHandler: {
         saveWiki: (options) => {
           saves.push({
+            template: options && options.template,
+            variables: options && options.variables,
+            method: options && options.method,
             status: wiki.getTiddlerText('$:/lithic/folder-crawl/status-text'),
             // What $:/core/save/all keeps: every tiddler except $:/temp and $:/state.
             persisted: [...tiddlers.values()]
@@ -416,6 +419,8 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.equal(crawl.tiddler('$:/DefaultTiddlers').text, '[[Search]]');
   assert.equal(crawl.saves[0].files.length, 0, 'the index file is saved before any source file is read');
   assert.ok(crawl.saves.length >= 2, 'the finished index is saved at the end');
+  assert.ok(crawl.saves.every((save) => save.template === '$:/lithic/exporters/html-app-readonly'), 'every index save uses the read-only HTML export');
+  assert.ok(crawl.saves.every((save) => save.variables && save.variables.exportFilter === '[!is[system]sort[title]]'), 'the read-only export carries every user tiddler');
   assert.equal(crawl.saves.at(-1).files.length, 5);
 
   const searchTiddler = crawl.tiddler('Search');
