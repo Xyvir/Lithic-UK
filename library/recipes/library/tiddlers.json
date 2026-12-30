@@ -138,6 +138,19 @@
         "requires-reload": "yes"
     },
     {
+        "title": "$:/plugins/xyvir/lithic-patch-advanced-search",
+        "description": "Lithic overrides for the byper Advanced Search plugin: search modal, styles, result ordering and notebook search trigger. Carries the modal override itself, so it works if the upstream plugin is absent.",
+        "name": "Lithic Patch Advanced Search",
+        "author": "Xyvir",
+        "plugin-type": "plugin",
+        "version": "0.0.1",
+        "parent-plugin": "$:/plugins/byper/advanced-search",
+        "plugin-priority": "2",
+        "dependents": "",
+        "type": "application/json",
+        "requires-reload": "yes"
+    },
+    {
         "title": "$:/plugins/xyvir/lithic-patch-appear",
         "description": "Restricted Quickview/Appear integration for Lithic UI components and Streams.",
         "name": "Lithic Patch Appear",
