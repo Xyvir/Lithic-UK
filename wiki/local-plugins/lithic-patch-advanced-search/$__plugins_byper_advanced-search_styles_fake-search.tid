@@ -54,6 +54,19 @@ button.tc-btn-invisible.nc-fake-search-button:hover {
     animation: advancedSearchModalPopIn 0.15s ease-out forwards;
 }
 
+.advanced-search-daisy-status {
+    padding: 0 1em 0.5em;
+    font-size: 0.82em;
+    opacity: 0.72;
+}
+
+.advanced-search-group-source {
+    margin-left: 0.6em;
+    font-size: 0.82em;
+    opacity: 0.72;
+    white-space: nowrap;
+}
+
 /* Mobile adjustments for advanced search modal */
 @media (max-width: 768px) {
     .advanced-search-overlay {

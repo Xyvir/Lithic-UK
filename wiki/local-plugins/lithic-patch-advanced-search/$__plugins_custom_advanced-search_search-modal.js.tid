@@ -13,6 +13,8 @@ module-type: startup
 (function () {
   "use strict";
 
+  const daisy = require("$:/plugins/custom/advanced-search/daisy-chain.js");
+
   exports.name = "advanced-search-modal";
   exports.platforms = ["browser"];
   exports.after = ["startup"];
@@ -38,6 +40,14 @@ module-type: startup
     // 全局定时器变量，防止冲突
     let fadeOutTimer = null;
     let removeTimer = null;
+
+    // 文件夹搜索索引的链式搜索状态
+    let statusLine = null;
+    let daisyHub = null;
+    let daisyDebounceTimer = null;
+    let searchSequence = 0;
+    let localResults = [];
+    let remoteResultsBySource = {};
 
     // 把查询按空白拆成词项，用于 AND 匹配和多词高亮
     const splitTerms = (keyword) => {
@@ -70,8 +80,13 @@ module-type: startup
       resultsContainer = document.createElement("div");
       resultsContainer.className = "advanced-search-results";
 
+      statusLine = document.createElement("div");
+      statusLine.className = "advanced-search-daisy-status";
+      statusLine.style.display = "none";
+
       inputWrapper.appendChild(input);
       modal.appendChild(inputWrapper);
+      modal.appendChild(statusLine);
       modal.appendChild(resultsContainer);
       overlay.appendChild(modal);
 
@@ -137,50 +152,101 @@ module-type: startup
       return fragment;
     };
 
-    // 获取所有匹配的索引 (任意词项)
-    const getMatchIndices = (text, terms) => {
-      const termList = Array.isArray(terms) ? terms : splitTerms(terms);
-      if (!text || termList.length === 0) return [];
-      const indices = [];
-      const lowerText = text.toLowerCase();
-      termList.forEach((term) => {
-        const lowerKeyword = term.toLowerCase();
-        let pos = 0;
-        while (true) {
-          const found = lowerText.indexOf(lowerKeyword, pos);
-          if (found === -1) break;
-          indices.push(found);
-          pos = found + 1;
-        }
-      });
-      return indices;
-    };
-
     // 辅助：清理文本用于比较 (移除非字母数字字符)
     const cleanText = (text) => {
       return text.replace(/[\W_]+/g, "").toLowerCase();
     };
 
-    // 判断 ancestorTitle 是否是指定 tiddler 的祖先（沿 parent 链查找）
-    const isAncestorOf = (ancestorTitle, tiddler) => {
-      if (!tiddler || !tiddler.fields || !tiddler.fields.parent) return false;
-      let parentTitle = tiddler.fields.parent;
-      let guard = 0;
-      while (parentTitle && guard < 100) {
-        if (parentTitle === ancestorTitle) return true;
-        const parentTiddler = $tw.wiki.getTiddler(parentTitle);
-        parentTitle =
-          parentTiddler && parentTiddler.fields
-            ? parentTiddler.fields.parent
-            : null;
-        guard++;
-      }
-      return false;
+    // 链式搜索 UI 辅助函数
+    const setDaisyStatus = (text) => {
+      if (!statusLine) return;
+      statusLine.textContent = text || "";
+      statusLine.style.display = text ? "" : "none";
     };
 
-    // modified 字段是 TiddlyWiki 的时间戳字符串 (YYYYMMDDHHMMSSmmm)
-    const modifiedKey = (value) => {
-      return value === undefined || value === null ? "" : String(value);
+    const ensureDaisyHub = () => {
+      if (daisyHub) return daisyHub;
+      daisyHub = daisy.createHub({
+        window: window,
+        document: document,
+        findChildren: () => daisy.findChildIndexes($tw.wiki),
+      });
+      return daisyHub;
+    };
+
+    const rebuildResults = () => {
+      const merged = localResults.slice();
+      Object.keys(remoteResultsBySource).forEach((sourcePath) => {
+        const groups = remoteResultsBySource[sourcePath];
+        if (!groups) return;
+        groups.forEach((group) => merged.push(group));
+      });
+      daisy.sortGroups($tw, merged);
+      currentResults = merged;
+      if (merged.length === 0) {
+        if (statusLine && statusLine.textContent) {
+          showEmptyState("No local matches. Searching subfolder indexes...");
+        } else {
+          showEmptyState("No matches found");
+        }
+      } else {
+        renderResults();
+      }
+    };
+
+    const startDaisySearch = (keyword, children, sequence) => {
+      const hub = ensureDaisyHub();
+      if (!hub) return;
+      setDaisyStatus(
+        "Searching " +
+          children.length +
+          (children.length === 1
+            ? " subfolder index..."
+            : " subfolder indexes..."),
+      );
+      const started = hub.start(
+        keyword,
+        0,
+        (sourcePath, groups) => {
+          if (sequence !== searchSequence) return;
+          remoteResultsBySource[sourcePath] = groups.map((group) =>
+            Object.assign({}, group, { remote: true, sourcePath: sourcePath }),
+          );
+          rebuildResults();
+        },
+        () => {
+          if (sequence !== searchSequence) return;
+          setDaisyStatus("");
+          if (currentResults.length === 0) {
+            showEmptyState("No matches found");
+          } else {
+            renderResults();
+          }
+        },
+      );
+      if (!started) {
+        setDaisyStatus("");
+        if (currentResults.length === 0) {
+          showEmptyState("No matches found");
+        }
+      }
+    };
+
+    const openResultGroup = (group, keyword, contexts) => {
+      if (group && group.remote && group.sourcePath) {
+        const url = daisy.childResultUrl(group.sourcePath, group.title);
+        closeModal();
+        const opened = window.open(url, "_blank");
+        if (opened) {
+          try {
+            opened.opener = null;
+          } catch (e) {}
+        } else {
+          window.location.href = url;
+        }
+        return;
+      }
+      openTiddlerWithHighlight(group.title, keyword, contexts);
     };
 
     // 搜索
@@ -191,109 +257,44 @@ module-type: startup
       currentTerms = terms;
       selection = { groupIndex: -1, matchIndex: -1 };
 
+      searchSequence += 1;
+      const sequence = searchSequence;
+      remoteResultsBySource = {};
+      if (daisyDebounceTimer) {
+        clearTimeout(daisyDebounceTimer);
+        daisyDebounceTimer = null;
+      }
+      if (daisyHub) daisyHub.cancel();
+      setDaisyStatus("");
+
       if (terms.length === 0) {
-        showEmptyState("Type to start searching");
+        localResults = [];
         currentResults = [];
+        showEmptyState("Type to start searching");
         return;
       }
 
-      const lowerTerms = terms.map((term) => term.toLowerCase());
-      const groups = [];
-
-      $tw.wiki.each((tiddler, title) => {
-        // 跳过系统tiddler
-        if (title.startsWith("$:/")) return;
-
-        // LITHIC OVERRIDE: an image or other binary tiddler stores base64
-        // bitdata in its text, so a plain string search would match arbitrary
-        // runs inside it. Only its title may match, never its body.
-        const type = tiddler.fields.type || "";
-        const typeInfo = $tw.config.contentTypeInfo[type];
-        const isImage = typeof type === "string" && type.indexOf("image/") === 0;
-        const isBinary = !!typeInfo && typeInfo.encoding === "base64";
-        const text = isImage || isBinary ? "" : tiddler.fields.text || "";
-        const titleLower = title.toLowerCase();
-        const textLower = text.toLowerCase();
-
-        // 空格分隔的词项必须全部命中 (AND)，标题或正文任一命中都算
-        const titleMatchesTerm = (term) => titleLower.indexOf(term) !== -1;
-        const textMatchesTerm = (term) => textLower.indexOf(term) !== -1;
-        const allTermsFound = lowerTerms.every(
-          (term) => titleMatchesTerm(term) || textMatchesTerm(term),
-        );
-        if (!allTermsFound) return;
-
-        const titleMatched = lowerTerms.every(titleMatchesTerm);
-
-        // 存储当前tiddler的所有匹配项
-        const matches = [];
-
-        // 内容匹配 - 按段落分组 separated by double newlines
-        const blocks = text.split(/\n\n+/);
-
-        blocks.forEach((blockText) => {
-          const indices = getMatchIndices(blockText, terms);
-
-          if (indices.length > 0) {
-            // 生成上下文 (Contexts)
-            // UPDATE: 使用完整的 blockText 作为上下文，以便进行更严格的匹配 (Length check)
-            const contexts = [blockText];
-
-            matches.push({
-              type: "content",
-              text: blockText,
-              contexts: contexts, // Store full block text
-            });
-          }
-        });
-
-        // 如果标题匹配 OR 有内容匹配
-        if (titleMatched || matches.length > 0) {
-          groups.push({
-            title: title,
-            modified: tiddler.fields.modified,
-            matches: matches,
-            titleMatched: titleMatched,
-            expanded:
-              $tw.wiki.getTiddlerText(
-                "$:/config/byper/advanced-search/expand-context",
-                "yes",
-              ) === "yes", // Read from config
-          });
-        }
-      });
-
-      // 排序:
-      // 1. 标题匹配优先
-      // 2. 标题匹配时，父/容器节点流排在其子节点之前
-      // 3. 最近修改优先 (TiddlyWiki 的 modified 字段)
-      groups.sort((a, b) => {
-        if (a.titleMatched && !b.titleMatched) return -1;
-        if (!a.titleMatched && b.titleMatched) return 1;
-
-        if (a.titleMatched && b.titleMatched) {
-          const aTiddler = $tw.wiki.getTiddler(a.title);
-          const bTiddler = $tw.wiki.getTiddler(b.title);
-          if (isAncestorOf(a.title, bTiddler)) return -1;
-          if (isAncestorOf(b.title, aTiddler)) return 1;
-        }
-
-        const aModified = modifiedKey(a.modified);
-        const bModified = modifiedKey(b.modified);
-        if (aModified !== bModified) {
-          return aModified < bModified ? 1 : -1;
-        }
-        return a.title.localeCompare(b.title);
-      });
-
-      currentResults = groups;
+      localResults = daisy.searchWiki($tw, keyword);
+      currentResults = localResults.slice();
+      const children = daisy.findChildIndexes($tw.wiki);
 
       if (currentResults.length === 0) {
-        showEmptyState("No matches found");
-        return;
+        showEmptyState(
+          children.length > 0
+            ? "No local matches. Searching subfolder indexes..."
+            : "No matches found",
+        );
+      } else {
+        renderResults();
       }
 
-      renderResults();
+      if (children.length > 0) {
+        daisyDebounceTimer = setTimeout(() => {
+          daisyDebounceTimer = null;
+          if (sequence !== searchSequence) return;
+          startDaisySearch(keyword, children, sequence);
+        }, 300);
+      }
     };
 
     // 智能截取 - 确保关键词在预览可视区域内
@@ -394,9 +395,16 @@ module-type: startup
         contentContainer.appendChild(titleSpan);
         contentContainer.appendChild(metaSpan);
 
+        if (group.remote && group.sourcePath) {
+          const sourceSpan = document.createElement("span");
+          sourceSpan.className = "advanced-search-group-source";
+          sourceSpan.textContent = "from " + group.sourcePath;
+          contentContainer.appendChild(sourceSpan);
+        }
+
         // Header Content Click -> Open
         header.addEventListener("click", (e) => {
-          openTiddlerWithHighlight(group.title, currentKeyword, []);
+          openResultGroup(group, currentKeyword, []);
         });
 
         header.appendChild(iconContainer);
@@ -439,8 +447,8 @@ module-type: startup
 
             item.addEventListener("click", (e) => {
               e.stopPropagation();
-              openTiddlerWithHighlight(
-                group.title,
+              openResultGroup(
+                group,
                 currentKeyword,
                 match.contexts, // Pass contexts!
               );
@@ -864,16 +872,39 @@ module-type: startup
       if (!overlay) {
         createModal();
       }
+      searchSequence += 1;
+      if (daisyDebounceTimer) {
+        clearTimeout(daisyDebounceTimer);
+        daisyDebounceTimer = null;
+      }
+      if (daisyHub) {
+        daisyHub.destroy();
+        daisyHub = null;
+      }
       document.body.appendChild(overlay);
       input.value = "";
       input.focus();
       selection = { groupIndex: -1, matchIndex: -1 };
       currentResults = [];
+      localResults = [];
+      remoteResultsBySource = {};
+      setDaisyStatus("");
       showEmptyState("Type to start searching");
     };
 
     // 关闭弹窗
     const closeModal = () => {
+      if (daisyDebounceTimer) {
+        clearTimeout(daisyDebounceTimer);
+        daisyDebounceTimer = null;
+      }
+      searchSequence += 1;
+      if (daisyHub) {
+        daisyHub.destroy();
+        daisyHub = null;
+      }
+      remoteResultsBySource = {};
+      setDaisyStatus("");
       if (overlay && overlay.parentNode) {
         document.body.removeChild(overlay);
       }
@@ -896,5 +927,13 @@ module-type: startup
       }
     };
     registerMessage();
+
+    // When a parent index loads this index in a hidden iframe, answer its queries.
+    daisy.createResponder({
+      window: window,
+      document: document,
+      findChildren: () => daisy.findChildIndexes($tw.wiki),
+      search: (query) => daisy.searchWiki($tw, query, { compact: true }),
+    });
   };
 })();

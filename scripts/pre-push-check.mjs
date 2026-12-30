@@ -527,6 +527,11 @@ const spawned = [
     args: ['--test', 'scripts/test-folder-crawl.mjs'],
   },
   {
+    name: 'advanced search daisy tests',
+    cmd: 'node',
+    args: ['--test', 'scripts/test-advanced-search-daisy.mjs'],
+  },
+  {
     name: 'structuretable paste tests',
     cmd: 'node',
     args: ['--test', 'scripts/test-structuretable-paste.mjs'],

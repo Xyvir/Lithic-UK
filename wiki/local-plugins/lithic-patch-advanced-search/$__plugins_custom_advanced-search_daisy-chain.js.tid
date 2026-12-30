@@ -1,0 +1,668 @@
+title: $:/plugins/custom/advanced-search/daisy-chain.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/plugins/custom/advanced-search/daisy-chain.js
+type: application/javascript
+module-type: library
+
+Daisy-chain search for the folder-crawl read-only HTML indexes.
+
+A parent index has child `*_search.html` rows with Status "Search index" and a
+relative Path. The parent loads each child into a hidden iframe and talks to it
+with window.postMessage(). The protocol works on file:// because it never reads
+another document's DOM or calls fetch(): the child answers from its own
+TiddlyWiki store and posts plain result objects back. The response is in the
+same group shape the byper advanced-search modal uses, so the parent can merge
+and render child matches beside its own.
+
+Each child can query its own child indexes in the same way, with a depth cap.
+Each group carries a sourcePath relative to the index that answers it; a parent
+prefixes the directory of the child index row, so a click opens the right file.
+The protocol uses three messages:
+  lithic-daisy-ready   child -> parent, once its wiki store is ready
+  lithic-daisy-query   parent -> child, { requestId, query, depth }
+  lithic-daisy-results child -> parent, { requestId, query, sourcePath, groups, done }
+\*/
+(function () {
+  "use strict";
+
+  var DAISY_QUERY = "lithic-daisy-query";
+  var DAISY_RESULTS = "lithic-daisy-results";
+  var DAISY_READY = "lithic-daisy-ready";
+
+  var DEFAULT_MAX_DEPTH = 6;
+  var DEFAULT_CONCURRENCY = 2;
+  var DEFAULT_READY_TIMEOUT = 10000;
+  var DEFAULT_QUERY_TIMEOUT = 15000;
+  var SNIPPET_LENGTH = 400;
+  var MAX_COMPACT_GROUPS = 80;
+  var MAX_COMPACT_MATCHES = 10;
+
+  function splitTerms(keyword) {
+    return String(keyword || "")
+      .trim()
+      .split(/\s+/)
+      .filter(function (term) {
+        return term.length > 0;
+      });
+  }
+
+  function normalizeIndexPath(value) {
+    var path = String(value || "").replace(/\\/g, "/").replace(/^\.\//, "");
+    if (!path) return "";
+    if (path.charAt(0) === "/") return "";
+    if (/^[a-z][a-z0-9+.-]*:/i.test(path)) return "";
+    var parts = path.split("/");
+    for (var i = 0; i < parts.length; i++) {
+      if (!parts[i] || parts[i] === "." || parts[i] === "..") return "";
+    }
+    return parts.join("/");
+  }
+
+  function encodeRelativePath(path) {
+    return String(path || "")
+      .split("/")
+      .map(function (part) {
+        return encodeURIComponent(part);
+      })
+      .join("/");
+  }
+
+  function dirnamePath(path) {
+    var value = String(path || "");
+    var index = value.lastIndexOf("/");
+    return index === -1 ? "" : value.slice(0, index);
+  }
+
+  // A TiddlyWiki hash permalink for a tiddler in another index file.
+  function childResultUrl(sourcePath, title) {
+    return "./" + encodeRelativePath(sourcePath) + "#" + encodeURIComponent(String(title || ""));
+  }
+
+  function clipSnippet(text, terms, maxLength) {
+    var source = String(text || "");
+    if (source.length <= maxLength) return source;
+    var lower = source.toLowerCase();
+    var list = Array.isArray(terms) ? terms : splitTerms(terms);
+    var index = -1;
+    for (var i = 0; i < list.length; i++) {
+      var found = lower.indexOf(String(list[i]).toLowerCase());
+      if (found !== -1 && (index === -1 || found < index)) index = found;
+    }
+    if (index === -1) return source.slice(0, maxLength) + "...";
+    var start = Math.max(0, index - Math.floor(maxLength / 3));
+    var end = Math.min(source.length, start + maxLength);
+    return (
+      (start > 0 ? "..." : "") +
+      source.slice(start, end) +
+      (end < source.length ? "..." : "")
+    );
+  }
+
+  function containsAnyTerm(text, terms) {
+    var lower = String(text || "").toLowerCase();
+    for (var i = 0; i < terms.length; i++) {
+      if (lower.indexOf(String(terms[i]).toLowerCase()) !== -1) return true;
+    }
+    return false;
+  }
+
+  function isAncestorOf(wiki, ancestorTitle, tiddler) {
+    if (!wiki || !tiddler || !tiddler.fields || !tiddler.fields.parent) return false;
+    var parentTitle = tiddler.fields.parent;
+    var guard = 0;
+    while (parentTitle && guard < 100) {
+      if (parentTitle === ancestorTitle) return true;
+      var parentTiddler = wiki.getTiddler(parentTitle);
+      parentTitle =
+        parentTiddler && parentTiddler.fields
+          ? parentTiddler.fields.parent
+          : null;
+      guard++;
+    }
+    return false;
+  }
+
+  function modifiedKey(value) {
+    return value === undefined || value === null ? "" : String(value);
+  }
+
+  function sortGroups(tw, groups) {
+    var wiki = tw && tw.wiki;
+    groups.sort(function (a, b) {
+      if (a.titleMatched && !b.titleMatched) return -1;
+      if (!a.titleMatched && b.titleMatched) return 1;
+
+      if (a.titleMatched && b.titleMatched && wiki) {
+        var aTiddler = wiki.getTiddler(a.title);
+        var bTiddler = wiki.getTiddler(b.title);
+        if (isAncestorOf(wiki, a.title, bTiddler)) return -1;
+        if (isAncestorOf(wiki, b.title, aTiddler)) return 1;
+      }
+
+      var aModified = modifiedKey(a.modified);
+      var bModified = modifiedKey(b.modified);
+      if (aModified !== bModified) {
+        return aModified < bModified ? 1 : -1;
+      }
+      return String(a.title).localeCompare(String(b.title));
+    });
+    return groups;
+  }
+
+  function searchWiki(tw, keyword, options) {
+    options = options || {};
+    var compact = !!options.compact;
+    var terms = splitTerms(keyword);
+    if (terms.length === 0) return [];
+
+    var wiki = tw && tw.wiki;
+    if (!wiki || typeof wiki.each !== "function") return [];
+    var contentTypeInfo = (tw && tw.config && tw.config.contentTypeInfo) || {};
+    var lowerTerms = terms.map(function (term) {
+      return term.toLowerCase();
+    });
+    var groups = [];
+
+    wiki.each(function (tiddler, title) {
+      if (String(title || "").indexOf("$:/") === 0) return;
+      var fields = tiddler && tiddler.fields;
+      if (!fields) return;
+
+      // An image or other binary tiddler stores base64 bitdata in its text,
+      // so only its title may match, never its body.
+      var type = fields.type || "";
+      var typeInfo = contentTypeInfo[type];
+      var isImage = typeof type === "string" && type.indexOf("image/") === 0;
+      var isBinary = !!typeInfo && typeInfo.encoding === "base64";
+      var text = isImage || isBinary ? "" : fields.text || "";
+      var titleLower = String(title || "").toLowerCase();
+      var textLower = text.toLowerCase();
+
+      var titleMatchesTerm = function (term) {
+        return titleLower.indexOf(term) !== -1;
+      };
+      var textMatchesTerm = function (term) {
+        return textLower.indexOf(term) !== -1;
+      };
+      var allTermsFound = lowerTerms.every(function (term) {
+        return titleMatchesTerm(term) || textMatchesTerm(term);
+      });
+      if (!allTermsFound) return;
+
+      var titleMatched = lowerTerms.every(titleMatchesTerm);
+      var matches = [];
+      var blocks = text.split(/\n\n+/);
+      for (var i = 0; i < blocks.length; i++) {
+        if (compact && matches.length >= MAX_COMPACT_MATCHES) break;
+        var blockText = blocks[i];
+        if (containsAnyTerm(blockText, terms)) {
+          var shown = compact
+            ? clipSnippet(blockText, terms, SNIPPET_LENGTH)
+            : blockText;
+          matches.push({
+            type: "content",
+            text: shown,
+            contexts: compact ? [shown] : [blockText]
+          });
+        }
+      }
+
+      if (titleMatched || matches.length > 0) {
+        groups.push({
+          title: title,
+          modified: fields.modified,
+          matches: matches,
+          titleMatched: titleMatched,
+          expanded:
+            wiki.getTiddlerText(
+              "$:/config/byper/advanced-search/expand-context",
+              "yes"
+            ) === "yes"
+        });
+      }
+    });
+
+    sortGroups(tw, groups);
+    if (compact && groups.length > MAX_COMPACT_GROUPS) {
+      groups = groups.slice(0, MAX_COMPACT_GROUPS);
+    }
+    return groups;
+  }
+
+  function findChildIndexes(wiki) {
+    var children = [];
+    var seen = {};
+    if (!wiki || typeof wiki.each !== "function") return children;
+    wiki.each(function (tiddler) {
+      if (!tiddler || !tiddler.fields) return;
+      var fields = tiddler.fields;
+      if (fields.Status !== "Search index") return;
+      var indexPath = normalizeIndexPath(fields.Path);
+      if (!indexPath || seen[indexPath]) return;
+      if (!/\.html?$/i.test(indexPath)) return;
+      seen[indexPath] = true;
+      children.push(indexPath);
+    });
+    children.sort(function (a, b) {
+      return a.localeCompare(b);
+    });
+    return children;
+  }
+
+  function createHub(options) {
+    options = options || {};
+    var win = options.window;
+    var doc = options.document;
+    var findChildren = options.findChildren;
+    if (!win || !doc) {
+      return {
+        start: function () {
+          return false;
+        },
+        cancel: function () {},
+        destroy: function () {}
+      };
+    }
+    var setTimer =
+      options.setTimeout ||
+      function (fn, ms) {
+        return win.setTimeout(fn, ms);
+      };
+    var clearTimer =
+      options.clearTimeout ||
+      function (id) {
+        win.clearTimeout(id);
+      };
+    var concurrency =
+      typeof options.concurrency === "number" && options.concurrency > 0
+        ? options.concurrency
+        : DEFAULT_CONCURRENCY;
+    var readyTimeout =
+      typeof options.readyTimeout === "number"
+        ? options.readyTimeout
+        : DEFAULT_READY_TIMEOUT;
+    var queryTimeout =
+      typeof options.queryTimeout === "number"
+        ? options.queryTimeout
+        : DEFAULT_QUERY_TIMEOUT;
+
+    var frames = {};
+    var loadQueue = [];
+    var loading = 0;
+    var session = null;
+    var sessionSeq = 0;
+    var requestSeq = 0;
+    var destroyed = false;
+
+    function newState(path) {
+      return {
+        path: path,
+        iframe: null,
+        ready: false,
+        failed: false,
+        loadingCounted: false,
+        readyTimer: null,
+        queryTimer: null,
+        activeToken: null,
+        finishedToken: null,
+        requestId: ""
+      };
+    }
+
+    function releaseSlot(state) {
+      if (!state.loadingCounted) return;
+      state.loadingCounted = false;
+      if (loading > 0) loading -= 1;
+      loadNext();
+    }
+
+    function dropFrame(state) {
+      if (state.readyTimer) {
+        clearTimer(state.readyTimer);
+        state.readyTimer = null;
+      }
+      if (state.queryTimer) {
+        clearTimer(state.queryTimer);
+        state.queryTimer = null;
+      }
+      if (state.iframe && state.iframe.parentNode) {
+        try {
+          state.iframe.parentNode.removeChild(state.iframe);
+        } catch (e) {}
+      }
+      state.iframe = null;
+      state.ready = false;
+      releaseSlot(state);
+    }
+
+    function finishChild(state, token) {
+      if (!session || session.id !== token) return;
+      if (state.finishedToken === token) return;
+      state.finishedToken = token;
+      if (state.queryTimer) {
+        clearTimer(state.queryTimer);
+        state.queryTimer = null;
+      }
+      state.activeToken = null;
+      session.pending -= 1;
+      if (session.pending <= 0) {
+        var done = session.onDone;
+        session = null;
+        if (typeof done === "function") done();
+      }
+    }
+
+    function sendQuery(state) {
+      if (!session || destroyed) return;
+      var token = session.id;
+      if (!state.ready || state.failed || !state.iframe || !state.iframe.contentWindow) {
+        finishChild(state, token);
+        return;
+      }
+      state.activeToken = token;
+      state.finishedToken = null;
+      requestSeq += 1;
+      var requestId = "daisy-" + token + "-" + requestSeq;
+      state.requestId = requestId;
+      var query = session.query;
+      var depth = session.depth;
+      state.queryTimer = setTimer(function () {
+        if (!session || session.id !== token || state.requestId !== requestId) return;
+        state.failed = true;
+        dropFrame(state);
+        finishChild(state, token);
+      }, queryTimeout);
+      try {
+        state.iframe.contentWindow.postMessage(
+          {
+            type: DAISY_QUERY,
+            requestId: requestId,
+            query: query,
+            depth: depth
+          },
+          "*"
+        );
+      } catch (e) {
+        state.failed = true;
+        dropFrame(state);
+        finishChild(state, token);
+      }
+    }
+
+    function startLoad(state) {
+      if (destroyed || state.failed || state.ready || state.loadingCounted) return;
+      state.loadingCounted = true;
+      loading += 1;
+      var frame = doc.createElement("iframe");
+      if (frame) {
+        try {
+          frame.style.display = "none";
+          frame.setAttribute("aria-hidden", "true");
+          frame.setAttribute("tabindex", "-1");
+          frame.title = "Subfolder search index: " + state.path;
+          frame.src = "./" + encodeRelativePath(state.path);
+        } catch (e) {}
+      }
+      state.iframe = frame;
+      state.readyTimer = setTimer(function () {
+        if (state.ready || state.failed) return;
+        state.failed = true;
+        dropFrame(state);
+        if (session && state.finishedToken !== session.id) {
+          finishChild(state, session.id);
+        }
+      }, readyTimeout);
+      try {
+        var host = doc.body || doc.documentElement;
+        if (host && frame) host.appendChild(frame);
+      } catch (e) {
+        state.failed = true;
+        dropFrame(state);
+        if (session && state.finishedToken !== session.id) {
+          finishChild(state, session.id);
+        }
+      }
+    }
+
+    function loadNext() {
+      if (destroyed) return;
+      while (loading < concurrency && loadQueue.length > 0) {
+        var state = loadQueue.shift();
+        if (!state || state.failed || state.ready || state.loadingCounted) continue;
+        startLoad(state);
+      }
+    }
+
+    function onWindowMessage(event) {
+      if (destroyed) return;
+      var data = event && event.data;
+      if (!data || typeof data !== "object") return;
+      if (data.type !== DAISY_READY && data.type !== DAISY_RESULTS) return;
+      var state = null;
+      var paths = Object.keys(frames);
+      for (var i = 0; i < paths.length; i++) {
+        var candidate = frames[paths[i]];
+        if (
+          candidate.iframe &&
+          candidate.iframe.contentWindow === event.source
+        ) {
+          state = candidate;
+          break;
+        }
+      }
+      if (!state) return;
+
+      if (data.type === DAISY_READY) {
+        if (state.ready || state.failed) return;
+        state.ready = true;
+        if (state.readyTimer) {
+          clearTimer(state.readyTimer);
+          state.readyTimer = null;
+        }
+        releaseSlot(state);
+        if (
+          session &&
+          state.activeToken !== session.id &&
+          state.finishedToken !== session.id
+        ) {
+          sendQuery(state);
+        }
+        return;
+      }
+
+      if (!session || data.requestId !== state.requestId) return;
+      if (state.activeToken !== session.id || state.finishedToken === session.id) {
+        return;
+      }
+      if (Array.isArray(data.groups) && data.groups.length > 0) {
+        var resolved = state.path;
+        if (data.sourcePath) {
+          var childSource = normalizeIndexPath(data.sourcePath);
+          if (!childSource) return;
+          var baseDir = dirnamePath(state.path);
+          resolved = baseDir ? baseDir + "/" + childSource : childSource;
+        }
+        if (typeof session.onBatch === "function") {
+          session.onBatch(resolved, data.groups);
+        }
+      }
+      if (data.done) finishChild(state, session.id);
+    }
+
+    function cancel() {
+      Object.keys(frames).forEach(function (path) {
+        var state = frames[path];
+        if (state.queryTimer) {
+          clearTimer(state.queryTimer);
+          state.queryTimer = null;
+        }
+        state.activeToken = null;
+        state.requestId = "";
+      });
+      session = null;
+    }
+
+    function start(query, depth, onBatch, onDone) {
+      if (destroyed) return false;
+      cancel();
+      var children = typeof findChildren === "function" ? findChildren() : [];
+      var token = ++sessionSeq;
+      session = {
+        id: token,
+        query: String(query || ""),
+        depth: typeof depth === "number" ? depth : 0,
+        onBatch: onBatch,
+        onDone: onDone,
+        pending: 0
+      };
+      var queued = false;
+      for (var i = 0; i < children.length; i++) {
+        var path = children[i];
+        var state = frames[path];
+        if (state && state.failed) continue;
+        if (!state) {
+          state = newState(path);
+          frames[path] = state;
+          loadQueue.push(state);
+          queued = true;
+        }
+        session.pending += 1;
+        if (state.ready) sendQuery(state);
+      }
+      if (session.pending <= 0) {
+        session = null;
+        return false;
+      }
+      if (queued) loadNext();
+      return true;
+    }
+
+    function destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      win.removeEventListener("message", onWindowMessage, false);
+      Object.keys(frames).forEach(function (path) {
+        var state = frames[path];
+        if (state.readyTimer) clearTimer(state.readyTimer);
+        if (state.queryTimer) clearTimer(state.queryTimer);
+        if (state.iframe && state.iframe.parentNode) {
+          try {
+            state.iframe.parentNode.removeChild(state.iframe);
+          } catch (e) {}
+        }
+        state.iframe = null;
+      });
+      loadQueue.length = 0;
+      loading = 0;
+      session = null;
+    }
+
+    win.addEventListener("message", onWindowMessage, false);
+
+    return {
+      start: start,
+      cancel: cancel,
+      destroy: destroy
+    };
+  }
+
+  function createResponder(options) {
+    options = options || {};
+    var win = options.window;
+    if (!win || !win.parent || win.parent === win) return null;
+    var hub =
+      options.hub ||
+      createHub({
+        window: win,
+        document: options.document,
+        findChildren: options.findChildren,
+        setTimeout: options.setTimeout,
+        clearTimeout: options.clearTimeout,
+        concurrency: options.concurrency,
+        readyTimeout: options.readyTimeout,
+        queryTimeout: options.queryTimeout
+      });
+    var search =
+      options.search ||
+      function () {
+        return [];
+      };
+    var maxDepth =
+      typeof options.maxDepth === "number"
+        ? options.maxDepth
+        : DEFAULT_MAX_DEPTH;
+
+    function send(requestId, query, payload) {
+      try {
+        win.parent.postMessage(
+          Object.assign(
+            { type: DAISY_RESULTS, requestId: requestId, query: query },
+            payload
+          ),
+          "*"
+        );
+      } catch (e) {}
+    }
+
+    function onMessage(event) {
+      if (event.source !== win.parent) return;
+      var data = event.data;
+      if (!data || typeof data !== "object" || data.type !== DAISY_QUERY) return;
+      if (typeof data.query !== "string" || !data.query.trim()) return;
+      var requestId = data.requestId;
+      var depth =
+        typeof data.depth === "number" && isFinite(data.depth) ? data.depth : 0;
+      var query = data.query;
+      var keyword = query.trim();
+      var localGroups = search(keyword);
+      send(requestId, query, {
+        groups: localGroups || [],
+        sourcePath: "",
+        done: false
+      });
+      if (depth < maxDepth) {
+        var started = hub.start(
+          keyword,
+          depth + 1,
+          function (sourcePath, groups) {
+            send(requestId, query, {
+              groups: groups || [],
+              sourcePath: sourcePath,
+              done: false
+            });
+          },
+          function () {
+            send(requestId, query, { groups: [], done: true });
+          }
+        );
+        if (!started) send(requestId, query, { groups: [], done: true });
+      } else {
+        send(requestId, query, { groups: [], done: true });
+      }
+    }
+
+    win.addEventListener("message", onMessage, false);
+    try {
+      win.parent.postMessage({ type: DAISY_READY, version: 1 }, "*");
+    } catch (e) {}
+
+    return {
+      destroy: function () {
+        win.removeEventListener("message", onMessage, false);
+        hub.destroy();
+      }
+    };
+  }
+
+  exports.normalizeIndexPath = normalizeIndexPath;
+  exports.encodeRelativePath = encodeRelativePath;
+  exports.childResultUrl = childResultUrl;
+  exports.sortGroups = sortGroups;
+  exports.searchWiki = searchWiki;
+  exports.findChildIndexes = findChildIndexes;
+  exports.createHub = createHub;
+  exports.createResponder = createResponder;
+})();
