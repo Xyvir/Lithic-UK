@@ -1,8 +1,10 @@
 title: $:/plugins/xyvir/lithic-core/codeblock-term-toolbar
 tags: $:/tags/Lithic/CodeBlockToolbar
 
+<$list filter="[[$:/temp/lithic/is-tauri]get[text]match[yes]]" variable="ignore">
 <$list filter="[<language>match[term]]" variable="ignore">
 	<$button tooltip="Run in PowerShell" class="tc-btn-invisible run-jspython-btn">&gt;_
 		<$action-term code=<<code>> parentTiddler=<<parentTiddler>> />
 	</$button>
+</$list>
 </$list>

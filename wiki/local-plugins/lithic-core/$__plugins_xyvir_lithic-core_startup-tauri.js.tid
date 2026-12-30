@@ -1,0 +1,32 @@
+title: $:/plugins/xyvir/lithic-core/startup-tauri.js
+type: application/javascript
+module-type: startup
+
+/*\
+title: $:/plugins/xyvir/lithic-core/startup-tauri.js
+type: application/javascript
+module-type: startup
+
+Publishes whether this window is the desktop app (`$:/temp/lithic/is-tauri` =
+"yes"/"no") before the first render, so wikitext can hide the buttons that need a
+Tauri command — the `term` run button, for one — where they can do nothing.
+$:/temp keeps it out of saved files. The import handler publishes the same tiddler
+with the same answer, so either may run first.
+\*/
+(function(){
+"use strict";
+
+var codeRunner = require("$:/plugins/xyvir/lithic-core/code-runner.js");
+
+exports.name = "lithic-tauri-flag";
+exports.after = ["load-modules"];
+exports.before = ["startup"];
+exports.synchronous = true;
+
+exports.startup = function() {
+    $tw.wiki.addTiddler({
+        title: "$:/temp/lithic/is-tauri",
+        text: codeRunner.tauriInvoke() ? "yes" : "no"
+    });
+};
+})();

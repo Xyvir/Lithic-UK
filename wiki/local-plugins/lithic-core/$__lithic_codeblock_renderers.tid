@@ -8,4 +8,4 @@ Tag a tiddler `$:/tags/Lithic/CodeBlockRenderer`, give it a `language` field, an
 
 A plugin can add a button to every code block's toolbar by tagging a tiddler `$:/tags/Lithic/CodeBlockToolbar`; each toolbar tiddler is transcluded with `<<code>>`, `<<language>>` and `<<parentTiddler>>` in scope.
 
-The core `term` block is the one such button core ships itself: its `>_` runs the block in PowerShell through the desktop app and writes the output to a child node beside the block, the same way the jspython console does. The result is written through `$:/plugins/xyvir/lithic-core/code-runner.js`, which Ephemeral's run button uses too.
+The core `term` block is the one such button core ships itself: its `>_` appears only in the desktop app (where `$:/temp/lithic/is-tauri` is yes) and runs the block in PowerShell, writing the output to a child node beside the block the same way the jspython console does. The result is written through `$:/plugins/xyvir/lithic-core/code-runner.js`, which Ephemeral's run button uses too.
