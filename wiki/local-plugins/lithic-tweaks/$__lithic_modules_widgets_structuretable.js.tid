@@ -430,9 +430,11 @@ StructureTableWidget.prototype.copyTable = function (format) {
 StructureTableWidget.prototype.getCellDisplayValue = function (attr, value) {
 	if (!value) return "";
 	if (attr.type === "Entry") return schemaLib.maskDisplayValue(attr.mask, value);
+	if (attr.type === "Datetime") return schemaLib.datetimeDisplayValue(attr.mask, value, this.wiki);
 	if (attr.type === "Relation") {
 		var targetAttr = schemaLib.getRelationTarget(this.wiki, this.schemaInfo && this.schemaInfo.schema, this.schemaTitle, attr);
 		if (targetAttr && targetAttr.type === "Entry") return schemaLib.maskDisplayValue(targetAttr.mask, value);
+		if (targetAttr && targetAttr.type === "Datetime") return schemaLib.datetimeDisplayValue(targetAttr.mask, value, this.wiki);
 	}
 	return value;
 };
@@ -451,6 +453,7 @@ StructureTableWidget.prototype.getRowSearchText = function (rowTitle) {
 		if (typeof raw !== "string" || raw === "") continue;
 		var display = this.getCellDisplayValue(attrs[i], raw);
 		if (display) parts.push(display);
+		if (attrs[i].type === "Datetime" && raw !== display) parts.push(raw);
 	}
 	return parts.join("\n");
 };
@@ -489,14 +492,15 @@ StructureTableWidget.prototype.sortRowsByHeader = function (rows) {
 		var raw = tiddler && tiddler.fields && typeof tiddler.fields[attr.name] === "string" ? tiddler.fields[attr.name] : "";
 		var value = this.getCellDisplayValue(attr, raw);
 		var text = typeof value === "string" ? value : "";
-		var trimmed = text.trim();
+		var sortText = attr.type === "Datetime" && raw ? raw : text;
+		var trimmed = sortText.trim();
 		var number = parseSortNumber(trimmed);
 		var group = trimmed === "" ? 2 : (number === null ? 1 : 0);
 		entries.push({
 			title: list[i],
 			index: i,
-			text: text,
-			lower: text.toLowerCase(),
+			text: sortText,
+			lower: sortText.toLowerCase(),
 			number: number,
 			group: group
 		});
@@ -1513,6 +1517,8 @@ StructureTableWidget.prototype.renderCell = function (td, rowTitle, attr) {
 	if (!placeholder && validation.valid) {
 		if (attr.type === "Entry") {
 			this.renderCellLinks(cell, text, rowTitle, attr.name);
+		} else if (attr.type === "Datetime") {
+			this.renderDatetimeCell(cell, rowTitle, attr, value, text);
 		} else if (attr.type === "Relation" && attr.targetSchema && attr.targetSchema !== this.schemaTitle) {
 			isExternalRelationLink = this.renderRelationLink(cell, rowTitle, attr, value, text);
 		}
@@ -1786,6 +1792,24 @@ StructureTableWidget.prototype.appendMarkdownCellLink = function (cell, label, r
 	link.textContent = label.trim() || target;
 	this.bindExternalCellLink(link, rowTitle, attrName);
 	cell.appendChild(link);
+};
+
+StructureTableWidget.prototype.renderDatetimeCell = function (cell, rowTitle, attr, value, displayText) {
+	var kind = schemaLib.datetimeKind(attr.mask);
+	if (kind !== "date" && kind !== "datetime") return false;
+	var journalTitle = schemaLib.journalTitleForDatetime(attr.mask, value, this.wiki);
+	if (!journalTitle || !this.wiki.getTiddler(journalTitle)) return false;
+	var link = this.document.createElement("a");
+	link.className = "tc-tiddlylink tc-tiddlylink-resolves lithic-structure-datetime-link";
+	link.setAttribute("href", "#" + encodeURIComponent(journalTitle));
+	link.title = journalTitle;
+	link.textContent = displayText || value;
+	var self = this;
+	this.bindCellLink(link, rowTitle, attr.name, function () {
+		self.dispatchEvent({type: "tm-navigate", navigateTo: journalTitle});
+	});
+	cell.appendChild(link);
+	return true;
 };
 
 StructureTableWidget.prototype.renderRelationLink = function (cell, rowTitle, attr, value, displayText) {
@@ -2531,6 +2555,10 @@ StructureTableWidget.prototype.writeCellValue = function (rowTitle, attrName, va
 			value = schemaLib.maskEncodeValue(attrs[i].mask, value);
 			break;
 		}
+		if (attrs[i].name === attrName && attrs[i].type === "Datetime") {
+			value = typeof value === "string" ? value.trim() : value;
+			break;
+		}
 	}
 	var fields = {};
 	fields[attrName] = value;
@@ -2755,7 +2783,7 @@ StructureTableWidget.prototype.buildEditor = function (container) {
 			var help = this.document.createElement("span");
 			help.className = "lithic-structureschema-help";
 			help.textContent = "?";
-			help.title = "Entry mask symbols:\n* = any non-whitespace text (one or more characters)\n# = digit (0-9)\n#* = digits or decimals (periods allowed)\n? = any character\n?* = any characters (one or more)\n$ = symbol\n$* = symbols (one or more)\n@ = letter (accents allowed)\n@* = letters (one or more)\n~ = token separator (cannot be escaped)\nUse \\ to escape a special character.\nLeave the mask blank to accept any input.";
+			help.title = "Entry mask symbols:\n* = any non-whitespace text (one or more characters)\n# = digit (0-9)\n#* = digits or decimals (periods allowed)\n? = any character\n?* = any characters (one or more)\n$ = symbol\n$* = symbols (one or more)\n@ = letter (accents allowed)\n@* = letters (one or more)\n~ = token separator (cannot be escaped)\nUse \\ to escape a special character.\nLeave the mask blank to accept any input.\nDatetime columns pick a kind in the mask drop-down instead of a mask.";
 			help.setAttribute("aria-label", help.title);
 			th.appendChild(this.document.createTextNode(" "));
 			th.appendChild(help);
@@ -2943,6 +2971,16 @@ StructureTableWidget.prototype.buildCell = function (td, index, attr, field) {
 			cell.title = schemaLib.validationHint(choiceError, attr);
 		}
 	}
+	if (field === "mask" && attr.type === "Datetime") {
+		var kindLabel = schemaLib.datetimeKindLabel(attr.mask);
+		if (kindLabel) {
+			cell.textContent = kindLabel;
+		} else {
+			cell.textContent = "Choose kind";
+			cell.className += " lithic-structure-placeholder lithic-structure-invalid";
+			cell.title = schemaLib.validationHint("Unknown datetime kind", attr);
+		}
+	}
 	cell.addEventListener("click", function () {
 		self.startEditing(index, field);
 	});
@@ -2971,7 +3009,7 @@ StructureTableWidget.prototype.buildCellEditor = function (td, index, attr, fiel
 	if (field === "type") {
 		var select = this.document.createElement("select");
 		select.className = "tc-edit-texteditor lithic-structure-select";
-		var types = ["Entry", "Choice", "Relation"];
+		var types = ["Entry", "Choice", "Datetime", "Relation"];
 		for (var t = 0; t < types.length; t++) {
 			var option = this.document.createElement("option");
 			option.value = types[t];
@@ -2979,16 +3017,18 @@ StructureTableWidget.prototype.buildCellEditor = function (td, index, attr, fiel
 			select.appendChild(option);
 		}
 		select.value = attr.type;
-		select.addEventListener("change", function () {
+		var applyType = function () {
 			attr.type = select.value;
-		});
+			if (attr.type === "Datetime" && !schemaLib.datetimeKind(attr.mask)) attr.mask = "date";
+		};
+		select.addEventListener("change", applyType);
 		select.addEventListener("keydown", function (event) {
 			if (event.keyCode === 27) {
 				event.preventDefault();
 				self.cancelEditing();
 			} else if (event.keyCode === 13) {
 				event.preventDefault();
-				attr.type = select.value;
+				applyType();
 				self.moveNextCell(index, "type");
 			}
 		});
@@ -2997,6 +3037,38 @@ StructureTableWidget.prototype.buildCellEditor = function (td, index, attr, fiel
 		});
 		td.appendChild(select);
 		this._focusNode = select;
+		return;
+	}
+
+	if (attr.type === "Datetime" && field === "mask") {
+		var kindSelect = this.document.createElement("select");
+		kindSelect.className = "tc-edit-texteditor lithic-structure-select";
+		var kinds = schemaLib.datetimeKinds();
+		for (var k = 0; k < kinds.length; k++) {
+			var kindOption = this.document.createElement("option");
+			kindOption.value = kinds[k];
+			kindOption.textContent = schemaLib.datetimeKindLabel(kinds[k]);
+			kindSelect.appendChild(kindOption);
+		}
+		kindSelect.value = schemaLib.datetimeKind(attr.mask) || "date";
+		kindSelect.addEventListener("change", function () {
+			attr.mask = kindSelect.value;
+		});
+		kindSelect.addEventListener("keydown", function (event) {
+			if (event.keyCode === 27) {
+				event.preventDefault();
+				self.cancelEditing();
+			} else if (event.keyCode === 13) {
+				event.preventDefault();
+				attr.mask = kindSelect.value;
+				self.moveNextCell(index, "mask");
+			}
+		});
+		kindSelect.addEventListener("blur", function () {
+			self.scheduleBlurCommit(index, field);
+		});
+		td.appendChild(kindSelect);
+		this._focusNode = kindSelect;
 		return;
 	}
 
@@ -3015,6 +3087,8 @@ StructureTableWidget.prototype.buildCellEditor = function (td, index, attr, fiel
 		input.placeholder = "Value1; Value2 or {{list tiddler}}";
 	} else if (attr.type === "Entry") {
 		input.placeholder = "Optional mask (blank = any text)";
+	} else if (attr.type === "Datetime") {
+		input.placeholder = schemaLib.datetimePlaceholder(attr.mask);
 	} else {
 		input.placeholder = "(###) ###-####";
 	}
@@ -3091,7 +3165,7 @@ StructureTableWidget.prototype.commitSchema = function () {
 	for (var i = 0; i < this.schemaAttributes.length; i++) {
 		var attr = this.schemaAttributes[i];
 		var name = (attr.name || "").trim();
-		var type = attr.type === "Choice" || attr.type === "Entry" || attr.type === "Relation" ? attr.type : "Entry";
+		var type = attr.type === "Choice" || attr.type === "Entry" || attr.type === "Datetime" || attr.type === "Relation" ? attr.type : "Entry";
 		var mask = attr.mask || "";
 		var targetSchema = type === "Relation" ? schemaLib.relationTargetSchema(attr) : "";
 		if (!name) {
@@ -3123,6 +3197,10 @@ StructureTableWidget.prototype.commitSchema = function () {
 				var maskErr = schemaLib.maskError(mask);
 				if (maskErr) errors.push("Entry attribute \"" + (name || ("#" + (i + 1))) + "\": " + maskErr);
 			}
+		} else if (type === "Datetime") {
+			var kind = schemaLib.datetimeKind(mask);
+			if (!kind) errors.push("Datetime attribute \"" + (name || ("#" + (i + 1))) + "\" needs a kind: date, monthday, datetime, or time.");
+			mask = kind || mask.trim();
 		} else if (type === "Relation") {
 			mask = mask.trim();
 		} else {

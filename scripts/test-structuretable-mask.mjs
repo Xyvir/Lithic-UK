@@ -341,3 +341,57 @@ test('cell saves encode tokenized mask values as bracketed TW title lists', () =
   assert.equal(widget.writeCellValue('Row1', 'Name', 'Tyler~37'), true);
   assert.equal(wiki.getTiddler('Row1').fields.Name, '[[Tyler]] [[37]]');
 });
+
+test('Datetime masks select a kind and validate canonical date and time values', () => {
+  const { lib } = loadSchema();
+  const attr = (mask) => ({ type: 'Datetime', name: 'When', mask });
+  assert.deepEqual(plain(lib.datetimeKinds()), ['date', 'monthday', 'datetime', 'time']);
+  assert.equal(lib.datetimeKind('date'), 'date');
+  assert.equal(lib.datetimeKind(' DATE '), 'date');
+  assert.equal(lib.datetimeKind('bogus'), '');
+  assert.equal(lib.datetimeKindLabel('monthday'), 'Date (no year)');
+  assert.equal(lib.datetimePlaceholder('datetime'), 'YYYY-MM-DDTHH:mm');
+
+  assert.equal(lib.validateValue(attr('date'), '2024-02-29').valid, true);
+  assert.equal(lib.validateValue(attr('date'), '2026-02-29').valid, false);
+  assert.equal(lib.validateValue(attr('date'), '2026-02-30').valid, false);
+  assert.equal(lib.validateValue(attr('date'), '2026-13-01').valid, false);
+  assert.equal(lib.validateValue(attr('date'), '26-08-17').valid, false);
+
+  assert.equal(lib.validateValue(attr('monthday'), '--08-17').valid, true);
+  assert.equal(lib.validateValue(attr('monthday'), '--02-29').valid, true);
+  assert.equal(lib.validateValue(attr('monthday'), '--02-30').valid, false);
+  assert.equal(lib.validateValue(attr('monthday'), '2026-08-17').valid, false);
+
+  assert.equal(lib.validateValue(attr('datetime'), '2026-08-17T14:30').valid, true);
+  assert.equal(lib.validateValue(attr('datetime'), '2026-08-17T14:30:45').valid, true);
+  assert.equal(lib.validateValue(attr('datetime'), '2026-08-17T24:00').valid, false);
+  assert.equal(lib.validateValue(attr('datetime'), '2026-08-17 14:30').valid, false);
+
+  assert.equal(lib.validateValue(attr('time'), '14:30').valid, true);
+  assert.equal(lib.validateValue(attr('time'), '00:00').valid, true);
+  assert.equal(lib.validateValue(attr('time'), '24:00').valid, false);
+  assert.equal(lib.validateValue(attr('time'), '14:60').valid, false);
+  assert.equal(lib.validateValue(attr('time'), '14:30:45').valid, false);
+
+  assert.deepEqual(plain(lib.validateValue(attr('bogus'), '2026-08-17')), { valid: false, reason: 'Unknown datetime kind' });
+  assert.equal(lib.datetimeDisplayValue('date', '2026-08-17'), '2026-08-17');
+  assert.equal(lib.journalTitleForDatetime('date', '2026-08-17'), '');
+  const parsed = lib.parseSchemaText(JSON.stringify({ attributes: [{ type: 'Datetime', name: 'When', mask: 'date' }] }));
+  assert.equal(parsed.attributes[0].type, 'Datetime');
+  assert.equal(parsed.attributes[0].mask, 'date');
+});
+
+test('schema save stores a Datetime kind in the mask and rejects a missing kind', () => {
+  const { wiki, widget } = setupWidget({ attrs: [{ type: 'Datetime', name: 'When', mask: 'date' }] });
+  widget.schemaAttributes = [{ type: 'Datetime', name: 'When', mask: 'date', targetSchema: '', originalName: 'When' }];
+  assert.equal(widget.commitSchema(), true);
+  const saved = JSON.parse(wiki.getTiddler(SCHEMA_TITLE).fields.text).attributes[0];
+  assert.equal(saved.type, 'Datetime');
+  assert.equal(saved.mask, 'date');
+
+  const bad = setupWidget({ attrs: [{ type: 'Datetime', name: 'When', mask: 'Thursday' }] });
+  bad.widget.schemaAttributes = [{ type: 'Datetime', name: 'When', mask: 'Thursday', targetSchema: '', originalName: 'When' }];
+  assert.equal(bad.widget.commitSchema(), false);
+  assert.match(bad.widget.statusMessage, /needs a kind/);
+});

@@ -722,6 +722,142 @@ function getRelationMatches(wiki, schema, schemaTitle, attr, value, excludeRowTi
 	return matches;
 }
 
+var DATETIME_KINDS = ["date", "monthday", "datetime", "time"];
+var DATETIME_KIND_LABELS = {
+	date: "Date",
+	monthday: "Date (no year)",
+	datetime: "Date and time",
+	time: "Time"
+};
+var DATETIME_PLACEHOLDERS = {
+	date: "YYYY-MM-DD",
+	monthday: "--MM-DD",
+	datetime: "YYYY-MM-DDTHH:mm",
+	time: "HH:mm"
+};
+
+function datetimeKinds() {
+	return DATETIME_KINDS.slice();
+}
+
+function datetimeKind(mask) {
+	var kind = typeof mask === "string" ? mask.trim().toLowerCase() : "";
+	return DATETIME_KINDS.indexOf(kind) === -1 ? "" : kind;
+}
+
+function datetimeKindLabel(mask) {
+	var kind = datetimeKind(mask);
+	return kind ? DATETIME_KIND_LABELS[kind] : "";
+}
+
+function datetimePlaceholder(mask) {
+	var kind = datetimeKind(mask);
+	return kind ? DATETIME_PLACEHOLDERS[kind] : "YYYY-MM-DD";
+}
+
+function padDatetimePart(value, length) {
+	var text = String(value);
+	while (text.length < length) text = "0" + text;
+	return text;
+}
+
+function datetimeDaysInMonth(year, month) {
+	return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function parseDatetimeValue(kind, value) {
+	if (typeof value !== "string") return null;
+	var m;
+	if (kind === "date" || kind === "datetime") {
+		m = (kind === "date" ? /^(\d{4})-(\d{2})-(\d{2})$/ : /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/).exec(value);
+		if (!m) return null;
+		var year = parseInt(m[1], 10);
+		var month = parseInt(m[2], 10);
+		var day = parseInt(m[3], 10);
+		if (month < 1 || month > 12 || day < 1 || day > datetimeDaysInMonth(year, month)) return null;
+		if (kind === "date") return {year: year, month: month, day: day};
+		var hour = parseInt(m[4], 10);
+		var minute = parseInt(m[5], 10);
+		var second = m[6] === undefined ? undefined : parseInt(m[6], 10);
+		if (hour > 23 || minute > 59 || (second !== undefined && second > 59)) return null;
+		return {year: year, month: month, day: day, hour: hour, minute: minute, second: second};
+	}
+	if (kind === "monthday") {
+		m = /^--(\d{2})-(\d{2})$/.exec(value);
+		if (!m) return null;
+		var mdMonth = parseInt(m[1], 10);
+		var mdDay = parseInt(m[2], 10);
+		if (mdMonth < 1 || mdMonth > 12 || mdDay < 1) return null;
+		var maxDay = mdMonth === 2 ? 29 : datetimeDaysInMonth(2000, mdMonth);
+		if (mdDay > maxDay) return null;
+		return {month: mdMonth, day: mdDay};
+	}
+	if (kind === "time") {
+		m = /^(\d{2}):(\d{2})$/.exec(value);
+		if (!m) return null;
+		var timeHour = parseInt(m[1], 10);
+		var timeMinute = parseInt(m[2], 10);
+		if (timeHour > 23 || timeMinute > 59) return null;
+		return {hour: timeHour, minute: timeMinute};
+	}
+	return null;
+}
+
+function journalTitleFormat(wiki) {
+	var format = "";
+	try {
+		if (wiki && typeof wiki.getTiddlerText === "function") format = wiki.getTiddlerText("$:/config/NewJournal/Title", "") || "";
+	} catch (e) {}
+	if (!format) {
+		try {
+			if (typeof $tw !== "undefined" && $tw.wiki && typeof $tw.wiki.getTiddlerText === "function") {
+				format = $tw.wiki.getTiddlerText("$:/config/NewJournal/Title", "") || "";
+			}
+		} catch (e) {}
+	}
+	return format || "YYYY MM DD";
+}
+
+function formatDateForDatetime(dateObject, format) {
+	try {
+		if (typeof $tw !== "undefined" && $tw.utils && typeof $tw.utils.formatDateString === "function") {
+			return $tw.utils.formatDateString(dateObject, format);
+		}
+	} catch (e) {}
+	return "";
+}
+
+function datetimeDisplayValue(mask, value, wiki) {
+	var kind = datetimeKind(mask);
+	if (!kind || typeof value !== "string" || !value) return value;
+	var parts = parseDatetimeValue(kind, value);
+	if (!parts) return value;
+	var format = journalTitleFormat(wiki);
+	if (kind === "time") return value;
+	if (kind === "date") {
+		var dateLabel = formatDateForDatetime(new Date(parts.year, parts.month - 1, parts.day), format);
+		return dateLabel || value;
+	}
+	if (kind === "monthday") {
+		var monthDayLabel = formatDateForDatetime(new Date(2000, parts.month - 1, parts.day), format);
+		if (!monthDayLabel) return value;
+		monthDayLabel = monthDayLabel.replace(/\b2000\b/g, "").replace(/\s+/g, " ").replace(/^[\s,/-]+|[\s,/-]+$/g, "");
+		return monthDayLabel || value;
+	}
+	var datePart = formatDateForDatetime(new Date(parts.year, parts.month - 1, parts.day), format) || value.slice(0, 10);
+	var timePart = padDatetimePart(parts.hour, 2) + ":" + padDatetimePart(parts.minute, 2) + (parts.second !== undefined ? ":" + padDatetimePart(parts.second, 2) : "");
+	return datePart + " " + timePart;
+}
+
+function journalTitleForDatetime(mask, value, wiki) {
+	var kind = datetimeKind(mask);
+	if (kind !== "date" && kind !== "datetime") return "";
+	var parts = parseDatetimeValue(kind, value);
+	if (!parts) return "";
+	var format = journalTitleFormat(wiki);
+	return formatDateForDatetime(new Date(parts.year, parts.month - 1, parts.day), format);
+}
+
 function validateValue(attr, value, context) {
 	if (!hasVisibleChar(value)) {
 		return attr && attr.optional ? {valid: true} : {valid: false, reason: "Blank value"};
@@ -737,6 +873,16 @@ function validateValue(attr, value, context) {
 		var resolvedChoices = resolveChoices(context && context.wiki, attr.mask);
 		if (resolvedChoices.error) return {valid: false, reason: resolvedChoices.error};
 		if (resolvedChoices.choices.indexOf(value) === -1) return {valid: false, reason: "Not an allowed choice"};
+		return {valid: true};
+	}
+	if (attr.type === "Datetime") {
+		var dtKind = datetimeKind(attr.mask);
+		if (!dtKind) return {valid: false, reason: "Unknown datetime kind"};
+		if (!parseDatetimeValue(dtKind, value)) {
+			if (dtKind === "date" || dtKind === "monthday") return {valid: false, reason: "Invalid date"};
+			if (dtKind === "datetime") return {valid: false, reason: "Invalid date and time"};
+			return {valid: false, reason: "Invalid time"};
+		}
 		return {valid: true};
 	}
 	if (attr.type === "Relation") {
@@ -784,6 +930,10 @@ function validationHint(reason, attr) {
 		return "Value does not match the column mask" + maskPart + ": change the value to match the required format to fix this warning.";
 	}
 	if (text === "Not an allowed choice") return "Not an allowed choice: pick one of the column's choices to fix this warning.";
+	if (text === "Unknown datetime kind") return "Unknown date or time kind: edit the schema and pick Date, Date (no year), Date and time, or Time for this column.";
+	if (text === "Invalid date") return "Invalid date: enter a real calendar date in YYYY-MM-DD form (or --MM-DD for a date without a year) to fix this warning.";
+	if (text === "Invalid date and time") return "Invalid date and time: enter YYYY-MM-DDTHH:mm with a real date and 24-hour time to fix this warning.";
+	if (text === "Invalid time") return "Invalid time: enter a 24-hour time in HH:mm form to fix this warning.";
 	if (text === "No matching row") return "Parent does not exist: double check the spelling or create a matching parent to fix this warning.";
 	if (text === "Mask is empty.") return "Mask is empty: edit the schema and add a mask for this column to fix this warning.";
 	if (text === "Each token needs a mask.") return "Mask has an empty token: add a mask to each token separated by ~ in the schema to fix this warning.";
@@ -801,7 +951,7 @@ function validationHint(reason, attr) {
 	if (/^Target attribute \"[^\"]+\" was not found/.test(text)) return "Parent target column does not exist: check the spelling or create that column in the target schema to fix this warning.";
 	if (text === "Cannot target itself") return "Parent target cannot be the same column: choose a different target column in the schema to fix this warning.";
 	if (/^Target attribute \"[^\"]+\" is a Parent$/.test(text)) return "Parent target column is itself a Parent: choose an Entry or Choice column as the target to fix this warning.";
-	if (text === "Unknown attribute type") return "Unknown column type: set the column type to Entry, Choice, or Parent in the schema to fix this warning.";
+	if (text === "Unknown attribute type") return "Unknown column type: set the column type to Entry, Choice, Datetime, or Parent in the schema to fix this warning.";
 	if (text === "Unknown schema") return "Unknown schema: choose a valid schema for this row to fix this warning.";
 	return text + ": check the value and schema to fix this warning.";
 }
@@ -813,7 +963,7 @@ function parseSchemaText(text) {
 		var attributes = [];
 		for (var i = 0; i < data.attributes.length; i++) {
 			var raw = data.attributes[i] || {};
-			var type = raw.type === "Choice" || raw.type === "Entry" || raw.type === "Relation" ? raw.type : "Entry";
+			var type = raw.type === "Choice" || raw.type === "Entry" || raw.type === "Datetime" || raw.type === "Relation" ? raw.type : "Entry";
 			attributes.push({
 				type: type,
 				name: typeof raw.name === "string" ? raw.name : "",
@@ -1667,6 +1817,13 @@ exports.relationTargetError = relationTargetError;
 exports.getRelationTarget = getRelationTarget;
 exports.getRelationValues = getRelationValues;
 exports.getRelationMatches = getRelationMatches;
+exports.datetimeKinds = datetimeKinds;
+exports.datetimeKind = datetimeKind;
+exports.datetimeKindLabel = datetimeKindLabel;
+exports.datetimePlaceholder = datetimePlaceholder;
+exports.parseDatetimeValue = parseDatetimeValue;
+exports.datetimeDisplayValue = datetimeDisplayValue;
+exports.journalTitleForDatetime = journalTitleForDatetime;
 exports.validateValue = validateValue;
 exports.validationHint = validationHint;
 exports.validateRow = validateRow;
