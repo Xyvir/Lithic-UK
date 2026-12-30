@@ -4,6 +4,6 @@ title: $:/lithic/config/PublishFilterPatch
 \define publishFilter()
 -[prefix[$:/state/]!prefix[$:/state/sq/streams/visibility/]]
 -[prefix[$:/temp/]]
--[prefix[$:/info/]] -[[$:/status/UserName]]
+-[prefix[$:/info/]]
 -[[$:/StoryList]] [subfilter{$:/lithic/config/FoldedStateFilter}] [subfilter{$:/lithic/config/StructureTableStateFilter}]
 \end

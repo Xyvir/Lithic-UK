@@ -12,7 +12,7 @@
     tauriInvoke,
     tauriListen
   } from './file-bridge';
-  import { opensInstanceInBrowser, readMachineIdentity, type PlatformCapabilities } from './platform-capabilities';
+  import { opensInstanceInBrowser, type PlatformCapabilities } from './platform-capabilities';
   import { backupGate, orphanPill, orphanDownloadNote, type OrphanDownloadState } from './orphan-download';
   import {
     isScratchFileName,
@@ -3404,7 +3404,6 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
         delete (window as any).__LITHIC_FILE_HANDLE__;
       }
     }
-    const userIdentity = await readMachineIdentity(mode);
     if (isHtmlMonolith) {
       // HTML monoliths are complete wiki pages. Serve them as-is, with an
       // HTML-mode saver injected that writes the page back (legacy parity).
@@ -3415,7 +3414,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
       stageBeat?.stage('wiki', safeName);
       await bootLegacyHtml(contents, safeName, path, indexDbOnly, shimToken, {
         __LITHIC_LAUNCHER_MODE__: mode
-      }, userIdentity);
+      });
       // The mount replaced this document, and `document.open` took its listeners with it: the
       // handed-content ask is armed again on the document that is now showing.
       armHandedWatch();
@@ -3449,7 +3448,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     await bootLegacyWiki(handoff, [...pendingImports, ...extraTiddlers], {
       __EPHEMERAL_MODE__: mode === 'self-host' ? 'self-host' : 'paper-light',
       __LITHIC_LAUNCHER_MODE__: mode
-    }, { driftedFromHead, scratchMode, remote, browserOnly: indexDbOnly, shimToken, openBoardFor, userIdentity });
+    }, { driftedFromHead, scratchMode, remote, browserOnly: indexDbOnly, shimToken, openBoardFor });
     // Same as the monolith branch above: the engine booted in place, so the handed-content ask is
     // armed again on the document it wrote.
     armHandedWatch();
@@ -3479,7 +3478,7 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
         { name: crawlIndexName(folder), path, text: '', unwritten: true },
         [],
         { __LITHIC_CRAWL__: JSON.stringify({ folder: crawlFolderName(folder), path: folder }) },
-        { isHtmlMode: true, userIdentity: await readMachineIdentity(mode) }
+        { isHtmlMode: true }
       );
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -5826,8 +5825,6 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     ], {
       __EPHEMERAL_MODE__: mode === 'self-host' ? 'self-host' : 'paper-light',
       __LITHIC_LAUNCHER_MODE__: mode
-    }, {
-      userIdentity: await readMachineIdentity(mode)
     });
   }
 

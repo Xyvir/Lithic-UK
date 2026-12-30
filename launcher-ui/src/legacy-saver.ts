@@ -120,10 +120,6 @@ export const LITHIC_INJECTED_EXCLUSIONS =
  * part of the document. The same name is subtracted in the wiki's own save filters, so both
  * halves of a mount agree (`$:/core/save/all` and the two exporters).
  *
- * `$:/status/UserName` is the desktop's machine identity, injected at every Tauri mount for
- * implicit author tracking; it belongs to the machine, not the document, so a save drops it
- * (the same exclusion is in the wiki's save filters and exporters).
- *
  * `$:/state` is view state and stays out, with three carve-outs. Streams keeps each node's
  * collapsed flag in `$:/state/sq/streams/visibility/<node title>`, a story-river tiddler
  * keeps its folded flag in `$:/state/folded/<title>`, and each StructureTable keeps its
@@ -135,7 +131,7 @@ export const LITHIC_INJECTED_EXCLUSIONS =
  * and `$:/lithic/config/PublishFilterPatch`.
  */
 export const LITHIC_BASE_FILTER =
-  `[all[tiddlers]!is[system]] [all[tiddlers]is[system]!prefix[$:/core]!prefix[$:/themes]!prefix[$:/temp]!prefix[$:/state]!prefix[$:/HistoryList]] [all[tiddlers]prefix[$:/state/sq/streams/visibility/]] [subfilter{$:/lithic/config/FoldedStateFilter}] [subfilter{$:/lithic/config/StructureTableStateFilter}] [is[shadow]] -[prefix[$:/boot/]] -[[$:/isEncrypted]] -[[$:/library/sjcl.js]] -[[$:/status/RequireReloadDueToPluginChange]] -[[$:/status/UserName]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/config/PageControlButtons/Visibility/$:/core/ui/Buttons/new-journal]] -[[$:/lithic/startup/webdav-utils.js]] ${LITHIC_INJECTED_EXCLUSIONS}`;
+  `[all[tiddlers]!is[system]] [all[tiddlers]is[system]!prefix[$:/core]!prefix[$:/themes]!prefix[$:/temp]!prefix[$:/state]!prefix[$:/HistoryList]] [all[tiddlers]prefix[$:/state/sq/streams/visibility/]] [subfilter{$:/lithic/config/FoldedStateFilter}] [subfilter{$:/lithic/config/StructureTableStateFilter}] [is[shadow]] -[prefix[$:/boot/]] -[[$:/isEncrypted]] -[[$:/library/sjcl.js]] -[[$:/status/RequireReloadDueToPluginChange]] -[[$:/StoryList]] -[[$:/layout]] -[[$:/config/PageControlButtons/Visibility/$:/core/ui/Buttons/new-journal]] -[[$:/lithic/startup/webdav-utils.js]] ${LITHIC_INJECTED_EXCLUSIONS}`;
 
 /**
  * The filter a save runs over the wiki: what is the user's document and what is the base's.

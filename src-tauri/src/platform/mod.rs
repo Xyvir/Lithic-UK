@@ -417,73 +417,7 @@ pub fn references_not_paths() -> bool {
     }
 }
 
-/// The identity of the person at this desktop, for TiddlyWiki's implicit author fields.
-///
-/// `pcname/username`, with `@domain` appended when the account belongs to a domain rather
-/// than to the machine itself. The desktop only: a phone has no login name or PC name to
-/// report, and `None` means the launcher leaves TiddlyWiki's own Username setting alone.
-/// The launcher injects this as `$:/status/UserName` at every mount and excludes that
-/// tiddler from every save, so the value belongs to the machine running the app and never
-/// travels inside a document.
-pub fn machine_identity() -> Option<String> {
-    match current() {
-        #[cfg(windows)]
-        Os::Windows => windows::machine_identity(),
-        #[cfg(not(windows))]
-        Os::Windows => None,
-        Os::Linux => linux::machine_identity(),
-        Os::Macos => macos::machine_identity(),
-        Os::Android | Os::Other => None,
-    }
-}
 
-/// Build the identity string from its parts. `domain` is the account's domain, if it has one.
-///
-/// Split out so the shape is one function with one test, rather than three platform modules
-/// each spelling the separators again.
-pub fn format_identity(pcname: &str, username: &str, domain: Option<&str>) -> Option<String> {
-    let username = username.trim();
-    if username.is_empty() {
-        return None;
-    }
-    let user = match domain.map(str::trim).filter(|domain| !domain.is_empty()) {
-        Some(domain) => format!("{username}@{domain}"),
-        None => username.to_string(),
-    };
-    let pcname = pcname.trim();
-    if pcname.is_empty() {
-        Some(user)
-    } else {
-        Some(format!("{pcname}/{user}"))
-    }
-}
-
-/// Read a non-empty environment variable, trimmed.
-pub(super) fn env_nonempty(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-/// The desktop Unix identity (Linux and macOS): login name from the environment and the
-/// host name from the platform's own `hostname` command, falling back to `HOSTNAME`.
-///
-/// A domain account is a Windows notion for this feature, so no domain is appended here.
-pub(super) fn unix_identity() -> Option<String> {
-    let username = ["USER", "LOGNAME"]
-        .iter()
-        .find_map(|name| env_nonempty(name))?;
-    let pcname = std::process::Command::new("hostname")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
-        .filter(|name| !name.is_empty())
-        .or_else(|| env_nonempty("HOSTNAME"))
-        .unwrap_or_default();
-    format_identity(&pcname, &username, None)
-}
 
 fn install_supported(os: Os, package_managed: bool) -> bool {
     matches!(os, Os::Windows | Os::Linux) && !package_managed
@@ -1212,35 +1146,6 @@ mod tests {
             Os::Linux,
             &Placement { image: None, flatpak: false, snap: false, roots: vec![PathBuf::from("/usr")] }
         ));
-    }
-
-    /// The identity shape: `pcname/username`, with `@domain` only when the account has a
-    /// domain of its own. Whitespace is trimmed, and a missing user is no identity at all.
-    #[test]
-    fn the_identity_is_the_machine_and_user_with_an_optional_domain() {
-        assert_eq!(
-            format_identity("DESKTOP-1", "alice", None).as_deref(),
-            Some("DESKTOP-1/alice")
-        );
-        assert_eq!(
-            format_identity("DESKTOP-1", "alice", Some("EXAMPLE")).as_deref(),
-            Some("DESKTOP-1/alice@EXAMPLE")
-        );
-        assert_eq!(
-            format_identity(" DESKTOP-1 ", " alice ", Some(" EXAMPLE ")).as_deref(),
-            Some("DESKTOP-1/alice@EXAMPLE")
-        );
-        assert_eq!(
-            format_identity("DESKTOP-1", "alice", Some("   ")).as_deref(),
-            Some("DESKTOP-1/alice"),
-            "a blank domain is no domain"
-        );
-        assert_eq!(
-            format_identity("", "alice", None).as_deref(),
-            Some("alice"),
-            "a machine that cannot be named still leaves the user"
-        );
-        assert_eq!(format_identity("DESKTOP-1", "   ", Some("EXAMPLE")), None);
     }
 
     /// The rule every platform's flash-browser search shares: the first candidate that is

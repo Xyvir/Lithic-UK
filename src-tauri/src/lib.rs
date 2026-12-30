@@ -554,15 +554,6 @@ fn platform_capabilities() -> platform::Capabilities {
     platform::capabilities()
 }
 
-/// The desktop machine's identity (`pcname/username`, with `@domain` for a domain account),
-/// which the launcher injects as TiddlyWiki's user name at every mount so core writes the
-/// `creator` and `modifier` fields. `None` where the platform has no answer (Android), or
-/// where the login name cannot be read.
-#[tauri::command]
-fn machine_identity() -> Option<String> {
-    platform::machine_identity()
-}
-
 /// The result of one run through a local Ephemeral tray, in the same `stdout` / `stderr`
 /// shape the REST runner returns so the plugin's output handling is shared.
 #[derive(serde::Serialize)]
@@ -4333,7 +4324,6 @@ pub fn run() {
             install_monolith,
             install_status,
             platform_capabilities,
-            machine_identity,
             local_ephemeral_status,
             local_ephemeral_run,
             take_deep_link,

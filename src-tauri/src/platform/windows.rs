@@ -975,66 +975,6 @@ pub fn make_launchable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The Windows identity for implicit author tracking.
-///
-/// `USERDOMAIN` is the account's domain, which on a local account is the computer's own
-/// name. So a domain suffix is added only when `USERDOMAIN` differs from `COMPUTERNAME`,
-/// meaning the account belongs to a domain; `USERDNSDOMAIN` is preferred for that suffix
-/// when Windows sets it, and `USERDOMAIN` is the fallback. A domain-joined machine used
-/// with a local account therefore gets the plain `pcname/username` form.
-pub fn machine_identity() -> Option<String> {
-    identity_from(
-        &super::env_nonempty("USERNAME").unwrap_or_default(),
-        &super::env_nonempty("COMPUTERNAME").unwrap_or_default(),
-        &super::env_nonempty("USERDOMAIN").unwrap_or_default(),
-        &super::env_nonempty("USERDNSDOMAIN").unwrap_or_default(),
-    )
-}
-
-/// Decide the identity from Windows' environment values, split out so the domain rule can
-/// be tested for a domain account, a local account on a domain-joined machine, and neither.
-fn identity_from(username: &str, computer: &str, user_domain: &str, dns_domain: &str) -> Option<String> {
-    let pcname = computer.trim();
-    let user_domain = user_domain.trim();
-    let domain = if !user_domain.is_empty() && !user_domain.eq_ignore_ascii_case(pcname) {
-        let dns_domain = dns_domain.trim();
-        Some(if dns_domain.is_empty() { user_domain } else { dns_domain })
-    } else {
-        None
-    };
-    super::format_identity(pcname, username, domain)
-}
-
-#[cfg(test)]
-mod identity_tests {
-    use super::*;
-
-    #[test]
-    fn a_domain_account_adds_its_domain_and_a_local_account_does_not() {
-        assert_eq!(
-            identity_from("alice", "PC1", "CORP", "corp.example").as_deref(),
-            Some("PC1/alice@corp.example"),
-            "the DNS domain is preferred when Windows supplies one"
-        );
-        assert_eq!(
-            identity_from("alice", "PC1", "CORP", "").as_deref(),
-            Some("PC1/alice@CORP"),
-            "the NetBIOS domain is the fallback"
-        );
-        assert_eq!(
-            identity_from("alice", "PC1", "PC1", "corp.example").as_deref(),
-            Some("PC1/alice"),
-            "a local account on a domain-joined machine has no account domain to add"
-        );
-        assert_eq!(
-            identity_from("alice", "PC1", "pc1", "").as_deref(),
-            Some("PC1/alice"),
-            "the computer-name comparison folds case"
-        );
-        assert_eq!(identity_from("", "PC1", "CORP", "corp.example"), None);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

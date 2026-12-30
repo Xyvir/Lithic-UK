@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { opensInstanceInBrowser, readMachineIdentity, readPlatformCapabilities } from './platform-capabilities.ts';
+import { opensInstanceInBrowser, readPlatformCapabilities } from './platform-capabilities.ts';
 
 /**
  * Run with a Tauri bridge in place, and take it away again.
@@ -77,43 +77,6 @@ test('every page with no process behind it is never asked', async () => {
   // And a page with no bridge at all, which is the state the global is back in here,
   // answers the same way rather than throwing on a missing API.
   assert.equal(await readPlatformCapabilities('tauri'), null);
-});
-
-test('the desktop reports its machine identity, and other pages report none', async () => {
-  const asked: string[] = [];
-  await withBridge(
-    async (command) => {
-      asked.push(command);
-      return 'PC1/alice@EXAMPLE';
-    },
-    async () => {
-      assert.equal(await readMachineIdentity('tauri'), 'PC1/alice@EXAMPLE');
-      assert.deepEqual(asked, ['machine_identity']);
-      for (const mode of ['webapp', 'self-host'] as const) {
-        assert.equal(await readMachineIdentity(mode), null);
-      }
-      assert.deepEqual(asked, ['machine_identity'], 'a browser page has no machine identity to ask for');
-    }
-  );
-});
-
-test('a missing or empty machine identity is no identity at all', async () => {
-  for (const answer of [null, '', '   ']) {
-    await withBridge(
-      async () => answer,
-      async () => {
-        assert.equal(await readMachineIdentity('tauri'), null);
-      }
-    );
-  }
-  await withBridge(
-    async () => {
-      throw new Error('command missing');
-    },
-    async () => {
-      assert.equal(await readMachineIdentity('tauri'), null);
-    }
-  );
 });
 
 test('a bridge that refuses reads as no answer rather than as a refusal', async () => {

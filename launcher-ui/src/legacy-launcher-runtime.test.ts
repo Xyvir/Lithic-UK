@@ -86,35 +86,6 @@ test('buildEngineHtml injects a $:/SiteTitle placeholder before boot', () => {
   assert.equal(siteTitle[siteTitle.length - 1].text, 'My Notes', 'the blank-lith filename placeholder should win');
 });
 
-// The Tauri desktop passes the machine identity down as a mount option; the engine injects it as
-// TiddlyWiki's user name so core stamps creator/modifier on edits. It is appended last so an old
-// file that still carries its own copy cannot win, and no identity option injects nothing so a
-// browser or self-host page keeps TiddlyWiki's own Username setting.
-test('buildEngineHtml injects the desktop identity as the user name', () => {
-  const html = buildEngineHtml(ENGINE_STUB, { name: 'x.lith', text: '' }, [], {}, {
-    userIdentity: 'PC1/alice@EXAMPLE'
-  });
-  const users = readStore(html).filter((tiddler) => tiddler.title === '$:/status/UserName');
-  assert.equal(users.length, 1, 'the identity tiddler is injected once');
-  assert.equal(users[0].text, 'PC1/alice@EXAMPLE');
-
-  const oldCopy = buildEngineHtml(
-    ENGINE_STUB,
-    { name: 'x.lith', text: 'title: $:/status/UserName\n\nPC1/old' },
-    [],
-    {},
-    { userIdentity: 'PC2/bob' }
-  );
-  const winning = readStore(oldCopy).filter((tiddler) => tiddler.title === '$:/status/UserName');
-  assert.equal(winning[winning.length - 1].text, 'PC2/bob', 'the current machine wins over the file copy');
-
-  const browser = buildEngineHtml(ENGINE_STUB, { name: 'x.lith', text: '' });
-  assert.ok(
-    !readStore(browser).some((tiddler) => tiddler.title === '$:/status/UserName'),
-    'no identity option leaves the core setting alone'
-  );
-});
-
 test('buildEngineHtml no longer pre-hydrates the today journal', () => {
   const html = buildEngineHtml(ENGINE_STUB, { name: 'x.lith', text: '' });
   const titles = readStore(html).map((tiddler) => tiddler.title);
@@ -884,33 +855,6 @@ test('an HTML monolith carries the launcher mode global so it opens for editing'
     globals.document = original.document;
   }
   assert.match(written, /window\["__LITHIC_LAUNCHER_MODE__"\] = "tauri";/);
-});
-
-// An HTML monolith has its own tiddler store rather than the engine's, so the identity is injected
-// into that store before the saved page boots.
-test('an HTML monolith receives the desktop identity as the user name', () => {
-  let written = '';
-  const globals = globalThis as unknown as { sessionStorage: unknown; document: unknown };
-  const original = { sessionStorage: globals.sessionStorage, document: globals.document };
-  globals.sessionStorage = { setItem: () => {}, getItem: () => null, removeItem: () => {} };
-  globals.document = { open() {}, write(html: string) { written += html; }, close() {} };
-  try {
-    bootLegacyHtml(
-      '<html><head></head><body><script class="tiddlywiki-tiddler-store" type="application/json">[]</script></body></html>',
-      'page.html',
-      'C:/docs/page.html',
-      false,
-      null,
-      {},
-      'PC1/alice'
-    );
-  } finally {
-    globals.sessionStorage = original.sessionStorage;
-    globals.document = original.document;
-  }
-  const users = readStore(written).filter((tiddler) => tiddler.title === '$:/status/UserName');
-  assert.equal(users.length, 1);
-  assert.equal(users[0].text, 'PC1/alice');
 });
 
 test('a read-only remote mount claims no lock and installs no saver', () => {

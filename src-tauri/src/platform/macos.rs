@@ -34,11 +34,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The macOS identity: login name and host name, with no domain suffix.
-pub fn machine_identity() -> Option<String> {
-    super::unix_identity()
-}
-
 /// The browsers that can flash a board, as the bundles macOS installs them into.
 ///
 /// One name is enough for each because all three bundles name their executable after themselves.
