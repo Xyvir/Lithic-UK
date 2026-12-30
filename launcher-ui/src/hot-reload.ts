@@ -318,6 +318,7 @@ function applyExternal(text) {
   var local = snapshotWiki(tw.wiki, hooks.filter());
   var result = mergeState(hr.base || {}, local, disk);
   var changed = 0;
+  var modifiers = {};
   for (var i = 0; i < result.actions.length; i++) {
     var action = result.actions[i];
     if (action.type === "delete") {
@@ -330,6 +331,7 @@ function applyExternal(text) {
     try {
       tw.wiki.addTiddler(new tw.Tiddler(fields));
       changed++;
+      if (typeof fields.modifier === "string" && fields.modifier) modifiers[fields.modifier] = true;
     } catch (e) {}
   }
   hr.base = disk;
@@ -337,7 +339,14 @@ function applyExternal(text) {
   if (result.conflicts.length) {
     showNotice("Hot reload kept your local version of " + result.conflicts.length + " tiddler(s) that also changed on disk.", true);
   } else if (changed > 0) {
-    showNotice("Hot reloaded " + changed + " tiddler(s) from disk.", false);
+    var modifierNames = [];
+    for (var modifier in modifiers) if (hasOwn(modifiers, modifier)) modifierNames.push(modifier);
+    modifierNames.sort();
+    var modifierNote = "";
+    if (modifierNames.length) {
+      modifierNote = (modifierNames.length === 1 ? " Modifier: " : " Modifiers: ") + modifierNames.join(", ") + ".";
+    }
+    showNotice("Hot reloaded " + changed + " tiddler(s) from disk." + modifierNote, false);
   }
 }
 
