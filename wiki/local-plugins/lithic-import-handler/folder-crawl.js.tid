@@ -71,12 +71,14 @@ var SOURCE_TITLE = "$:/lithic/folder-crawl/source";
 // The file schema the crawled rows use. Rows carry it in `structure-schema`, belong to the
 // Search table in `structure-table`, and put the extracted text in their own body.
 var SCHEMA_TITLE = "$:/lithic/schemas/directory";
+// Older saved indexes used this title before the schema became Directory.
+var LEGACY_SCHEMA_TITLES = ["$:/lithic/schemas/folder-crawl-file"];
 var SCHEMA_DESCRIPTION = "Directory";
 var FOLDER_STATUS = "Folder";
 var DEADEND_TAG = "Deadend";
 var DEADEND_FIELD = "lithic-crawl-deadend";
 var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed", "Search index", FOLDER_STATUS];
-var ROW_BODY_STUB = "{{" + SCHEMA_TITLE + "!!row-body}}";
+var ROW_BODY_STUB = '<$transclude tiddler="' + SCHEMA_TITLE + '" field="row-body"/>';
 var ROW_BODY_WIKITEXT = '<$parentgraph root=<<currentTiddler>> walk="up" direction="BT"/>';
 var SCHEMA_ATTRIBUTES = [
     { type: "Entry", name: "File", mask: "" },
@@ -340,6 +342,14 @@ function uniqueTitle(relative, taken) {
 // them in stream-list, so the old stream fields are kept in memory to be put back on the
 // rebuilt row or Deadend tiddler of the same title. A deleted file's row is not rebuilt, which
 // leaves its notes hanging as orphans.
+function isCrawlSchemaTitle(title) {
+    if (title === SCHEMA_TITLE) return true;
+    for (var i = 0; i < LEGACY_SCHEMA_TITLES.length; i++) {
+        if (title === LEGACY_SCHEMA_TITLES[i]) return true;
+    }
+    return false;
+}
+
 function clearCrawlRows() {
     var streams = {};
     var canFilter = typeof $tw.wiki.filterTiddlers === "function";
@@ -350,7 +360,7 @@ function clearCrawlRows() {
         var title = titles[i];
         var tiddler = $tw.wiki.getTiddler(title);
         var fields = tiddler && tiddler.fields;
-        if (!fields || fields["structure-schema"] !== SCHEMA_TITLE) continue;
+        if (!fields || !isCrawlSchemaTitle(fields["structure-schema"])) continue;
         if (fields["stream-list"]) {
             streams[title] = {
                 streamList: fields["stream-list"],
@@ -566,7 +576,7 @@ function savedSource() {
     }
     var indexPath = typeof window !== "undefined" ? window.__LITHIC_LITH_PATH__ : "";
     if (!indexPath || !isIndexFileName(indexPath)) return null;
-    if (!$tw.wiki.tiddlerExists(SCHEMA_TITLE)) return null;
+    if (!$tw.wiki.tiddlerExists(SCHEMA_TITLE) && !LEGACY_SCHEMA_TITLES.some(function(title) { return $tw.wiki.tiddlerExists(title); })) return null;
     var folderPath = parentFolder(indexPath);
     if (!folderPath) return null;
     var folder = $tw.wiki.getTiddlerText("$:/SiteTitle") || baseName(folderPath);
@@ -627,7 +637,12 @@ async function runCrawl(folder, folderPath, updating) {
     // The folder listed: refresh the owned schema on an update, remove the old crawled rows
     // and crawl everything fresh. The child notes are separate tiddlers, so only the row stream
     // fields are remembered to reconnect the notes of a file or folder that still exists.
-    if (updating) addSchemaTiddler();
+    if (updating) {
+        addSchemaTiddler();
+        for (var legacyIndex = 0; legacyIndex < LEGACY_SCHEMA_TITLES.length; legacyIndex++) {
+            if ($tw.wiki.tiddlerExists(LEGACY_SCHEMA_TITLES[legacyIndex])) $tw.wiki.deleteTiddler(LEGACY_SCHEMA_TITLES[legacyIndex]);
+        }
+    }
     var streams = updating ? clearCrawlRows() : null;
 
     var files = (listing && listing.files) || [];

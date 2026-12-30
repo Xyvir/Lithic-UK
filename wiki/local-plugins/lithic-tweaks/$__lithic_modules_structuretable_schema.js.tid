@@ -912,7 +912,9 @@ function ensureSchema(wiki, ref) {
 }
 
 function rowBodyStub(schemaTitle) {
-	return "{{" + (schemaTitle || "") + "!!row-body}}";
+	// The widget form keeps currentTiddler set to the row; the {{...}} shorthand switches it to the schema.
+	var title = String(schemaTitle || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+	return '<$transclude tiddler="' + title + '" field="row-body"/>';
 }
 
 function saveSchema(wiki, title, description, attributes, body) {

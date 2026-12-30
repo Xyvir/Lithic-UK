@@ -24,7 +24,7 @@ const plant3dFixtureDir = path.join(repoRoot, 'scripts/fixtures/plant3d');
 const fixtureManifestPath = path.join(repoRoot, 'scripts/fixtures/crawl-manifest.json');
 
 const SCHEMA_TITLE = '$:/lithic/schemas/directory';
-const ROW_BODY_STUB = `{{${SCHEMA_TITLE}!!row-body}}`;
+const ROW_BODY_STUB = `<$transclude tiddler="${SCHEMA_TITLE}" field="row-body"/>`;
 const withRowBody = (text) => (text ? `${ROW_BODY_STUB}\n\n${text}` : ROW_BODY_STUB);
 
 /** The module body of a `.js.tid`: everything after its plain-text header. */
@@ -824,6 +824,7 @@ test('opening a saved crawl index in the app refreshes it in place and keeps str
     { title: '$:/SiteTitle', text: 'team' },
     { title: 'Search', type: 'text/vnd.tiddlywiki', text: 'custom search page' },
     { title: SCHEMA_TITLE, description: 'Directory', tags: ['$:/tags/StructureSchema'], type: 'application/json', text: '{"attributes":[]}' },
+    { title: '$:/lithic/schemas/folder-crawl-file', description: 'Directory', tags: ['$:/tags/StructureSchema'], type: 'application/json', text: '{"attributes":[]}', 'row-body': 'old body' },
     { title: '$:/lithic/folder-crawl/status-text', text: 'Indexed 2 files.' },
     { title: '$:/lithic/folder-crawl/source', folder: 'team', path: folderPath },
     {
@@ -863,6 +864,15 @@ test('opening a saved crawl index in the app refreshes it in place and keeps str
       Status: 'Indexed',
       text: 'gone words',
       'stream-list': '[[Gone note]]'
+    },
+    {
+      title: 'legacy-only.txt',
+      tags: ['File', 'ext/txt'],
+      'structure-schema': '$:/lithic/schemas/folder-crawl-file',
+      'structure-table': 'Search',
+      File: 'legacy-only.txt',
+      Status: 'Indexed',
+      text: '{{$:/lithic/schemas/folder-crawl-file!!row-body}}'
     },
     { title: 'Gone note', parent: 'gone.txt', text: 'note on a gone file' },
     {
@@ -916,6 +926,8 @@ test('opening a saved crawl index in the app refreshes it in place and keeps str
   assert.equal(broken.Size, '9');
 
   assert.equal(crawl.tiddlers.has('gone.txt'), false, 'the row of a vanished file is gone');
+  assert.equal(crawl.tiddlers.has('legacy-only.txt'), false, 'a row from the old crawl schema is cleared on refresh');
+  assert.equal(crawl.tiddlers.has('$:/lithic/schemas/folder-crawl-file'), false, 'the old crawl schema is removed on refresh');
   assert.deepEqual(
     crawl.tiddler('Gone note'),
     { title: 'Gone note', parent: 'gone.txt', text: 'note on a gone file' },

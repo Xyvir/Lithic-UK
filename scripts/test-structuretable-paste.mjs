@@ -113,6 +113,7 @@ const ATTRS = [
   { type: 'Entry', name: 'Extra', mask: '' },
 ];
 const SCHEMA_TITLE = '$:/lithic/schemas/table-test';
+const ROW_BODY_STUB = '<$transclude tiddler="$:/lithic/schemas/table-test" field="row-body"/>';
 const TABLE_TITLE = 'Table';
 const ROW_TITLE_PATTERN = /^Table-[1-9A-HJ-NP-Za-km-z]{2}$/;
 
@@ -242,7 +243,8 @@ test('new rows always get a markdown body transcluding the schema row-body field
   const blankTitle = blankSetup.widget.createRow();
   assert.match(blankTitle, ROW_TITLE_PATTERN);
   assert.equal(blankSetup.wiki.getTiddler(blankTitle).fields.type, 'text/markdown');
-  assert.equal(blankSetup.wiki.getTiddler(blankTitle).fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
+  assert.equal(blankSetup.wiki.getTiddler(blankTitle).fields.text, ROW_BODY_STUB);
+  assert.ok(!ROW_BODY_STUB.startsWith('{{'), 'the row body transclusion keeps currentTiddler as the row');
 
   const pasteSetup = setupWidget({ schemaBody: '' });
   pasteSetup.widget.importClipboardRows([['First', 'one', 'extra']], null);
@@ -251,7 +253,7 @@ test('new rows always get a markdown body transcluding the schema row-body field
   assert.match(pastedTitles[0], ROW_TITLE_PATTERN);
   const pasted = pasteSetup.wiki.getTiddler(pastedTitles[0]);
   assert.equal(pasted.fields.type, 'text/markdown');
-  assert.equal(pasted.fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
+  assert.equal(pasted.fields.text, ROW_BODY_STUB);
 });
 
 test('importClipboardRows appends rows after existing rows instead of sorting new titles to the top', () => {
@@ -274,7 +276,7 @@ test('importClipboardRows appends rows after existing rows instead of sorting ne
   assert.notEqual(rows[2], rows[3]);
   assert.equal(wiki.getTiddler(rows[2]).fields.Label, 'C');
   assert.equal(wiki.getTiddler(rows[2]).fields.Note, 'n1');
-  assert.equal(wiki.getTiddler(rows[2]).fields.text, '{{$:/lithic/schemas/table-test!!row-body}}');
+  assert.equal(wiki.getTiddler(rows[2]).fields.text, ROW_BODY_STUB);
   assert.equal(wiki.getTiddler(rows[2]).fields.type, 'text/markdown');
   assert.deepEqual(plain(wiki.getTiddler(rows[2]).fields.tags), [TABLE_TITLE]);
   assert.equal(wiki.getTiddler(rows[2]).fields['structure-table'], TABLE_TITLE);

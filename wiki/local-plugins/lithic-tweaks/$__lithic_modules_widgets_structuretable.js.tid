@@ -2691,7 +2691,7 @@ StructureTableWidget.prototype.buildBodyEditor = function (container) {
 	bodyWrap.appendChild(label);
 	var hint = this.document.createElement("div");
 	hint.className = "lithic-structureschema-body-hint";
-	hint.textContent = "Wikitext that every row transcludes; edit a row to add notes or replace it.";
+	hint.textContent = "Wikitext that every row transcludes; currentTiddler is the row. Edit a row to add notes or replace it.";
 	bodyWrap.appendChild(hint);
 	var holder = this.document.createElement("div");
 	holder.className = "lithic-structureschema-body-editor";
