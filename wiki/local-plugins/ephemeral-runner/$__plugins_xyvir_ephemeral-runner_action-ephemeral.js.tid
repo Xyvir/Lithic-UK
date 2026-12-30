@@ -16,6 +16,9 @@ var Widget = require("$:/core/modules/widgets/widget.js").widget;
 // The same detector the startup module publishes to wikitext, so where the code runs
 // and what the settings row claims never drift apart.
 var ephemeralMode = require("$:/plugins/xyvir/ephemeral-runner/mode.js");
+// The core result helper (also behind the `term` block's run button), so an Ephemeral
+// run and a PowerShell run write their output into the lit the same way.
+var codeRunner = require("$:/plugins/xyvir/lithic-core/code-runner.js");
 
 async function _resolveEphemeralEndpoint() {
     if (ephemeralMode.detectMode() !== "paper-light") {
@@ -129,24 +132,18 @@ class ActionEphemeralWidget extends Widget {
             if (data.stderr && data.stderr.trim()) {
                 console.warn("Ephemeral API Stderr:", data.stderr);
             }
-              if (data.stdout && data.stdout.trim()) {
-                const childTitle = $tw.wiki.generateNewTitle(this.parentTiddler + "/stdout");
-                
+            // The result is a child node of the lit, written through the same core helper
+            // the `term` block uses, so a run looks the same whichever runner made it.
+            if (data.stdout && data.stdout.trim()) {
                 if (data.artifact_ext) {
                     const ext = data.artifact_ext.toLowerCase();
                     if (ext === ".svg") {
-                        $tw.wiki.addTiddler(new $tw.Tiddler({
-                            title: childTitle,
-                            text: data.stdout,
-                            type: "image/svg+xml",
-                            parent: this.parentTiddler,
-                            "stream-type": "default"
-                        }));
-                        this.appendToStream(this.parentTiddler, childTitle);
+                        codeRunner.addResult(this.parentTiddler, "/stdout", data.stdout, "image/svg+xml");
                     } else if (ext.match(/^.(png|jpe?g|webp|gif)$/)) {
                         const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : ext === ".gif" ? "image/gif" : "image/jpeg";
                         const dataUri = "data:" + mime + ";base64," + data.stdout.trim();
-                        
+                        const parentTiddler = this.parentTiddler;
+
                         const img = new Image();
                         img.onload = () => {
                             const payload = this.generateWhiteboardData([{
@@ -155,56 +152,28 @@ class ActionEphemeralWidget extends Widget {
                                 width: img.width,
                                 height: img.height
                             }]);
-                            
-                            const wbTitle = $tw.wiki.generateNewTitle(this.parentTiddler + "/artifact-wb");
-                            
+
+                            const wbTitle = $tw.wiki.generateNewTitle(parentTiddler + "/artifact-wb");
+
                             $tw.wiki.addTiddler(new $tw.Tiddler({
                                 title: wbTitle,
                                 text: JSON.stringify(payload),
                                 type: "application/tldr"
                             }));
-                            
-                            $tw.wiki.addTiddler(new $tw.Tiddler({
-                                title: childTitle,
-                                text: "<<wb-image \"[[" + wbTitle + "]]\" \"80%\">>",
-                                type: "text/vnd.tiddlywiki",
-                                parent: this.parentTiddler,
-                                "stream-type": "default"
-                            }));
-                            this.appendToStream(this.parentTiddler, childTitle);
+
+                            codeRunner.addResult(parentTiddler, "/stdout", "<<wb-image \"[[" + wbTitle + "]]\" \"80%\">>", "text/vnd.tiddlywiki");
                         };
                         img.src = dataUri;
                     } else if (ext === ".csv") {
-                        $tw.wiki.addTiddler(new $tw.Tiddler({
-                            title: childTitle,
-                            text: data.stdout,
-                            type: "text/csv",
-                            parent: this.parentTiddler,
-                            "stream-type": "default"
-                        }));
-                        this.appendToStream(this.parentTiddler, childTitle);
+                        codeRunner.addResult(this.parentTiddler, "/stdout", data.stdout, "text/csv");
                     } else {
-                        $tw.wiki.addTiddler(new $tw.Tiddler({
-                            title: childTitle,
-                            text: data.stdout,
-                            type: "text/plain",
-                            parent: this.parentTiddler,
-                            "stream-type": "default"
-                        }));
-                        this.appendToStream(this.parentTiddler, childTitle);
+                        codeRunner.addResult(this.parentTiddler, "/stdout", data.stdout, "text/plain");
                     }
                 } else {
-                    $tw.wiki.addTiddler(new $tw.Tiddler({
-                        title: childTitle,
-                        text: data.stdout,
-                        type: "text/x-markdown",
-                        parent: this.parentTiddler,
-                        "stream-type": "default"
-                    }));
-                    this.appendToStream(this.parentTiddler, childTitle);
+                    codeRunner.addResult(this.parentTiddler, "/stdout", data.stdout, "text/x-markdown");
                 }
             }
-            
+
             if (data.artifact_file && (!data.artifact_ext || data.artifact_ext === ".zip")) {
                 const artifactUrl = '/sync/ephemeral/' + encodeURIComponent(data.artifact_file);
                 const a = document.createElement("a");
@@ -217,29 +186,12 @@ class ActionEphemeralWidget extends Widget {
             
         } catch (e) {
             console.error("Ephemeral API Error:", e);
-            const errTitle = $tw.wiki.generateNewTitle(this.parentTiddler + "/error");
-            $tw.wiki.addTiddler(new $tw.Tiddler({
-                title: errTitle,
-                text: "❌ **Ephemeral API Error:**\n\n\`\`\`\n" + e.toString() + "\n\`\`\`",
-                type: "text/x-markdown",
-                parent: this.parentTiddler,
-                "stream-type": "default"
-            }));
-            this.appendToStream(this.parentTiddler, errTitle);
+            codeRunner.reportError(this.parentTiddler, "Ephemeral API Error", e.toString());
         } finally {
             if (btn) btn.classList.remove("ephemeral-running");
         }
         
         return true;
-    }
-    
-    appendToStream(parentTitle, childTitle) {
-        var parent = $tw.wiki.getTiddler(parentTitle);
-        var list = parent ? ($tw.utils.parseStringArray(parent.fields["stream-list"]) || []) : [];
-        if (!list.includes(childTitle)) {
-            list.push(childTitle);
-            $tw.wiki.addTiddler(new $tw.Tiddler(parent, {"stream-list": $tw.utils.stringifyList(list)}));
-        }
     }
     
     generateUUID() {

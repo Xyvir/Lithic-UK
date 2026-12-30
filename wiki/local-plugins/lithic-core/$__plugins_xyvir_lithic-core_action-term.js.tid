@@ -1,0 +1,79 @@
+title: $:/plugins/xyvir/lithic-core/action-term.js
+type: application/javascript
+module-type: widget
+
+/*\
+title: $:/plugins/xyvir/lithic-core/action-term.js
+type: application/javascript
+module-type: widget
+
+Action widget behind the run button on a `term` code block. The block's script is
+sent to PowerShell by the desktop app (the `run_term` command) and what it writes is
+added to the lit as a child node, the way jspython's console and Ephemeral's stdout
+are.
+\*/
+(function(){
+"use strict";
+
+var Widget = require("$:/core/modules/widgets/widget.js").widget;
+var codeRunner = require("$:/plugins/xyvir/lithic-core/code-runner.js");
+
+class ActionTermWidget extends Widget {
+    render(parent, nextSibling) {
+        this.computeAttributes();
+        this.execute();
+    }
+    execute() {
+        this.code = this.getAttribute("code");
+        this.parentTiddler = this.getAttribute("parentTiddler") || this.getVariable("currentTiddler");
+    }
+    refresh(changedTiddlers) {
+        var changedAttributes = this.computeAttributes();
+        if (changedAttributes.code || changedAttributes.parentTiddler) {
+            this.refreshSelf();
+            return true;
+        }
+        return this.refreshChildren(changedTiddlers);
+    }
+
+    async invokeAction(triggeringWidget, event) {
+        if (!this.code) return true;
+        var btn = null;
+        if (event && event.target) {
+            btn = typeof event.target.closest === "function" ? event.target.closest(".run-jspython-btn") : null;
+            if (!btn && event.target.classList && event.target.classList.contains("run-jspython-btn")) btn = event.target;
+            if (btn) btn.classList.add("code-run-busy");
+        }
+        try {
+            var invoke = codeRunner.tauriInvoke();
+            if (!invoke) {
+                throw new Error("PowerShell blocks run in the Lithic desktop app only");
+            }
+            var result = await invoke("run_term", { script: String(this.code), timeoutSecs: 120 });
+            var stdout = String((result && result.stdout) || "").replace(/\s+$/, "");
+            var stderr = String((result && result.stderr) || "").replace(/\s+$/, "");
+            var exitCode = result && typeof result.exit_code === "number" ? result.exit_code : 0;
+            var body = stdout;
+            if (stderr) {
+                body += (body ? "\n" : "") + stderr;
+            }
+            if (!body) {
+                body = "(no output)";
+            }
+            var text = "```\n" + body + "\n```";
+            if (exitCode !== 0) {
+                text = "❌ **PowerShell exited with code " + exitCode + "**\n\n" + text;
+            }
+            codeRunner.addResult(this.parentTiddler, "/stdout", text, "text/x-markdown");
+        } catch (e) {
+            console.error("Terminal run error:", e);
+            codeRunner.reportError(this.parentTiddler, "PowerShell Error", String((e && e.message) || e));
+        } finally {
+            if (btn) btn.classList.remove("code-run-busy");
+        }
+        return true;
+    }
+}
+
+exports["action-term"] = ActionTermWidget;
+})();

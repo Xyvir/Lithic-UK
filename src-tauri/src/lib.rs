@@ -554,6 +554,120 @@ fn platform_capabilities() -> platform::Capabilities {
     platform::capabilities()
 }
 
+/// The result of one `term` code block run: what PowerShell wrote to each stream and
+/// the exit status it ended with.
+#[derive(serde::Serialize)]
+struct TermResult {
+    stdout: String,
+    stderr: String,
+    exit_code: i32,
+}
+
+/// The PowerShell executables to try, in order: Windows PowerShell (present on every
+/// Windows machine), then PowerShell 7 (`pwsh`, the name the Linux and macOS packages
+/// install). Whichever starts is used; failing to start either is the error, so one
+/// implementation serves every platform without a branch.
+const TERM_SHELLS: [&str; 2] = ["powershell.exe", "pwsh"];
+
+/// Run a `term` code block's script in PowerShell and return what it wrote.
+///
+/// The script arrives on stdin (`-Command -`) with no profile and no interactive prompts,
+/// so the desktop app shows a result instead of a PowerShell banner and the script never
+/// appears on a command line. A UTF-8 output encoding is set first, so non-ASCII output
+/// arrives intact. The run is bounded by `timeout_secs` (default 120, clamped to 5-600);
+/// a script that outlives it is killed and the block shows an error instead of a hang.
+#[tauri::command]
+fn run_term(script: String, timeout_secs: Option<u64>) -> Result<TermResult, String> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let timeout = Duration::from_secs(timeout_secs.unwrap_or(120).clamp(5, 600));
+    // The encoding lines come before the user's own script so its output is UTF-8.
+    let input = format!(
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n$OutputEncoding = [System.Text.UTF8Encoding]::new($false)\n{}",
+        script
+    );
+
+    let mut child = None;
+    let mut last_error = String::new();
+    for shell in TERM_SHELLS {
+        match Command::new(shell)
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(spawned) => {
+                child = Some(spawned);
+                break;
+            }
+            Err(error) => last_error = format!("{}: {}", shell, error),
+        }
+    }
+    let mut child = child.ok_or_else(|| format!("Could not start PowerShell ({})", last_error))?;
+
+    // The script is written on its own thread and the two output pipes are drained on
+    // theirs, so a script that prints a lot while still being sent cannot fill a pipe
+    // buffer and deadlock against the writer.
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Failed to open the PowerShell stdin pipe".to_string())?;
+    let writer = std::thread::spawn(move || {
+        let _ = stdin.write_all(input.as_bytes());
+        // Dropping stdin here closes the pipe: PowerShell sees EOF and runs the script.
+    });
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stdout_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(pipe) = stderr_pipe.as_mut() {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = writer.join();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
+                    return Err(format!(
+                        "PowerShell did not finish within {}s and was stopped",
+                        timeout.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => return Err(format!("Could not wait for PowerShell: {}", error)),
+        }
+    };
+
+    let _ = writer.join();
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok(TermResult {
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        exit_code: status.code().unwrap_or(-1),
+    })
+}
+
 /// The board this app was asked to open, if it was asked, and only once.
 ///
 /// A tap in a board's sign-in window hands this app a `lithic://` address, which the phone's own
@@ -4210,6 +4324,7 @@ pub fn run() {
             install_monolith,
             install_status,
             platform_capabilities,
+            run_term,
             take_deep_link,
             take_shared_text,
             take_open_document,
@@ -4787,6 +4902,25 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A `term` block's script runs in PowerShell and its output and exit status come
+    /// back: the path the desktop app's run button uses.
+    #[cfg(windows)]
+    #[test]
+    fn a_term_block_runs_in_powershell_and_returns_its_output() {
+        let ok = run_term("Write-Output 'hello from term'".to_string(), Some(30)).unwrap();
+        assert_eq!(ok.exit_code, 0);
+        assert_eq!(ok.stdout.trim(), "hello from term");
+
+        let failed = run_term(
+            "Write-Output 'before'; Write-Error 'bad thing'; exit 3".to_string(),
+            Some(30),
+        )
+        .unwrap();
+        assert_eq!(failed.exit_code, 3);
+        assert_eq!(failed.stdout.trim(), "before");
+        assert!(failed.stderr.contains("bad thing"));
     }
 
     /// A bare repo standing in for GitHub, seeded with `files`.

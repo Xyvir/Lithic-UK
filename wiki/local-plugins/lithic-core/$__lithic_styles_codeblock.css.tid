@@ -27,3 +27,7 @@ div.wilk-copy-code-button > button.run-jspython-btn:hover {
 	fill: <<colour tiddler-controls-foreground-hover>>;
 	color: <<colour tiddler-controls-foreground-hover>>;
 }
+/* A run button whose job is still going: dimmed until the result node arrives. */
+div.wilk-copy-code-button > button.run-jspython-btn.code-run-busy {
+	opacity: 0.5;
+}

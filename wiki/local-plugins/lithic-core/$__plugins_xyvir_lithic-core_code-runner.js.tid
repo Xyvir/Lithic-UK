@@ -1,0 +1,77 @@
+title: $:/plugins/xyvir/lithic-core/code-runner.js
+type: application/javascript
+module-type: library
+
+/*\
+title: $:/plugins/xyvir/lithic-core/code-runner.js
+type: application/javascript
+module-type: library
+
+What every code-block run button shares: the desktop app's own invoke function, and
+the way a run's result is written into the lit. A result is a child node of the
+tiddler that holds the block — the same stream contract the jspython console and
+Ephemeral's stdout already use — so a `term` block, a jspython block and an
+Ephemeral run all look the same beside the code that made them.
+\*/
+(function(){
+"use strict";
+
+// The desktop app's invoke function, or null in a plain browser. Tauri v2 puts it on
+// __TAURI__.core, v1 on __TAURI__.tauri, some builds on __TAURI__ itself, and the bare
+// __TAURI_INTERNALS__ is the last shape accepted (the set the import handler reads).
+function tauriInvoke() {
+    var win = (typeof window !== "undefined") ? window : null;
+    if (!win) return null;
+    var root = win.__TAURI__;
+    var invoke = root && (root.core && root.core.invoke || root.invoke || root.tauri && root.tauri.invoke);
+    if (typeof invoke !== "function" && win.__TAURI_INTERNALS__ && typeof win.__TAURI_INTERNALS__.invoke === "function") {
+        invoke = win.__TAURI_INTERNALS__.invoke;
+    }
+    return typeof invoke === "function" ? invoke : null;
+}
+
+// Add childTitle to parentTitle's stream-list, once.
+function appendToStream(parentTitle, childTitle) {
+    var parent = $tw.wiki.getTiddler(parentTitle);
+    var list = parent ? ($tw.utils.parseStringArray(parent.fields["stream-list"]) || []) : [];
+    if (!list.includes(childTitle)) {
+        list.push(childTitle);
+        $tw.wiki.addTiddler(new $tw.Tiddler(parent, {"stream-list": $tw.utils.stringifyList(list)}));
+    }
+}
+
+// Create a fresh child node under parentTiddler: a generated title ending in suffix
+// ("/stdout", "/error"), the given text and type, a `parent` field and the stream-list
+// entry. Returns the title it created.
+function addResult(parentTiddler, suffix, text, type, fields) {
+    var title = $tw.wiki.generateNewTitle(parentTiddler + suffix);
+    var data = {
+        title: title,
+        text: text,
+        type: type,
+        parent: parentTiddler,
+        "stream-type": "default"
+    };
+    if (fields) {
+        for (var key in fields) data[key] = fields[key];
+    }
+    $tw.wiki.addTiddler(new $tw.Tiddler(data));
+    appendToStream(parentTiddler, title);
+    return title;
+}
+
+// Show a failure in the stream, the same shape every runner uses.
+function reportError(parentTiddler, heading, message) {
+    return addResult(
+        parentTiddler,
+        "/error",
+        "❌ **" + heading + ":**\n\n```\n" + message + "\n```",
+        "text/x-markdown"
+    );
+}
+
+exports.tauriInvoke = tauriInvoke;
+exports.appendToStream = appendToStream;
+exports.addResult = addResult;
+exports.reportError = reportError;
+})();
