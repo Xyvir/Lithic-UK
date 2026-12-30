@@ -345,6 +345,10 @@ jobs:
         if: ${{ env.BUILD_CONFIG == 'prod' }}
         run: node scripts/test-puppeteer-context-menu.mjs wiki/output/index.html
 
+      - name: Verify the Speech Pill Buttons Change State (prod only)
+        if: ${{ env.BUILD_CONFIG == 'prod' }}
+        run: node scripts/test-puppeteer-speech.mjs wiki/output/index.html
+
       - name: Rename Output
         if: ${{ env.BUILD_CONFIG != 'light' }}
         run: mv wiki/output/index.html wiki/output/lith.html

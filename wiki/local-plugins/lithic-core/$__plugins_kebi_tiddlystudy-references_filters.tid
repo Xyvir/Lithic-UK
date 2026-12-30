@@ -78,7 +78,12 @@ title: $:/plugins/kebi/tiddlystudy-references/filters
 </$list>
 
 <li class="filtertag" style=<<pillStyle>> title="Play/Stop stream audio">
-<$speech-synthesis streamNode=<<currentTiddler>> />
+<$button class="tc-btn-invisible tc-tiddlylink speech-play-button" tooltip="Play/Pause stream audio" style="color:inherit; cursor:pointer; display:inline-flex; align-items:center; vertical-align:middle;">
+<$speech-synthesis streamNode=<<currentTiddler>> action="toggle"/>
+<$reveal tag="span" state="$:/state/speech-synthesis" type="match" text="playing"><span style="font-weight: 900; font-size: 0.65em; letter-spacing: 2px;">||</span></$reveal>
+<$reveal tag="span" state="$:/state/speech-synthesis" type="nomatch" text="playing"><span>&#x25B6;&#xFE0E;</span></$reveal>
+</$button>
+<$reveal tag="span" state="$:/state/speech-synthesis" type="match" text="playing"><span style="opacity:0.5; margin:0 10px; vertical-align:middle;">/</span><$button class="tc-btn-invisible tc-tiddlylink speech-stop-button" tooltip="Stop and reset audio" style="color:inherit; cursor:pointer; display:inline-flex; align-items:center; vertical-align:middle;">■<$speech-synthesis streamNode=<<currentTiddler>> action="stop"/></$button></$reveal>
 </li>
 <$list filter="[{$:/state/speech-synthesis}!match[playing]]" variable="ignore">
 <$list filter="[<currentTiddler>tag[Dogear]]" emptyMessage="<li class='filtertag' style='background-color:<<colour muted-foreground>>; opacity:0.5;' title='No active dogear'>X</li>" variable="ignore">
