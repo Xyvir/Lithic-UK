@@ -344,7 +344,7 @@ function applyExternal(text) {
     modifierNames.sort();
     var modifierNote = "";
     if (modifierNames.length) {
-      modifierNote = (modifierNames.length === 1 ? " Modifier: " : " Modifiers: ") + modifierNames.join(", ") + ".";
+      modifierNote = " Modified by " + modifierNames.join(", ") + ".";
     }
     showNotice("Hot reloaded " + changed + " tiddler(s) from disk." + modifierNote, false);
   }
