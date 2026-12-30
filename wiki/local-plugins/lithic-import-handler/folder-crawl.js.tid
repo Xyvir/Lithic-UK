@@ -80,7 +80,6 @@ var ROW_BODY_STUB = "{{" + SCHEMA_TITLE + "!!row-body}}";
 var ROW_BODY_WIKITEXT = '<$parentgraph root=<<currentTiddler>> walk="up" direction="BT"/>';
 var SCHEMA_ATTRIBUTES = [
     { type: "Entry", name: "File", mask: "" },
-    { type: "Entry", name: "Folder", mask: "" },
     { type: "Entry", name: "Path", mask: "" },
     { type: "Relation", name: "Parent", mask: "Path", targetSchema: SCHEMA_TITLE, optional: true },
     { type: "Entry", name: "Extension", mask: "" },
@@ -117,9 +116,9 @@ var TABLE_WIKITEXT = '<$reveal state="' + RUNNING_TITLE + '" type="nomatch" text
 
 var STYLES = '.lithic-crawl { max-width: 52rem; margin: 0 auto; padding: 0.5rem 1rem 2rem; }\n' +
     '.lithic-crawl-heading { font-size: 1.5rem; font-weight: 600; margin: 0.5rem 0 0.75rem; word-break: break-word; }\n' +
-    '.lithic-crawl-status { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; margin: 0 0 0.9rem; }\n' +
-    '.lithic-crawl-status-line { word-break: break-word; opacity: 0.85; }\n' +
-    '.lithic-crawl-cancel { cursor: pointer; padding: 0.3rem 0.8rem; border: 1px solid var(--lithic-c-line); border-radius: 6px; background: var(--lithic-c-node-bg); color: var(--lithic-c-foreground); font: inherit; }\n' +
+    '.lithic-crawl-status { display: flex; flex-wrap: nowrap; gap: 0.5rem 0.9rem; align-items: center; margin: 0 0 0.9rem; }\n' +
+    '.lithic-crawl-status-line { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; }\n' +
+    '.lithic-crawl-cancel { flex: 0 0 auto; margin-left: auto; cursor: pointer; padding: 0.3rem 0.8rem; border: 1px solid var(--lithic-c-line); border-radius: 6px; background: var(--lithic-c-node-bg); color: var(--lithic-c-foreground); font: inherit; }\n' +
     '.lithic-crawl-hint { margin: 0.35rem 0 0.5rem; font-size: 0.88rem; opacity: 0.72; }';
 
 function escapeHtml(value) {
@@ -276,12 +275,6 @@ function markdownLink(file) {
     return "[Open](" + target + ")";
 }
 
-function folderOf(relative) {
-    var value = String(relative || "");
-    var index = value.lastIndexOf("/");
-    return index === -1 ? "(root)" : value.slice(0, index);
-}
-
 // The root row's Path is a value no relative path can have; top-level rows point at it.
 function parentPathOf(relative) {
     var value = String(relative || "");
@@ -403,7 +396,6 @@ function addFolderTiddler(path, folder, modified, taken, tableTitle, streams) {
         "structure-schema": SCHEMA_TITLE,
         "structure-table": tableTitle,
         File: root ? folder : baseName(path),
-        Folder: root ? "(root)" : folderOf(path),
         Path: path,
         Parent: root ? "" : parentPathOf(path),
         Extension: "-",
@@ -425,7 +417,6 @@ function addDeadendTiddler(path, modified, taken, streams) {
         tags: [FOLDER_STATUS, DEADEND_TAG],
         "lithic-crawl-deadend": "yes",
         File: baseName(path),
-        Folder: folderOf(path),
         Path: path,
         Parent: parentPathOf(path),
         Extension: "-",
@@ -463,7 +454,6 @@ function addFileTiddler(file, result, taken, tableTitle, streams) {
         "structure-schema": SCHEMA_TITLE,
         "structure-table": tableTitle,
         File: file.name || title,
-        Folder: folderOf(file.relative),
         Path: file.relative,
         Parent: parentPathOf(file.relative),
         Extension: ext || "-",

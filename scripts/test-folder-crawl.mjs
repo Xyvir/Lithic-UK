@@ -449,7 +449,7 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.deepEqual([...schema.tags], ['$:/tags/StructureSchema']);
   assert.match(schema['row-body'], /<\$parentgraph root=<<currentTiddler>> walk="up" direction="BT"\/>/, 'the schema body declaration shows the branch back to root');
   const attributes = JSON.parse(schema.text).attributes;
-  assert.deepEqual(attributes.map((attribute) => attribute.name), ['File', 'Folder', 'Path', 'Parent', 'Extension', 'Size', 'Modified', 'Status', 'Link']);
+  assert.deepEqual(attributes.map((attribute) => attribute.name), ['File', 'Path', 'Parent', 'Extension', 'Size', 'Modified', 'Status', 'Link']);
   const statusAttr = attributes.find((attribute) => attribute.name === 'Status');
   assert.equal(statusAttr.type, 'Choice');
   assert.equal(statusAttr.mask, 'Indexed; No text; Cut; Too large; Failed; Search index; Folder');
@@ -465,9 +465,9 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.equal(notes['structure-schema'], SCHEMA_TITLE);
   assert.equal(notes['structure-table'], 'Search');
   assert.equal(notes.File, 'notes.txt');
-  assert.equal(notes.Folder, '(root)');
   assert.equal(notes.Path, 'notes.txt');
   assert.equal(notes.Parent, '/');
+  assert.equal(notes.Folder, undefined, 'Folder is not stored; Parent carries the folder');
   assert.equal(notes.Extension, 'txt');
   assert.equal(notes.Size, '120');
   assert.match(notes.Modified, /^\d{4}-\d{2}-\d{2}$/);
@@ -478,14 +478,12 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   const report = crawl.fileTiddler('papers/report.pdf');
   assert.equal(report.text, withRowBody('pdf words here'));
   assert.equal(report.File, 'report.pdf');
-  assert.equal(report.Folder, 'papers');
   assert.equal(report.Path, 'papers/report.pdf');
   assert.equal(report.Parent, 'papers');
   assert.equal(report.Extension, 'pdf');
 
   const root = crawl.tiddler('(root)');
   assert.equal(root.File, 'team');
-  assert.equal(root.Folder, '(root)');
   assert.equal(root.Path, '/');
   assert.equal(root.Parent, '');
   assert.equal(root.Extension, '-');
@@ -495,7 +493,6 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.deepEqual([...root.tags], ['Folder']);
   const papers = crawl.tiddler('papers');
   assert.equal(papers.File, 'papers');
-  assert.equal(papers.Folder, '(root)');
   assert.equal(papers.Path, 'papers');
   assert.equal(papers.Parent, '/');
   assert.equal(papers.Status, 'Folder');
@@ -576,7 +573,6 @@ test('a nested search index is logged without indexing its branch', async () => 
   assert.equal(index.Status, 'Search index');
   assert.equal(index.text, ROW_BODY_STUB, 'the index file content is not extracted');
   assert.equal(index.File, 'archive_search.html');
-  assert.equal(index.Folder, 'papers/archive');
   assert.equal(index.Path, 'papers/archive/archive_search.html');
   assert.equal(index.Parent, 'papers/archive');
   assert.equal(index.Extension, 'html');
@@ -632,11 +628,8 @@ test('subfolders become rows whose Parent column points at their parent folder r
   assert.equal(root.Path, '/');
   assert.equal(root.Parent, '');
   assert.equal(papers.Parent, '/');
-  assert.equal(papers.Folder, '(root)');
   assert.equal(year.Parent, 'papers');
-  assert.equal(year.Folder, 'papers');
   assert.equal(deep.Parent, 'papers/2026');
-  assert.equal(deep.Folder, 'papers/2026');
   assert.equal(crawl.fileTiddler('papers/2026/report.pdf').Parent, 'papers/2026');
   assert.equal(crawl.fileTiddler('papers/2026/report.pdf').Path, 'papers/2026/report.pdf');
   assert.equal(crawl.fileTiddler('papers/summary.txt').Parent, 'papers');
@@ -701,7 +694,6 @@ test('zero-file folder branches become Deadend tiddlers, including parents of em
     assert.equal(tiddler.File, title.split('/').pop());
     assert.equal(tiddler.Path, title);
     assert.equal(tiddler.Parent, title.includes('/') ? title.slice(0, title.lastIndexOf('/')) : '/');
-    assert.equal(tiddler.Folder, title.includes('/') ? title.slice(0, title.lastIndexOf('/')) : '(root)');
     assert.equal(tiddler.Status, 'Deadend');
     assert.equal(tiddler.Modified, '2024-01-01');
     assert.ok(tiddler.text.includes(title), `${title} is findable by its folder name`);
@@ -742,7 +734,6 @@ test('a local folder crawl writes relative links so the app can resolve them bes
   assert.equal(crawl.fileTiddler('a.txt').Link, '[Open](./a.txt)');
   const spaced = crawl.fileTiddler('sub/my report.pdf');
   assert.equal(spaced.Link, '[Open](./sub/my%20report.pdf)');
-  assert.equal(spaced.Folder, 'sub');
   const parens = crawl.fileTiddler('notes (draft).txt');
   assert.equal(parens.Link, '[Open](./notes%20%28draft%29.txt)');
   assert.equal(crawl.fileTiddler('docs/other.lith').Link, '[Open](./docs/other.lith)');
@@ -940,7 +931,7 @@ test('opening a saved crawl index in the app refreshes it in place and keeps str
   assert.equal(crawl.tiddler('Search').text, 'custom search page', 'the page tiddlers are not replaced on refresh');
   assert.deepEqual(
     JSON.parse(crawl.tiddler(SCHEMA_TITLE).text).attributes.map((attribute) => attribute.name),
-    ['File', 'Folder', 'Path', 'Parent', 'Extension', 'Size', 'Modified', 'Status', 'Link'],
+    ['File', 'Path', 'Parent', 'Extension', 'Size', 'Modified', 'Status', 'Link'],
     'the schema is kept current on refresh'
   );
   assert.equal(crawl.saves.length, 1, 'an update saves once, at the end');
