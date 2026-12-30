@@ -11,8 +11,9 @@ Replays one page of a whiteboard (an application/tldr tiddler) as a short
 animation in the story river, outside the whiteboard layout.
 
 Shapes are revealed in paint order (childIndex ascending): arrows and lines are
-drawn along their path, text is typed out, and the other shapes grow out of
-their screen-space top-left corner. Stickies and group wrappers are not drawn.
+drawn along their path, text is typed out, and the other shapes are revealed by
+a wipe whose edge moves along their screen-space diagonal, from the top-left
+corner to the bottom-right corner. Stickies and group wrappers are not drawn.
 
 Attributes:
   board  - whiteboard tiddler title (default: current tiddler)
@@ -587,8 +588,13 @@ function createLabel(doc, text, x, y, style) {
 function growMount(doc, defs, clipId, box, margin, rotation, center, populate) {
 	var wrapper = svgEl(doc, "g");
 	var clipPath = svgEl(doc, "clipPath", {id: clipId, clipPathUnits: "userSpaceOnUse"});
-	var clipRect = svgEl(doc, "rect", {x: fmt(box.minX), y: fmt(box.minY), width: "0", height: "0"});
-	clipPath.appendChild(clipRect);
+	// The reveal edge is a straight line that moves along the padded box diagonal,
+	// from the top-left corner to the bottom-right corner. At progress p the clip
+	// holds the part of the box whose position along that diagonal is at most p, so
+	// the top and left edges grow first and the right and bottom edges grow as the
+	// edge passes them (a plain scaling clip showed them all at once at the end).
+	var clipPolygon = svgEl(doc, "polygon", {points: ""});
+	clipPath.appendChild(clipPolygon);
 	defs.appendChild(clipPath);
 	wrapper.setAttribute("clip-path", "url(#" + clipId + ")");
 	var inner = svgEl(doc, "g");
@@ -597,16 +603,33 @@ function growMount(doc, defs, clipId, box, margin, rotation, center, populate) {
 	}
 	populate(inner);
 	wrapper.appendChild(inner);
-	var fullWidth = box.width + margin;
-	var fullHeight = box.height + margin;
+	var x0 = box.minX, y0 = box.minY;
+	var width = box.width + margin;
+	var height = box.height + margin;
+	var diagonalSq = width * width + height * height;
+	var corners = [[x0, y0], [x0 + width, y0], [x0 + width, y0 + height], [x0, y0 + height]];
 	var clipped = true;
+	// Sutherland-Hodgman: keep the half of the box whose projection on the diagonal
+	// (scaled so the far corner sits at 1) is at most p.
+	var polygonAt = function(p) {
+		var limit = p * diagonalSq;
+		var points = [];
+		for (var i = 0; i < corners.length; i++) {
+			var a = corners[i], b = corners[(i + 1) % corners.length];
+			var da = limit - ((a[0] - x0) * width + (a[1] - y0) * height);
+			var db = limit - ((b[0] - x0) * width + (b[1] - y0) * height);
+			if (da >= 0) points.push(a);
+			if ((da >= 0) !== (db >= 0)) {
+				var t = da / (da - db);
+				points.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+			}
+		}
+		return points;
+	};
 	return {
 		root: wrapper,
 		apply: function(p) {
 			var full = p >= 1;
-			var scale = full ? 1 : p;
-			clipRect.setAttribute("width", fmt(fullWidth * scale));
-			clipRect.setAttribute("height", fmt(fullHeight * scale));
 			if (full && clipped) {
 				wrapper.removeAttribute("clip-path");
 				clipped = false;
@@ -614,6 +637,18 @@ function growMount(doc, defs, clipId, box, margin, rotation, center, populate) {
 				wrapper.setAttribute("clip-path", "url(#" + clipId + ")");
 				clipped = true;
 			}
+			if (!clipped) return;
+			if (p <= 0) {
+				clipPolygon.setAttribute("points", "");
+				return;
+			}
+			var points = polygonAt(p);
+			var text = "";
+			for (var i = 0; i < points.length; i++) {
+				if (i) text += " ";
+				text += fmt(points[i][0]) + "," + fmt(points[i][1]);
+			}
+			clipPolygon.setAttribute("points", text);
 		}
 	};
 }
@@ -837,6 +872,7 @@ function buildDrawItem(shape) {
 			return {
 				root: el,
 				apply: function(p) {
+					el.setAttribute("opacity", p > 0 ? "1" : "0");
 					if (p >= 1 || length <= 0) {
 						el.setAttribute("stroke-dasharray", "none");
 						el.setAttribute("stroke-dashoffset", "0");
@@ -919,6 +955,9 @@ function buildArrowItem(shape, page, doc) {
 				root: root,
 				apply: function(p) {
 					var full = p >= 1;
+					// At p = 0 the dash ends exactly at the path start, and the round linecap
+					// paints a dot there. Hide the shaft until the arrow actually starts.
+					shaft.setAttribute("opacity", p > 0 ? "1" : "0");
 					if (full || length <= 0) {
 						shaft.setAttribute("stroke-dasharray", "none");
 						shaft.setAttribute("stroke-dashoffset", "0");
