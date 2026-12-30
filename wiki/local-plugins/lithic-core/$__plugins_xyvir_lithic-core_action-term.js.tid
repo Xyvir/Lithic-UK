@@ -7,7 +7,7 @@ title: $:/plugins/xyvir/lithic-core/action-term.js
 type: application/javascript
 module-type: widget
 
-Action widget behind the run button on a `term` code block. The block's script is
+Action widget behind the run button on a `term` (or `terminal`) code block. The block's script is
 sent to PowerShell by the desktop app (the `run_term` command) and what it writes is
 added to the lit as a child node, the way jspython's console and Ephemeral's stdout
 are.
