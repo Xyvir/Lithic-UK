@@ -122,7 +122,7 @@ These are listed so the pass is complete. They do not draw interface elements, s
 
 - **Filter operators**: `$:/lithic/filters/favorite-results.js`, `$:/lithic/filters/stream-indent.js`, the `structuretable-*` filters and `$:/plugins/linonetwo/tw-whiteboard/lithic/whiteboard-page-filter.js`.
 - **Computation macros**: `$:/lithic/macros/calc` evaluates arithmetic and returns text or KaTeX; `$:/lithic/macros/datecode` computes a date code.
-- **Import and conversion handlers**: `$:/plugins/lithic/lithic-import-handler/*` (PDF drop, folder crawl, EPUB/EML/DWG/SQLite, OCR, lithify, packed, open request). These use a canvas to rasterize pages and prepare tiddlers; the visible UI they feed is native. These are vendored/library files except the Lithic-written handlers.
+- **Import and conversion handlers**: `$:/plugins/lithic/lithic-import-handler/*` (PDF drop, EPUB/EML/DWG/SQLite, OCR, packed, open request). These use a canvas to rasterize pages and prepare tiddlers; the visible UI they feed is native. These are vendored/library files except the Lithic-written handlers. The folder crawl and its `lithify` helper live in `$:/plugins/xyvir/lithic-folder-crawl`.
 - **Vendored or upstream libraries**: `tw-react`, `pele.js`, `jspython-interpreter.js`, `pdf.js`/`pdf.worker.js`, `ocrad.js`, highlight.js, the uniEditor Unicode libs. Do not edit these for UI nativization.
 - **Upgrader**: `$:/plugins/wikilabs/bundler/import-image.js` renames imported images and stamps dates.
 

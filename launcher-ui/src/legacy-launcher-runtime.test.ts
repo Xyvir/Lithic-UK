@@ -7,6 +7,7 @@ import {
   bootLegacyWiki,
   buildEngineHtml,
   readEnginePluginRoots,
+  savedSearchIndexTiddlers,
   writeHandoff
 } from './legacy-launcher-runtime.ts';
 import { CLOSE_GUARD_REPORT, CLOSE_PENDING_KEY, CLOSE_PENDING_SETTLE_MS } from './close-guard.ts';
@@ -1336,6 +1337,50 @@ test('a base with no readable store answers with no roots so the fallback stands
     'an unreadable store must not stop a mount'
   );
   assert.deepEqual(readEnginePluginRoots(engineWithStore([]).replace('[]', '{"title":"a"}')), []);
+});
+
+test('a saved search index hands every saved tiddler to the bundled full engine for refresh', () => {
+  const html = engineWithStore([
+    { title: '$:/core', 'plugin-type': 'plugin', text: '{}' },
+    { title: '$:/plugins/xyvir/lithic-tweaks', 'plugin-type': 'plugin', text: '{}' },
+    { title: '$:/themes/nico/notebook', 'plugin-type': 'theme', text: '{}' },
+    { title: '$:/lithic/read-only/direct', text: 'yes' },
+    { title: '$:/config/PageControlButtons/Visibility/$:/core/ui/Buttons/edit', text: 'hide' },
+    { title: '$:/SiteTitle', text: 'team' },
+    { title: '$:/DefaultTiddlers', text: '[[Search]]' },
+    { title: '$:/lithic/schemas/directory', text: '{"attributes":[]}' },
+    { title: '$:/lithic/folder-crawl/source', folder: 'team', path: 'C:/docs/team' },
+    { title: '$:/lithic/folder-crawl/status', text: 'status' },
+    { title: 'Search', text: 'page' },
+    { title: 'notes.md', text: 'body' },
+    { title: 'Attached note', parent: 'notes.md', text: 'note' }
+  ]);
+  const tiddlers = savedSearchIndexTiddlers(html, 'team_search.html');
+  assert.ok(tiddlers, 'the saved crawl index is recognised');
+  assert.deepEqual(tiddlers.map((tiddler) => tiddler.title).sort(), [
+    '$:/DefaultTiddlers',
+    '$:/SiteTitle',
+    '$:/config/PageControlButtons/Visibility/$:/core/ui/Buttons/edit',
+    '$:/core',
+    '$:/lithic/folder-crawl/source',
+    '$:/lithic/folder-crawl/status',
+    '$:/lithic/read-only/direct',
+    '$:/lithic/schemas/directory',
+    '$:/plugins/xyvir/lithic-tweaks',
+    '$:/themes/nico/notebook',
+    'Attached note',
+    'Search',
+    'notes.md'
+  ]);
+});
+
+test('ordinary HTML monoliths and files with no crawl tiddlers are not search indexes', () => {
+  const ordinary = engineWithStore([{ title: 'Search', text: 'not a crawl' }]);
+  assert.equal(savedSearchIndexTiddlers(ordinary, 'page.html'), null);
+  assert.equal(savedSearchIndexTiddlers(ordinary, 'team_search.html'), null);
+  const crawl = engineWithStore([{ title: '$:/lithic/folder-crawl/source', path: 'C:/docs/team' }]);
+  assert.equal(savedSearchIndexTiddlers(crawl, 'page.html'), null);
+  assert.equal(savedSearchIndexTiddlers('<html><body>no store</body></html>', 'team_search.html'), null);
 });
 
 /**

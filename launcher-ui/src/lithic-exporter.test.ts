@@ -63,7 +63,8 @@ test('every HTML app exporter strips creator and modifier through the overridden
   for (const file of [
     '$__lithic_exporters_export-to-new-wiki.tid',
     '$__lithic_exporters_html-app-readonly.tid',
-    '$__lithic_exporters_html-app-readonly-no-queries.tid'
+    '$__lithic_exporters_html-app-readonly-no-queries.tid',
+    '$__lithic_exporters_html-app-readonly-search.tid'
   ]) {
     const exporter = fs
       .readFileSync(new URL(`../../wiki/local-plugins/lithic-core/${file}`, import.meta.url), 'utf8')

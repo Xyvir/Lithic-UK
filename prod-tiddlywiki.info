@@ -8,6 +8,7 @@
         "xyvir/lithic-save",
         "xyvir/lithic-core",
         "xyvir/lithic-default-configs",
+        "xyvir/lithic-folder-crawl",
         "xyvir/lithic-patch-calendar",
         "xyvir/lithic-patch-comptext",
         "xyvir/lithic-patch-markdown",

@@ -46,7 +46,7 @@
     shimListRepos,
     shimPickFolder
   } from './shim-sync';
-  import { bootLegacyWiki, bootLegacyHtml, writeHandoff, type RemoteTarget } from './legacy-launcher-runtime';
+  import { bootLegacyWiki, bootLegacyHtml, writeHandoff, savedSearchIndexTiddlers, type RemoteTarget } from './legacy-launcher-runtime';
   import { EMOJI_LIST, uploadInstanceIcon, clearInstanceIcon, emojiFaviconUrl, applyFavicon, bustIconCache, readInstanceEmoji, readServerEmoji, saveInstanceEmoji, clearInstanceEmoji, instanceMarkUrl } from './instance-icon';
   import { getRecentFiles, setRecentRows, mergeRecentRow, mergeRecentLists, isAnonymousRow, clearAllRecentFiles, purgeOldestCachesIfNeeded, saveSearchCache, forgetWikiCache, cachedWikiNames, idb, getSearchCacheText, readFetchedLith, rememberFetchedLith, listWikiVersions, wikiHasHistory, downloadWikiVersion, getDirtyState, clearDirtyState, listDirtyRecoveries, isWikiDriftedFromHead, isInstallDismissed, setInstallDismissed, recentDiskPath, type DirtyStateRecord, type DirtyRecovery, type RecentEntry, type RecentRow } from './storage';
   import { isIosDevice, rememberRowKind, browserOnlyMarkTitle, type StorageMode } from './browser-storage';
@@ -3406,6 +3406,21 @@ import { backupFileName, collectInstanceBackup, mergeBookmarks, parseInstanceBac
     }
     const userIdentity = await readMachineIdentity(mode);
     if (isHtmlMonolith) {
+      // A saved folder-crawl index refreshes through the bundled full engine, so the importer's
+      // text readers are present. Every saved tiddler goes into the engine; its save path writes
+      // the minimal search export again through the exporter's plugin allowlist.
+      const searchTiddlers = savedSearchIndexTiddlers(contents, safeName);
+      if (searchTiddlers) {
+        stageBeat?.stage('wiki', safeName);
+        await bootLegacyWiki(
+          { name: safeName, path, text: '', payloadTiddlers: searchTiddlers },
+          [],
+          { __LITHIC_LAUNCHER_MODE__: mode },
+          { isHtmlMode: true, browserOnly: indexDbOnly, shimToken, userIdentity }
+        );
+        armHandedWatch();
+        return;
+      }
       // HTML monoliths are complete wiki pages. Serve them as-is, with an
       // HTML-mode saver injected that writes the page back (legacy parity).
       // The path travels with it so the saver targets the file the user

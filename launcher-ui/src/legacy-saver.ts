@@ -21,7 +21,7 @@ export type SaveFilePicker = (options: {
  * This literal is the *fallback*, not the source. A mount reads the plugin roots out of the
  * base it is mounting (`readEnginePluginRoots` in `legacy-launcher-runtime.ts`), and
  * `scripts/build-launcher.mjs` bakes the flattened staging tree's list in beside it through
- * `resolveDefaultPlugins`. It stays here, and stays 42 names long, because a checkout with no
+ * `resolveDefaultPlugins`. It stays here, and stays 43 names long, because a checkout with no
  * staging tree still has to build a launcher, and because the engine-store parity test below
  * needs something committed to police: a fallback that has rotted is exactly how a plugin
  * bundle ends up inside a saved one-tiddler wiki.
@@ -54,6 +54,8 @@ export const DEFAULT_PLUGINS: string[] = [
   'xyvir/ephemeral-runner',
   'xyvir/lithic-core',
   'xyvir/lithic-default-configs',
+  'xyvir/lithic-folder-crawl',
+  'xyvir/lithic-patch-advanced-search',
   'xyvir/lithic-patch-appear',
   'xyvir/lithic-patch-calendar',
   'xyvir/lithic-patch-comptext',

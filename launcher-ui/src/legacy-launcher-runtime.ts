@@ -162,6 +162,46 @@ export function readEnginePluginRoots(html: string): string[] {
   return [...roots].sort();
 }
 
+/** True for the file names a folder crawl writes. */
+function isSearchIndexFileName(name: string): boolean {
+  const base = name.replace(/^.*[\\/]/, '').toLowerCase();
+  return base === 'search.html' || base === 'search.htm' || /_search\.html?$/.test(base);
+}
+
+/**
+ * The saved tiddlers of a folder-crawl search index, ready to mount in the bundled full engine.
+ *
+ * A minimal search HTML ships only the viewer plugins, not the importer that provides the crawl's
+ * text readers. Opening it through the launcher boots the full engine instead, so the saved index
+ * can refresh from its folder with the real readers and save back through the minimal exporter.
+ * Every saved tiddler goes in, plugin copies included: the engine starts from the saved state and
+ * still has the importer. The exporter's plugin allowlist decides what the next save keeps.
+ */
+export function savedSearchIndexTiddlers(html: string, fileName: string): Array<Record<string, string>> | null {
+  if (!isSearchIndexFileName(fileName)) return null;
+  const store = TIDDLER_STORE.exec(html);
+  if (!store) return null;
+  let tiddlers: unknown;
+  try {
+    tiddlers = JSON.parse(store[1]);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(tiddlers)) return null;
+  const list = tiddlers as Array<Record<string, unknown>>;
+  const isCrawlIndex = list.some(
+    (tiddler) =>
+      tiddler &&
+      (tiddler.title === '$:/lithic/folder-crawl/source' ||
+        tiddler.title === '$:/lithic/schemas/directory' ||
+        tiddler.title === '$:/lithic/schemas/folder-crawl-file')
+  );
+  if (!isCrawlIndex) return null;
+  return list.filter(
+    (tiddler) => tiddler && typeof tiddler.title === 'string' && tiddler.title.trim() !== ''
+  ) as Array<Record<string, string>>;
+}
+
 /**
  * The tiddlers as JSON text that cannot end the script element carrying it.
  *

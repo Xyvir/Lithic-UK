@@ -9,8 +9,9 @@ import { MiniDOMParser } from './xml-dom-stub.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDir = path.join(repoRoot, 'wiki/local-plugins/lithic-import-handler');
-const crawlPath = path.join(pluginDir, 'folder-crawl.js.tid');
-const lithifyPath = path.join(pluginDir, 'lithify.js.tid');
+const crawlDir = path.join(repoRoot, 'wiki/local-plugins/lithic-folder-crawl');
+const crawlPath = path.join(crawlDir, 'folder-crawl.js.tid');
+const lithifyPath = path.join(crawlDir, 'lithify.js.tid');
 const uncPathFile = path.join(repoRoot, 'wiki/local-plugins/lithic-core/$__lithic_modules_unc-path.js.tid');
 const schemaLibPath = path.join(repoRoot, 'wiki/local-plugins/lithic-tweaks/$__lithic_modules_structuretable_schema.js.tid');
 const dropHandlerPath = path.join(pluginDir, 'pdf-drop-handler.js.tid');
@@ -277,7 +278,7 @@ function loadCrawl({
     exports: {},
     require: (title) => {
       if (title === '$:/lithic/modules/unc-path.js') return loadUncPath();
-      if (title === '$:/plugins/lithic/lithic-import-handler/lithify.js') return loadLithify();
+      if (title === '$:/plugins/xyvir/lithic-folder-crawl/lithify.js') return loadLithify();
       throw new Error(`unexpected require ${title}`);
     },
     $tw: {
@@ -419,7 +420,7 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.equal(crawl.tiddler('$:/DefaultTiddlers').text, '[[Search]]');
   assert.equal(crawl.saves[0].files.length, 0, 'the index file is saved before any source file is read');
   assert.ok(crawl.saves.length >= 2, 'the finished index is saved at the end');
-  assert.ok(crawl.saves.every((save) => save.template === '$:/lithic/exporters/html-app-readonly'), 'every index save uses the read-only HTML export');
+  assert.ok(crawl.saves.every((save) => save.template === '$:/lithic/exporters/html-app-readonly-search'), 'every index save uses the minimal read-only search export');
   assert.ok(crawl.saves.every((save) => save.variables && save.variables.exportFilter === '[!is[system]sort[title]]'), 'the read-only export carries every user tiddler');
   assert.equal(crawl.saves.at(-1).files.length, 5);
 

@@ -1,9 +1,9 @@
-title: $:/plugins/lithic/lithic-import-handler/folder-crawl.js
+title: $:/plugins/xyvir/lithic-folder-crawl/folder-crawl.js
 type: application/javascript
 module-type: startup
 
 /*\
-title: $:/plugins/lithic/lithic-import-handler/folder-crawl.js
+title: $:/plugins/xyvir/lithic-folder-crawl/folder-crawl.js
 type: application/javascript
 module-type: startup
 
@@ -35,7 +35,7 @@ has no desktop bridge never refreshes on its own.
 "use strict";
 
 var uncPath = require("$:/lithic/modules/unc-path.js");
-var lithify = require("$:/plugins/lithic/lithic-import-handler/lithify.js");
+var lithify = require("$:/plugins/xyvir/lithic-folder-crawl/lithify.js");
 
 exports.name = "lithic-folder-crawl";
 exports.platforms = ["browser"];
@@ -67,9 +67,9 @@ var STYLES_TITLE = "$:/lithic/folder-crawl/styles";
 // the same place even if the file was moved. It is skipped by $:/temp exclusion only when
 // under $:/temp, so this one is saved with the index.
 var SOURCE_TITLE = "$:/lithic/folder-crawl/source";
-// The index is a read-only HTML mirror, built with the same exporter as the app's "HTML App (read-only)" option.
+// The index is a minimal read-only HTML mirror with only the viewer plugins it needs.
 // The direct marker keeps standalone opens read-only; inside the desktop launcher the crawl can still refresh it.
-var SAVE_TEMPLATE = "$:/lithic/exporters/html-app-readonly";
+var SAVE_TEMPLATE = "$:/lithic/exporters/html-app-readonly-search";
 var EXPORT_FILTER = "[!is[system]sort[title]]";
 
 // The file schema the crawled rows use. Rows carry it in `structure-schema`, belong to the
