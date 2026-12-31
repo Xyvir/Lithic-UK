@@ -453,7 +453,7 @@ test('a crawl creates the index first, then lists each file as a valid schema ro
   assert.equal(schema.description, 'Directory');
   assert.equal(schema.type, 'application/json');
   assert.deepEqual([...schema.tags], ['$:/tags/StructureSchema']);
-  assert.match(schema['row-body'], /<\$parentgraph root=<<currentTiddler>> walk="up" direction="BT"\/>/, 'the schema body declaration shows the branch back to root');
+  assert.match(schema['row-body'], /<\$parentgraph root=<<currentTiddler>> walk="up" direction="TD"\/>/, 'the schema body declaration puts the subject row at the bottom');
   const attributes = JSON.parse(schema.text).attributes;
   assert.deepEqual(attributes.map((attribute) => attribute.name), ['File', 'Path', 'Parent', 'Extension', 'Size', 'Modified', 'Status', 'Link']);
   const statusAttr = attributes.find((attribute) => attribute.name === 'Status');

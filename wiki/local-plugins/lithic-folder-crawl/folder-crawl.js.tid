@@ -83,7 +83,7 @@ var DEADEND_TAG = "Deadend";
 var DEADEND_FIELD = "lithic-crawl-deadend";
 var STATUS_CHOICES = ["Indexed", "No text", "Cut", "Too large", "Failed", "Search index", FOLDER_STATUS];
 var ROW_BODY_STUB = '<$transclude tiddler="' + SCHEMA_TITLE + '" field="row-body"/>';
-var ROW_BODY_WIKITEXT = '<$parentgraph root=<<currentTiddler>> walk="up" direction="BT"/>';
+var ROW_BODY_WIKITEXT = '<$parentgraph root=<<currentTiddler>> walk="up" direction="TD"/>';
 var SCHEMA_ATTRIBUTES = [
     { type: "Entry", name: "File", mask: "" },
     { type: "Entry", name: "Path", mask: "" },
