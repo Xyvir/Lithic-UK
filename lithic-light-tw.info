@@ -1,5 +1,5 @@
 {
-    "description": "Lithic Light — the flash-sized subset of the full distribution, for serving a Lithic instance from a small host (an ESP32 with LittleFS, say) where the full 7.6 MB artifact will not fit. Same core as prod, same editing experience; what is missing is the heavy, optional layer: mermaid and its patch wrapper, the whiteboard and its wrapper, katex, tw-react, the import handler, jspython, richlinks, dynaview, advanced-search, and the snowwhite theme. Roughly 2.5 MB raw and ~0.6 MB gzipped; keep it that way — see the size guard in .github/workflows/build-wiki.yml.",
+    "description": "Lithic Light — the flash-sized subset of the full distribution, for serving a Lithic instance from a small host (an ESP32 with LittleFS, say) where the full 7.6 MB artifact will not fit. Same core as prod, same editing experience; what is missing is the heavy, optional layer: mermaid and its patch wrapper, the whiteboard and its wrapper, katex, the import handler, jspython, richlinks, dynaview, advanced-search, and the snowwhite theme. Roughly 2.5 MB raw and ~0.6 MB gzipped; keep it that way — see the size guard in .github/workflows/build-wiki.yml.",
     "plugins": [
         "tiddlywiki/markdown",
         "tiddlywiki/freelinks",

@@ -41,9 +41,10 @@
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "js-yaml": "^4.1.0",
+    "puppeteer": "^24.0.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "tiddlywiki": "^5.3.3",
-    "puppeteer": "^24.0.0"
+    "uglify-es": "^3.3.9"
   }
 }

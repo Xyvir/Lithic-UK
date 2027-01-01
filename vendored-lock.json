@@ -52,5 +52,50 @@
     "upstreamSha256": "0b0a46c57a5a6971670c09f5ec4066705bd78505f90fd11adf6260325efa0910",
     "bodySha256": "5b764e4f28bc0be94d0e4b936e4d1d859e285e562919bd47262d7865af67d430",
     "fetchedAt": "2026-11-02T16:14:03.223Z"
+  },
+  "react": {
+    "source": "react@19.0.0 cjs/react.production.js",
+    "version": "19.0.0",
+    "url": "https://registry.npmjs.org/react/-/react-19.0.0.tgz",
+    "target": "wiki/local-plugins/lithic-whiteboard/react.js.tid",
+    "upstreamSha256": "9d5546ae8149c2fc0e966974abdb50bb10db08a24e653e6cd694bb08b5989c5c",
+    "bodySha256": "fbac94a7ff0fe934707b030344b90fcefd23e02c21967af57ab6a9fc7f9d7132",
+    "fetchedAt": "2027-01-01T19:45:58.329Z"
+  },
+  "react-dom": {
+    "source": "react-dom@19.0.0 cjs/react-dom.production.js",
+    "version": "19.0.0",
+    "url": "https://registry.npmjs.org/react-dom/-/react-dom-19.0.0.tgz",
+    "target": "wiki/local-plugins/lithic-whiteboard/react-dom.js.tid",
+    "upstreamSha256": "b1c376f7e6959e632ced55094e07fad3bd43f57dfd2928c21bbcb29a3445419e",
+    "bodySha256": "c72aabec6a33bca4d93317e71c7e2b75a88f5675f3965dbb7ce54fff649de4fe",
+    "fetchedAt": "2027-01-01T19:45:58.770Z"
+  },
+  "react-dom-client": {
+    "source": "react-dom@19.0.0 cjs/react-dom-client.production.js",
+    "version": "19.0.0",
+    "url": "https://registry.npmjs.org/react-dom/-/react-dom-19.0.0.tgz",
+    "target": "wiki/local-plugins/lithic-whiteboard/react-dom_client.js.tid",
+    "upstreamSha256": "a17be057437336a17c14ee04288cacbc3877900483418951f034b00123e7233b",
+    "bodySha256": "b091218feeb6cda070a97493ceae55f70a08e96bee78704ecd47d14f13b58be5",
+    "fetchedAt": "2027-01-01T19:46:00.098Z"
+  },
+  "react-jsx-runtime": {
+    "source": "react@19.0.0 cjs/react-jsx-runtime.production.js",
+    "version": "19.0.0",
+    "url": "https://registry.npmjs.org/react/-/react-19.0.0.tgz",
+    "target": "wiki/local-plugins/lithic-whiteboard/react_jsx-runtime.js.tid",
+    "upstreamSha256": "1e46f15002696985e80c61d47aaa30dabb03c954270a690f5f7dfbbacfa9002b",
+    "bodySha256": "2e6181cb2957708d46fab36ae36683ad4a74b30b0f0a82cd7dfe00d10f688622",
+    "fetchedAt": "2027-01-01T19:46:00.537Z"
+  },
+  "react-scheduler": {
+    "source": "scheduler@0.25.0 cjs/scheduler.production.js",
+    "version": "0.25.0",
+    "url": "https://registry.npmjs.org/scheduler/-/scheduler-0.25.0.tgz",
+    "target": "wiki/local-plugins/lithic-whiteboard/react-scheduler.js.tid",
+    "upstreamSha256": "dc5b1f0458d97354aadf8aa39007fc2a8ed3eddceb53279176d7f6a1a83b1065",
+    "bodySha256": "d88dd2d374f84f5f76beb5de524ac4093a0222aeab64eca7948727b057b9330c",
+    "fetchedAt": "2027-01-01T19:46:00.300Z"
   }
 }

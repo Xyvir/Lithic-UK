@@ -84,6 +84,23 @@ test('replace is applied, and a replacement that no longer matches is a failure'
   );
 });
 
+test('minify runs after replace and produces the compact module the React entries ship', () => {
+  const out = applyTransform('var  s = require("scheduler"); // keep this out of the bundle\n', {
+    replace: [{ from: 'require("scheduler")', to: 'require("react-scheduler.js")' }],
+    minify: 'js'
+  });
+  assert.equal(out, 'var s=require("react-scheduler.js");');
+});
+
+test('a minify that fails reports it, and an unknown minifier is refused', () => {
+  assert.throws(
+    () => applyTransform('function (', { minify: 'js' }),
+    /transform.minify failed/,
+    'a source that no longer parses must fail the sync'
+  );
+  assert.throws(() => applyTransform('var a = 1;', { minify: 'nope' }), /unknown transform.minify/);
+});
+
 test('a fetched body has to look like the library it claims to be', () => {
   const entry = { name: 'pele', minBytes: 10, expect: ['var pele'] };
   assert.deepEqual(assertLooksRight(entry, 'var pele=(()=>{})();'), []);

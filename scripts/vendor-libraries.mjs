@@ -47,6 +47,7 @@ import process from 'node:process';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { load as loadYaml } from 'js-yaml';
+import UglifyJS from 'uglify-es';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..');
@@ -103,8 +104,10 @@ export function sha256(text) {
  *
  * The manifest carries the transform as data rather than naming a function in this file, so a
  * new library needs no code: `replace` pairs are applied first (each one must be present, so an
- * upstream rename is a failed sync rather than a silently skipped edit) and `append` lines are
- * then added at the end. Both are the two things a twiki-ization actually needs.
+ * upstream rename is a failed sync rather than a silently skipped edit), then `minify: js` runs
+ * UglifyJS (the same options tw-react's packer used, so the React production bundles come out
+ * byte-for-byte as published), and `append` lines are then added at the end. Those are the
+ * things a twiki-ization actually needs.
  */
 export function applyTransform(body, transform) {
   if (!transform) return body;
@@ -119,6 +122,16 @@ export function applyTransform(body, transform) {
       throw new Error(`transform replacement not found: ${JSON.stringify(from)}`);
     }
     out = out.split(from).join(to);
+  }
+  if (transform.minify) {
+    if (transform.minify !== 'js') {
+      throw new Error(`unknown transform.minify: ${JSON.stringify(transform.minify)}`);
+    }
+    const minified = UglifyJS.minify(out, { warnings: false, ie8: false, safari10: false });
+    if (minified.error) {
+      throw new Error(`transform.minify failed: ${minified.error.message}`);
+    }
+    out = minified.code;
   }
   const lines = (transform.append ?? []).map(String);
   if (lines.length > 0) {

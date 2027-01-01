@@ -37,6 +37,8 @@
 #                         minBytes and expect still measure the unpacked source.
 #   transform:
 #     replace: [{ from: <text>, to: <text> }, ...]   each `from` must be present
+#     minify:  js                                    UglifyJS minify with tw-react's packer
+#                                                    options; runs after replace, before append
 #     append:  [<line>, ...]                         added after the library's last line
 #
 # The front matter already in `target` is kept verbatim, because it says what the tiddler IS
@@ -44,10 +46,74 @@
 # replaced. Nothing here changes the RUNNING wiki's network behaviour: this is a build-time
 # fetch, and the bytes it writes are what ships.
 #
-# Deliberately NOT listed: `wiki/local-plugins/tw-react/` (react, react-dom, scheduler and the
-# jsx runtime). Those are pinned to React 19 because the whiteboard is a decoupled TiddlyWiki
-# port of an older, much smaller TLDraw, and an automatic bump there would move the runtime
-# under that port. They stay hand-managed.
+# React 19 now lives inside `lithic-whiteboard`: the separate tw-react plugin is retired and its
+# five runtime modules (react, react-dom, its client, scheduler, the jsx runtime) are vendored
+# here. They are PINNED to the exact versions the whiteboard was ported onto, because an
+# automatic bump would move the runtime under that port: a React upgrade is a whiteboard
+# migration, never a version bump. `minify: js` reproduces the production files byte-for-byte
+# as tw-react's own release (uglify-es) published them, so the artifact keeps the ~245 KB React
+# DOM client instead of its ~509 KB unminified source.
+
+- name: react
+  package: react
+  file: cjs/react.production.js
+  pin: 19.0.0
+  target: wiki/local-plugins/lithic-whiteboard/react.js.tid
+  minBytes: 8000
+  expect:
+    - "react.transitional.element"
+  transform:
+    minify: js
+
+- name: react-dom
+  package: react-dom
+  file: cjs/react-dom.production.js
+  pin: 19.0.0
+  target: wiki/local-plugins/lithic-whiteboard/react-dom.js.tid
+  minBytes: 3000
+  expect:
+    - "Minified React error"
+  transform:
+    minify: js
+
+- name: react-dom-client
+  # The same package and version as react-dom, and pinned with it: the client build is the React
+  # DOM implementation the whiteboard mounts. `react-scheduler.js` is the module name tw-react
+  # gave scheduler because a bare `scheduler` collided with another plugin's tiddler.
+  package: react-dom
+  file: cjs/react-dom-client.production.js
+  pin: 19.0.0
+  target: wiki/local-plugins/lithic-whiteboard/react-dom_client.js.tid
+  minBytes: 200000
+  expect:
+    - "Minified React error"
+  transform:
+    replace:
+      - from: 'require("scheduler")'
+        to: 'require("react-scheduler.js")'
+    minify: js
+
+- name: react-scheduler
+  package: scheduler
+  file: cjs/scheduler.production.js
+  pin: 0.25.0
+  target: wiki/local-plugins/lithic-whiteboard/react-scheduler.js.tid
+  minBytes: 4000
+  expect:
+    - "unstable_scheduleCallback"
+  transform:
+    minify: js
+
+- name: react-jsx-runtime
+  package: react
+  file: cjs/react-jsx-runtime.production.js
+  pin: 19.0.0
+  target: wiki/local-plugins/lithic-whiteboard/react_jsx-runtime.js.tid
+  minBytes: 300
+  expect:
+    - "react.transitional.element"
+  transform:
+    minify: js
 
 - name: pele
   # The Mermaid engine. `dist/pele.global.js` is the browser global build, the one whose trailing
