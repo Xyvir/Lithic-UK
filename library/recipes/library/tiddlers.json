@@ -28,30 +28,15 @@
         "requires-reload": "yes"
     },
     {
-        "title": "$:/plugins/linonetwo/tw-react",
-        "description": "Allow using ReactJS Components in TW widget.",
-        "author": "LinOnetwo",
-        "core-version": ">=5.3.0",
-        "plugin-type": "plugin",
-        "stability": "STABILITY_2_STABLE",
-        "version": "1.0.0",
-        "list": "readme tree",
-        "dependents": "",
-        "plugin-priority": "2",
-        "type": "application/json",
-        "readme": "!! What is this\n\nThis is a dependency of slate-write WYSIWYG editor and flowtiwi-sidebar and many other dynamic widgets. This plugin enable powerful data operation and UI operation of those plugins, thus become a prerequisite of those plugins.\n\n!! Example\n\n{{$:/plugins/linonetwo/tw-react/docs/example}}\n\n!! Usage\n\n<<tree prefix:\"$:/plugins/linonetwo/tw-react/docs/\">>\n",
-        "requires-reload": "yes"
-    },
-    {
         "created": "20260110200549392",
         "title": "$:/plugins/linonetwo/tw-whiteboard",
         "author": "LinOnetwo",
-        "description": "Whiteboard and freehand drawing in the story river, using a TiddlyWiki port of tldraw. Nativized into Lithic with its patches merged in.",
+        "description": "Whiteboard and freehand drawing in the story river, using a TiddlyWiki port of tldraw, with its React 19 runtime bundled. Nativized into Lithic with its patches merged in.",
         "plugin-type": "plugin",
         "version": "0.3.5",
         "core-version": ">=5.1.22",
-        "dependents": "$:/plugins/linonetwo/tw-react",
         "list": "readme",
+        "dependents": "",
         "type": "application/json",
         "readme": "Tiny little drawing app in TW, using tldraw. Providing diagram widget and whiteboard view. ",
         "requires-reload": "yes"
