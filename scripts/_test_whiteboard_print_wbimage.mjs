@@ -226,7 +226,12 @@ async function main() {
     }));
     await page.click("#TD-Print");
     await page.waitForSelector(".lithic-wb-print-view", { timeout: 10000 });
-    await page.waitForFunction(() => document.querySelectorAll(".lithic-print-page").length === 2, { timeout: 30000 });
+    await page.waitForFunction(() => {
+      const imgs = document.querySelectorAll(".lithic-print-page img.lithic-print-page-image");
+      const button = document.querySelector(".lithic-wb-print-actions button");
+      const loading = document.querySelector(".lithic-print-loading");
+      return imgs.length === 2 && Array.from(imgs).every(img => img.complete && img.naturalWidth > 0) && !loading && button && !button.disabled;
+    }, { timeout: 60000 });
 
     const opened = await page.evaluate(() => {
       const view = document.querySelector(".lithic-wb-print-view");
@@ -236,15 +241,9 @@ async function main() {
       return {
         title: (document.querySelector(".lithic-wb-print-title") || {}).textContent,
         pages: pages.length,
-        canvases: pages.filter(p => p.querySelector(".tw-whiteboard-tldraw-container, .tl-canvas")).length,
+        rasterImages: pages.filter(p => p.querySelector("img.lithic-print-page-image")).length,
+        liveWidgets: pages.filter(p => p.querySelector(".tw-whiteboard-tldraw-container, .tl-canvas")).length,
         pageUI: pages.reduce((n, p) => n + p.querySelectorAll('[id^="TD-"]').length, 0),
-        splitCameras: [0, 1].map(i => {
-          try {
-            const doc = JSON.parse($tw.wiki.getTiddlerText("$:/temp/lithic/split/Print Board/p" + i));
-            const cam = doc.document.pageStates.page.camera;
-            return JSON.stringify(cam.point) + ":" + cam.zoom;
-          } catch (e) { return "missing"; }
-        }),
         mainHidden: getComputedStyle(main).visibility === "hidden",
         topHidden: getComputedStyle(top).visibility === "hidden",
         layout: $tw.wiki.getTiddlerText("$:/layout"),
@@ -254,10 +253,9 @@ async function main() {
         viewVisible: !!view && getComputedStyle(view).display !== "none"
       };
     });
-    check("print preview opens in layout", opened.viewVisible && opened.pages === 2 && opened.canvases === 2,
-      `pages=${opened.pages} canvases=${opened.canvases}`);
+    check("print preview opens in layout", opened.viewVisible && opened.pages === 2 && opened.rasterImages === 2 && opened.liveWidgets === 0,
+      `pages=${opened.pages} images=${opened.rasterImages} live=${opened.liveWidgets}`);
     check("print preview hides whiteboard UI", opened.pageUI === 0, "TD elements=" + opened.pageUI);
-    check("print pages ignore saved camera", opened.splitCameras.every(c => c === "[0,0]:1"), opened.splitCameras.join(","));
     check("print preview shows board title", opened.title === "Print Board", "title=" + opened.title);
     check("print preview hides board chrome on screen", opened.mainHidden && opened.topHidden);
     check("print starts without changing layout", opened.layout === LAYOUT, "layout=" + opened.layout);

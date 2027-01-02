@@ -1,0 +1,372 @@
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/widgets/print-pages.js
+type: application/javascript
+module-type: widget
+
+/*\
+title: $:/plugins/linonetwo/tw-whiteboard/lithic/widgets/print-pages.js
+type: application/javascript
+module-type: widget
+
+Print a whiteboard as rasterised page images. Each tldraw page is exported
+through the whiteboard image exporter, so sticky wikitext and transclusions
+are evaluated exactly as in the live widget. Tall pages are sliced into
+sheet-sized pieces so long whiteboards print across several pages.
+
+When a schema is given, the widget prints row cards instead: one card per
+StructureTable row, from the whiteboard named by the schema Row Body or by the
+row fields, with the row as currentTiddler.
+\*/
+(function(){
+"use strict";
+
+var Widget = require("$:/core/modules/widgets/widget.js").widget;
+
+// Height / width limit for one printed sheet. A portrait page has a content
+// aspect of about 1.3-1.45, so 1.3 keeps every slice on a single sheet.
+var MAX_SLICE_ASPECT = 1.3;
+var TARGET_IMAGE_WIDTH = 1600;
+
+function stripBrackets(value) {
+	if (typeof value !== "string") return "";
+	var trimmed = value.trim();
+	if (trimmed.startsWith("[[") && trimmed.endsWith("]]")) return trimmed.substring(2, trimmed.length - 2);
+	return trimmed;
+}
+
+function orderedPageIds(pages) {
+	return Object.keys(pages).sort(function(a, b) {
+		return (pages[a].childIndex || 0) - (pages[b].childIndex || 0);
+	});
+}
+
+function pageDocument(data, pageId, index) {
+	var root = data.document || data;
+	var originalPage = root.pages[pageId];
+	var copy = JSON.parse(JSON.stringify(data));
+	var target = copy.document || copy;
+	var pageCopy = JSON.parse(JSON.stringify(originalPage));
+	pageCopy.id = "page";
+	if (!pageCopy.name) pageCopy.name = "Page " + (index + 1);
+	target.pages = { page: pageCopy };
+	var pageStates = {};
+	if (root.pageStates && root.pageStates[pageId]) {
+		pageStates.page = JSON.parse(JSON.stringify(root.pageStates[pageId]));
+		pageStates.page.id = "page";
+		pageStates.page.selectedIds = [];
+		pageStates.page.camera = { point: [0, 0], zoom: 1 };
+	} else {
+		pageStates.page = { id: "page", selectedIds: [], camera: { point: [0, 0], zoom: 1 } };
+	}
+	target.pageStates = pageStates;
+	return { document: target, name: originalPage.name || "" };
+}
+
+function isBoardTiddler(wiki, title) {
+	if (!title) return false;
+	var tiddler = wiki.getTiddler(title);
+	return !!(tiddler && tiddler.fields.type === "application/tldr");
+}
+
+// Expand row field shorthands in row-body wikitext so a board title written
+// as {{!!board}} or <$transclude field="card-body"/> can be found without
+// mounting the live whiteboard widget.
+function expandRowFields(text, rowFields) {
+	if (typeof text !== "string" || !text) return "";
+	var expanded = text.replace(/\{\{!!([^}]+)\}\}/g, function(match, name) {
+		var value = rowFields[name.trim()];
+		return typeof value === "string" ? value : "";
+	});
+	return expanded.replace(/<\$transclude\b[^>]*\bfield\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*\/>/g, function(match, dq, sq) {
+		var name = (dq !== undefined ? dq : sq || "").trim();
+		var value = rowFields[name];
+		return typeof value === "string" ? value : "";
+	});
+}
+
+function whiteboardTitleInText(text) {
+	if (typeof text !== "string" || text.indexOf("$whiteboard") === -1) return "";
+	var pattern = /<\$whiteboard\b[^>]*?\btiddler\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
+	var match;
+	while ((match = pattern.exec(text)) !== null) {
+		var title = (match[1] !== undefined ? match[1] : (match[2] !== undefined ? match[2] : match[3]) || "").trim();
+		if (title) return title;
+	}
+	return "";
+}
+
+function resolveRowCardBoard(wiki, schemaTiddler, rowTiddler, override) {
+	if (override) return override;
+	var rowFields = rowTiddler ? rowTiddler.fields : {};
+	var schemaFields = schemaTiddler ? schemaTiddler.fields : {};
+	var i, key, value;
+	// 1. A whiteboard widget written directly in any row field.
+	for (key in rowFields) {
+		if (!Object.prototype.hasOwnProperty.call(rowFields, key)) continue;
+		value = rowFields[key];
+		var rowWidgetBoard = whiteboardTitleInText(value);
+		if (rowWidgetBoard) return rowWidgetBoard;
+	}
+	// 2. Expand the schema Row Body with the row fields, then read the board title.
+	var schemaBody = typeof schemaFields["row-body"] === "string" ? schemaFields["row-body"] : "";
+	var candidates = [schemaBody, typeof rowFields.text === "string" ? rowFields.text : ""];
+	for (i = 0; i < candidates.length; i++) {
+		var expanded = expandRowFields(candidates[i], rowFields).trim();
+		var widgetBoard = whiteboardTitleInText(expanded);
+		if (widgetBoard) return widgetBoard;
+		if (isBoardTiddler(wiki, expanded)) return expanded;
+	}
+	// 3. A board-like field on the row or schema holding the board title.
+	var fieldNames = ["card-board", "card-whiteboard", "card", "board", "whiteboard"];
+	for (i = 0; i < fieldNames.length; i++) {
+		value = rowFields[fieldNames[i]];
+		if (typeof value === "string" && isBoardTiddler(wiki, value.trim())) return value.trim();
+		value = schemaFields[fieldNames[i]];
+		if (typeof value === "string" && isBoardTiddler(wiki, value.trim())) return value.trim();
+	}
+	// 4. Any row field whose whole value is an existing whiteboard title.
+	for (key in rowFields) {
+		if (!Object.prototype.hasOwnProperty.call(rowFields, key)) continue;
+		value = rowFields[key];
+		if (typeof value === "string" && isBoardTiddler(wiki, value.trim())) return value.trim();
+	}
+	return "";
+}
+
+function loadImage(url) {
+	return new Promise(function(resolve, reject) {
+		var image = new Image();
+		image.onload = function() { resolve(image); };
+		image.onerror = function() { reject(new Error("Could not load the exported whiteboard image.")); };
+		image.src = url;
+	});
+}
+
+function canvasToPngBlob(canvas) {
+	return new Promise(function(resolve) { canvas.toBlob(resolve, "image/png"); });
+}
+
+var PrintPagesWidget = function(parseTreeNode, options) {
+	this.initialise(parseTreeNode, options);
+};
+
+PrintPagesWidget.prototype = new Widget();
+
+PrintPagesWidget.prototype.render = function(parent, nextSibling) {
+	this.parentDomNode = parent;
+	this.computeAttributes();
+	this.execute();
+	if (!this.objectUrls) this.objectUrls = [];
+	this.destroyed = false;
+	this.renderToken = (this.renderToken || 0) + 1;
+	var token = this.renderToken;
+	var container = this.document.createElement("div");
+	container.className = "lithic-print-pages";
+	parent.insertBefore(container, nextSibling);
+	this.domNodes.push(container);
+	this.container = container;
+	var loading = this.document.createElement("div");
+	loading.className = "lithic-print-loading";
+	loading.textContent = "Preparing print pages...";
+	container.appendChild(loading);
+	this.loading = loading;
+	this.printButton = null;
+	this.renderPages(token);
+};
+
+PrintPagesWidget.prototype.execute = function() {
+	this.sourceTitle = stripBrackets(this.getAttribute("source", this.getVariable("currentTiddler")));
+	this.rowTitle = stripBrackets(this.getAttribute("row", ""));
+	this.schemaRef = stripBrackets(this.getAttribute("schema", ""));
+	this.tableTitle = stripBrackets(this.getAttribute("table", ""));
+	this.cardRows = [];
+	var rowsAttr = this.getAttribute("rows", "");
+	if (rowsAttr && rowsAttr.trim()) {
+		try {
+			var parsedRows = JSON.parse(rowsAttr);
+			if (Array.isArray(parsedRows)) this.cardRows = parsedRows.filter(function(title) { return typeof title === "string" && title; });
+		} catch (error) {
+			this.cardRows = [];
+		}
+	}
+	this.cardsMode = !!(this.schemaRef || this.tableTitle || this.cardRows.length > 0);
+};
+
+PrintPagesWidget.prototype.finish = function() {
+	if (this.loading && this.loading.parentNode) {
+		this.loading.parentNode.removeChild(this.loading);
+	}
+	this.loading = null;
+	if (this.printButton) {
+		this.printButton.disabled = false;
+		this.printButton = null;
+	}
+};
+
+PrintPagesWidget.prototype.fail = function(error) {
+	if (this.destroyed) return;
+	if (this.loading) {
+		this.loading.textContent = "Could not prepare print pages: " + (error && error.message ? error.message : String(error));
+		this.loading.className = "lithic-print-loading lithic-print-error";
+		this.loading = null;
+	}
+	if (this.printButton) {
+		this.printButton.disabled = false;
+		this.printButton = null;
+	}
+	if (typeof console !== "undefined") console.warn("Lithic: whiteboard print rendering failed", error);
+};
+
+PrintPagesWidget.prototype.appendSlice = function(image, pixelWidth, startY, endY, rowTitle, token) {
+	var self = this;
+	var canvas = this.document.createElement("canvas");
+	canvas.width = pixelWidth;
+	canvas.height = Math.max(1, endY - startY);
+	var context = canvas.getContext("2d");
+	context.drawImage(image, 0, startY, pixelWidth, endY - startY, 0, 0, pixelWidth, endY - startY);
+	return canvasToPngBlob(canvas).then(function(blob) {
+		if (!blob || self.destroyed || self.renderToken !== token) return;
+		var url = URL.createObjectURL(blob);
+		self.objectUrls.push(url);
+		var img = self.document.createElement("img");
+		img.className = "lithic-print-page-image";
+		img.setAttribute("alt", "");
+		img.src = url;
+		var page = self.document.createElement("div");
+		page.className = "lithic-print-page";
+		if (rowTitle) page.setAttribute("data-row", rowTitle);
+		page.appendChild(img);
+		if (self.container && self.container.isConnected) self.container.appendChild(page);
+	});
+};
+
+PrintPagesWidget.prototype.renderDocumentPage = async function(split, TldrawApp, getImageForSvg, context, rowTitle, token) {
+	var app = new TldrawApp("lithic-print-" + token + "-" + split.document.id, {});
+	app.lithicExportContext = context;
+	app.loadDocument(split.document);
+	var svg = await app.getSvg();
+	if (!svg || this.destroyed || this.renderToken !== token) return;
+	var width = parseFloat(svg.getAttribute("width")) || 1;
+	var scale = Math.max(1, Math.min(4, TARGET_IMAGE_WIDTH / width));
+	var blob = await getImageForSvg(svg, "png", { scale: scale, quality: 1 });
+	if (!blob || this.destroyed || this.renderToken !== token || !this.container.isConnected) return;
+	var url = URL.createObjectURL(blob);
+	this.objectUrls.push(url);
+	var image = await loadImage(url);
+	if (this.destroyed || this.renderToken !== token || !this.container.isConnected) return;
+	var pixelWidth = image.naturalWidth || 1;
+	var pixelHeight = image.naturalHeight || 1;
+	var maxSliceHeight = Math.max(1, Math.floor(pixelWidth * MAX_SLICE_ASPECT));
+	var sliceCount = Math.max(1, Math.ceil(pixelHeight / maxSliceHeight));
+	for (var slice = 0; slice < sliceCount; slice++) {
+		if (this.destroyed || this.renderToken !== token || !this.container.isConnected) return;
+		var startY = Math.floor(slice * pixelHeight / sliceCount);
+		var endY = Math.floor((slice + 1) * pixelHeight / sliceCount);
+		await this.appendSlice(image, pixelWidth, startY, endY, rowTitle, token);
+	}
+	// Let the browser paint between pages.
+	await new Promise(function(resolve) { setTimeout(resolve, 0); });
+};
+
+PrintPagesWidget.prototype.renderCardRows = async function(TldrawApp, getImageForSvg, token) {
+	var schemaLib = require("$:/lithic/modules/structuretable/schema.js");
+	var resolved = schemaLib.resolveSchema(this.wiki, this.schemaRef);
+	if (!resolved || !resolved.schema || !resolved.title) {
+		throw new Error((resolved && resolved.error) || ("Schema not found: " + this.schemaRef));
+	}
+	var schemaTitle = resolved.title;
+	var schemaTiddler = this.wiki.getTiddler(schemaTitle);
+	var rows = this.cardRows.slice();
+	if (rows.length === 0) {
+		var index = schemaLib.createRowIndex(this.wiki);
+		rows = this.tableTitle ? index.getRowsForTable(schemaTitle, this.tableTitle) : index.getRowsForSchema(schemaTitle);
+	}
+	if (rows.length === 0) throw new Error("This table has no rows to print.");
+	for (var index = 0; index < rows.length; index++) {
+		if (this.destroyed || this.renderToken !== token || !this.container.isConnected) return;
+		var rowTitle = rows[index];
+		var rowTiddler = this.wiki.getTiddler(rowTitle);
+		if (!rowTiddler) throw new Error("Row not found: " + rowTitle);
+		var boardTitle = resolveRowCardBoard(this.wiki, schemaTiddler, rowTiddler, this.sourceTitle);
+		if (!boardTitle) throw new Error("No whiteboard card board found for row: " + rowTitle);
+		var boardTiddler = this.wiki.getTiddler(boardTitle);
+		if (!boardTiddler || boardTiddler.fields.type !== "application/tldr") {
+			throw new Error("Not a whiteboard tiddler: " + boardTitle);
+		}
+		var data = JSON.parse(boardTiddler.fields.text);
+		var root = data.document || data;
+		var pages = (root && root.pages) || {};
+		var pageIds = orderedPageIds(pages);
+		if (pageIds.length === 0) throw new Error("The card board has no pages: " + boardTitle);
+		var pageId = root.currentPageId && pages[root.currentPageId] ? root.currentPageId : pageIds[0];
+		var split = pageDocument(data, pageId, 0);
+		split.document.id = "rowcard-" + index;
+		await this.renderDocumentPage(split, TldrawApp, getImageForSvg, { parentWidget: this, currentTiddler: rowTitle }, rowTitle, token);
+	}
+};
+
+PrintPagesWidget.prototype.renderPages = async function(token) {
+	try {
+		// Wait one tick so this widget is in the document before looking for the
+		// print bar and locking its Print button while pages render.
+		await new Promise(function(resolve) { setTimeout(resolve, 0); });
+		if (this.destroyed || this.renderToken !== token) return;
+		var view = this.container && this.container.closest ? this.container.closest(".lithic-wb-print-view") : null;
+		this.printButton = view ? view.querySelector(".lithic-wb-print-actions button") : null;
+		if (this.printButton) this.printButton.disabled = true;
+		var whiteboardModule = require("$:/plugins/linonetwo/tw-whiteboard/widget.js");
+		var TldrawApp = whiteboardModule.TldrawApp;
+		var getImageForSvg = whiteboardModule.getImageForSvg;
+		if (this.cardsMode) {
+			await this.renderCardRows(TldrawApp, getImageForSvg, token);
+			if (this.destroyed || this.renderToken !== token) return;
+			this.finish();
+			return;
+		}
+		var tiddler = this.wiki.getTiddler(this.sourceTitle);
+		if (!tiddler || tiddler.fields.type !== "application/tldr") {
+			throw new Error("Not a whiteboard tiddler: " + this.sourceTitle);
+		}
+		var data = JSON.parse(tiddler.fields.text);
+		var root = data.document || data;
+		var pages = (root && root.pages) || {};
+		var pageIds = orderedPageIds(pages);
+		if (pageIds.length === 0) throw new Error("The whiteboard has no pages.");
+		for (var index = 0; index < pageIds.length; index++) {
+			if (this.destroyed || this.renderToken !== token || !this.container.isConnected) return;
+			var split = pageDocument(data, pageIds[index], index);
+			split.document.id = "lithic-print-" + index;
+			var context = this.rowTitle ?
+				{ parentWidget: this, currentTiddler: this.rowTitle } :
+				{ parentWidget: this };
+			await this.renderDocumentPage(split, TldrawApp, getImageForSvg, context, this.rowTitle || "", token);
+		}
+		if (this.destroyed || this.renderToken !== token) return;
+		this.finish();
+	} catch (error) {
+		if (this.renderToken !== token) return;
+		this.fail(error);
+	}
+};
+
+PrintPagesWidget.prototype.refresh = function(changedTiddlers) {
+	var changedAttributes = this.computeAttributes();
+	if (changedAttributes.source || changedAttributes.row || changedAttributes.schema || changedAttributes.table || changedAttributes.rows) {
+		this.refreshSelf();
+		return true;
+	}
+	return false;
+};
+
+PrintPagesWidget.prototype.onDestroy = function() {
+	this.destroyed = true;
+	if (this.objectUrls) {
+		for (var i = 0; i < this.objectUrls.length; i++) {
+			URL.revokeObjectURL(this.objectUrls[i]);
+		}
+		this.objectUrls = [];
+	}
+};
+
+exports["wb-print-pages"] = PrintPagesWidget;
+
+})();

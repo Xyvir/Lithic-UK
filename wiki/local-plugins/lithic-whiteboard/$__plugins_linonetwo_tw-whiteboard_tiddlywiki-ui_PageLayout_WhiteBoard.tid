@@ -71,22 +71,38 @@ body { overflow-x: hidden; }
 
 <$reveal state="$:/temp/Whiteboard/PageLayout/print" type="nomatch" text="">
 	<div class="lithic-wb-print-view">
-		<$let printBoard={{{ [[$:/temp/Whiteboard/PageLayout/print]get[text]] }}} printHeight={{{ [<printBoard>get[whiteboard-height]] ~[[540px]] }}}>
+		<$let
+			printTitle={{{ [[$:/temp/Whiteboard/PageLayout/print]get[text]] }}}
+			printKind={{{ [[$:/temp/Whiteboard/PageLayout/print]get[print-kind]] }}}
+			printSchema={{{ [[$:/temp/Whiteboard/PageLayout/print]get[print-schema]] }}}
+			printTable={{{ [[$:/temp/Whiteboard/PageLayout/print]get[print-table]] }}}
+			printRows={{{ [[$:/temp/Whiteboard/PageLayout/print]get[print-rows]] }}}
+			printBoard={{{ [[$:/temp/Whiteboard/PageLayout/print]get[print-board]] }}}
+			printHeight={{{ [<printBoard>get[whiteboard-height]] ~[[540px]] }}}
+		>
 			<div class="lithic-wb-print-bar">
-				<span class="lithic-wb-print-title"><$text text=<<printBoard>>/></span>
+				<span class="lithic-wb-print-title"><$text text=<<printTitle>>/></span>
 				<span class="lithic-wb-print-actions">
 					<$button tooltip="Print">
 						{{$:/core/images/print-button}} Print
 						<$action-print-river delay="300" />
 					</$button>
-					<$button tooltip="Back to board">
+					<$button tooltip="Back">
 						Close
 						<$action-deletetiddler $tiddler="$:/temp/Whiteboard/PageLayout/print" />
+						<$list filter="[[$:/temp/Whiteboard/PageLayout/print-return]has[layout]]" variable="_printReturn">
+							<$action-setfield $tiddler="$:/layout" text={{$:/temp/Whiteboard/PageLayout/print-return!!layout}} />
+							<$action-deletetiddler $tiddler="$:/temp/Whiteboard/PageLayout/print-return" />
+						</$list>
 					</$button>
 				</span>
 			</div>
 			<div class="lithic-wb-print-pages">
-				<$macrocall $name="print-pages" source=<<printBoard>> height=<<printHeight>> />
+				<%if [<printKind>match[row-cards]] %>
+					<$wb-print-pages schema=<<printSchema>> table=<<printTable>> rows=<<printRows>> source=<<printBoard>> />
+				<%else%>
+					<$macrocall $name="print-pages" source=<<printTitle>> height=<<printHeight>> />
+				<%endif%>
 			</div>
 		</$let>
 	</div>

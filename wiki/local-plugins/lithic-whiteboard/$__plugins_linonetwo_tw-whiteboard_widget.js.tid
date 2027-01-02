@@ -14915,6 +14915,121 @@ function getTextAlign(alignStyle = "start" /* Start */) {
 var LETTER_SPACING = "0";
 var GRID_SIZE = 8;
 var SVG_EXPORT_PADDING = 16;
+var lithicActiveExportContext = null;
+var LITHIC_EXPORT_INLINE_PROPS = [
+  "display", "position", "box-sizing",
+  "margin-top", "margin-right", "margin-bottom", "margin-left",
+  "padding-top", "padding-right", "padding-bottom", "padding-left",
+  "border-top-width", "border-right-width", "border-bottom-width", "border-left-width",
+  "border-top-style", "border-right-style", "border-bottom-style", "border-left-style",
+  "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
+  "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius",
+  "font-family", "font-size", "font-weight", "font-style", "font-variant", "line-height",
+  "letter-spacing", "word-spacing", "color", "background-color", "background-image",
+  "background-repeat", "background-position", "background-size", "text-align",
+  "text-decoration-line", "text-decoration-color", "text-decoration-style", "text-transform",
+  "text-indent", "text-shadow", "white-space", "word-break", "overflow-wrap", "overflow-x", "overflow-y",
+  "vertical-align", "list-style-type", "list-style-position", "list-style-image",
+  "border-collapse", "border-spacing", "table-layout", "float", "clear", "object-fit"
+];
+function lithicGetExportFontFaceCss() {
+  if (typeof document === "undefined" || !document.styleSheets) return "";
+  var chunks = [];
+  for (var i = 0; i < document.styleSheets.length; i++) {
+    var rules;
+    try {
+      rules = document.styleSheets[i].cssRules;
+    } catch (error) {
+      continue;
+    }
+    if (!rules) continue;
+    for (var j = 0; j < rules.length; j++) {
+      if (rules[j].type === 5) {
+        chunks.push(rules[j].cssText);
+      }
+    }
+  }
+  return chunks.join("\n");
+}
+function lithicInlineComputedStyles(element) {
+  var computed = window.getComputedStyle(element);
+  if (!computed) return;
+  for (var i = 0; i < LITHIC_EXPORT_INLINE_PROPS.length; i++) {
+    var prop = LITHIC_EXPORT_INLINE_PROPS[i];
+    var value = computed.getPropertyValue(prop);
+    if (value) {
+      element.style.setProperty(prop, value);
+    }
+  }
+  var tagName = element.tagName;
+  if (tagName !== "IMG" && tagName !== "SVG") {
+    var width = computed.getPropertyValue("width");
+    var height = computed.getPropertyValue("height");
+    if (width && width !== "auto") element.style.setProperty("width", width);
+    if (height && height !== "auto") element.style.setProperty("height", height);
+  }
+}
+function lithicRenderStickyForeignObject(shape, bounds, style) {
+  if (typeof document === "undefined" || typeof window === "undefined" || typeof $tw === "undefined" || !$tw.wiki) return null;
+  var context = lithicActiveExportContext;
+  if (!context || !context.parentWidget) return null;
+  try {
+    var text = typeof shape.text === "string" ? shape.text : "";
+    var tree = $tw.wiki.parseText("text/vnd.tiddlywiki", text).tree;
+    var astNode = { type: "tiddler", children: tree };
+    var renderNode = astNode;
+    if (context.currentTiddler) {
+      renderNode = {
+        type: "tiddler",
+        attributes: { tiddler: { type: "string", value: String(context.currentTiddler) } },
+        children: [astNode]
+      };
+    }
+    var widgetNode = context.parentWidget.makeChildWidget(renderNode, { variables: { "use-widget-id": String(Math.random()) } });
+    var xhtmlNs = "http://www.w3.org/1999/xhtml";
+    var width = bounds.width;
+    var height = bounds.height;
+    var outer = document.createElementNS(xhtmlNs, "div");
+    outer.setAttribute("style",
+      "box-sizing:border-box;width:" + width + "px;height:" + height + "px;position:relative;overflow:hidden;" +
+      "padding:16px;border-radius:3px;background-color:" + style.fill + ";" +
+      "font:" + getStickyFontStyle(shape.style) + ";color:" + style.color + ";" +
+      "text-shadow:0.5px 0.5px 2px rgba(255, 255, 255, .5);pointer-events:none;"
+    );
+    var alignValue = shape.style.textAlign ?? "start";
+    var textAlign = alignValue === "middle" ? "center" : alignValue === "end" ? "right" : alignValue === "justify" ? "justify" : "left";
+    var textDiv = document.createElementNS(xhtmlNs, "div");
+    textDiv.setAttribute("style",
+      "position:absolute;top:16px;left:16px;width:calc(100% - 32px);height:fit-content;font:inherit;" +
+      "pointer-events:none;user-select:none;text-align:" + textAlign + ";" +
+      "white-space:pre-wrap;overflow-wrap:break-word;letter-spacing:" + LETTER_SPACING + ";"
+    );
+    outer.appendChild(textDiv);
+    var host = document.createElement("div");
+    host.setAttribute("style", "position:fixed;left:-100000px;top:0;width:0;height:0;overflow:hidden;pointer-events:none;");
+    host.appendChild(outer);
+    document.body.appendChild(host);
+    try {
+      widgetNode.render(textDiv, null);
+      var elements = textDiv.querySelectorAll("*");
+      for (var e = 0; e < elements.length; e++) {
+        lithicInlineComputedStyles(elements[e]);
+      }
+    } finally {
+      if (host.parentNode) host.parentNode.removeChild(host);
+    }
+    var fo = document.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
+    fo.setAttribute("x", "0");
+    fo.setAttribute("y", "0");
+    fo.setAttribute("width", String(width));
+    fo.setAttribute("height", String(height));
+    fo.appendChild(outer);
+    return fo;
+  } catch (error) {
+    if (typeof console !== "undefined") console.warn("Lithic: sticky wikitext export failed", error);
+    return null;
+  }
+}
 var BINDING_DISTANCE = 16;
 var CLONING_DISTANCE = 32;
 var FIT_TO_SCREEN_PADDING = 128;
@@ -17400,13 +17515,18 @@ var StickyUtil = class extends TDShapeUtil {
   getSvgElement = (shape) => {
     const bounds = this.getBounds(shape);
     const style = getStickyShapeStyle(shape.style);
+    const g6 = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    const foreignObject = lithicRenderStickyForeignObject(shape, bounds, style);
+    if (foreignObject) {
+      g6.appendChild(foreignObject);
+      return g6;
+    }
     const fontSize = getStickyFontSize(shape.style.size) * (shape.style.scale ?? 1);
     const fontFamily = getFontFace(shape.style.font);
     const textAlign = shape.style.textAlign ?? "start" /* Start */;
     const textElm = getTextSvgElement(shape.text, fontSize, fontFamily, textAlign, bounds.width - PADDING * 2, true);
     textElm.setAttribute("fill", style.color);
     textElm.setAttribute("transform", `translate(${PADDING}, ${PADDING})`);
-    const g6 = document.createElementNS("http://www.w3.org/2000/svg", "g");
     const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
     rect.setAttribute("width", String(bounds.width));
     rect.setAttribute("height", String(bounds.height));
@@ -19688,7 +19808,10 @@ function _TopPanel({ readOnly, showPages, showMenu, showStyles, showZoom, showSa
         }, children: /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(SaveIcon, {}) }),
         showPrint && /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(ToolButton, { id: "TD-Print", title: "Print whiteboard", "aria-label": "Print whiteboard", onClick: () => {
           if (typeof $tw !== "undefined" && $tw.wiki) {
-            $tw.wiki.setText("$:/temp/Whiteboard/PageLayout/print", "text", null, tiddler || "");
+            var printStateTitle = "$:/temp/Whiteboard/PageLayout/print";
+            $tw.wiki.deleteTiddler(printStateTitle);
+            $tw.wiki.deleteTiddler("$:/temp/Whiteboard/PageLayout/print-return");
+            $tw.wiki.addTiddler(new $tw.Tiddler({ title: printStateTitle, text: tiddler || "" }));
           }
         }, children: /* @__PURE__ */ (0, import_jsx_runtime66.jsx)(PrintIcon, {}) })
       ] }),
@@ -26871,12 +26994,14 @@ var _TldrawApp = class extends StateManager {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
     const style = document.createElementNS("http://www.w3.org/2000/svg", "style");
+    style.textContent = lithicGetExportFontFaceCss();
     if (typeof window !== "undefined") {
       window.focus();
     }
     defs.append(style);
     svg.append(defs);
     const shapes = ids.map((id) => this.getShape(id, this.currentPageId)).sort((a7, b6) => a7.childIndex - b6.childIndex);
+    lithicActiveExportContext = this.lithicExportContext || null;
     const commonBounds = C3.getCommonBounds(shapes.map(TLDR.getRotatedBounds));
     const getSvgElementForShape = (shape) => {
       const util = TLDR.getShapeUtil(shape);
@@ -26913,6 +27038,7 @@ var _TldrawApp = class extends StateManager {
         svg.append(elm);
       }
     });
+    lithicActiveExportContext = null;
     svg.setAttribute("viewBox", [0, 0, commonBounds.width + SVG_EXPORT_PADDING * 2, commonBounds.height + SVG_EXPORT_PADDING * 2].join(" "));
     svg.setAttribute("width", (commonBounds.width + SVG_EXPORT_PADDING * 2).toString());
     svg.setAttribute("height", (commonBounds.height + SVG_EXPORT_PADDING * 2).toString());
@@ -29340,12 +29466,15 @@ ${error.message}`);
   }, []);
   const onMount = (0, import_react42.useCallback)((app) => {
     setAppInstance(app);
+    if (parentWidget) {
+      app.lithicExportContext = { parentWidget };
+    }
     if (typeof zoom === "string") {
       app.zoomTo(Number(zoom));
     } else if (zoomToFit === true) {
       app.zoomToFit();
     }
-  }, [zoom, zoomToFit]);
+  }, [zoom, zoomToFit, parentWidget]);
   (0, import_react42.useEffect)(() => {
     if (!appInstance || zoomToFit !== true) return;
     var container = containerRef.current;
@@ -29656,6 +29785,10 @@ var TldrawWhiteBoardWidget = class extends Widget {
   };
 };
 exports.whiteboard = TldrawWhiteBoardWidget;
+exports.TldrawApp = TldrawApp;
+exports.getImageForSvg = function(svg, type, options) {
+  return TLDR.getImageForSvg(svg, type, options);
+};
 if (typeof window !== "undefined" && typeof document !== "undefined" && typeof $tw !== "undefined" && $tw.wiki) {
   installLithicLongPressGuard();
   installLithicWriteBehind();

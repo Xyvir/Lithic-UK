@@ -367,6 +367,17 @@ html:has(.lithic-wb-print-view) .tw-whiteboard-layout-top-bar {
     page-break-inside: avoid;
 }
 
+.lithic-print-page-image {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.lithic-print-loading {
+    padding: 1.5rem;
+    text-align: center;
+}
+
 @media print {
     html:has(.lithic-wb-print-view) .tw-whiteboard-layout-main-area,
     html:has(.lithic-wb-print-view) .tw-whiteboard-layout-top-bar {
